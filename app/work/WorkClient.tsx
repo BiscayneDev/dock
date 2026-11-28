@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useCallback } from "react"
+import { useEffect, useState, useCallback, useRef } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import TasksBoard from "@/app/tasks/TasksBoard"
@@ -10,6 +10,7 @@ import {
   consumeLaunchArrival,
   type LaunchArrival,
 } from "@/components/onboarding/LaunchCard"
+import { SwarmPanel } from "@/components/work/SwarmPanel"
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -250,6 +251,17 @@ export default function WorkClient() {
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [demoMode, setDemoMode] = useState(false)
   const [arrival, setArrival] = useState<LaunchArrival | null>(null)
+  const swarmComposerRef = useRef<HTMLInputElement | null>(null)
+
+  const focusSwarmComposer = useCallback(() => {
+    const el = swarmComposerRef.current
+    if (!el) return
+    el.focus()
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" })
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -426,12 +438,24 @@ export default function WorkClient() {
       </p>
 
       {/* arrival card (one-time post-launch handoff) */}
-      {arrival && <LaunchCard goal={arrival.goal} onDismiss={dismissArrival} />}
+      {arrival && (
+        <LaunchCard
+          goal={arrival.goal}
+          onDismiss={dismissArrival}
+          onStageSwarm={focusSwarmComposer}
+        />
+      )}
+
+      {/* live swarm dispatch + launch brief + parallel specialist telemetry */}
+      <SwarmPanel
+        autoProposeLaunch={Boolean(arrival)}
+        composerInputRef={swarmComposerRef}
+      />
 
       {/* executive brief */}
       <section
-        className="relative mt-8 overflow-hidden rounded-2xl border p-7 pb-6"
-        style={{ borderColor: "var(--line)", background: "var(--dock-panel)" }}
+        className="relative mt-8 overflow-hidden rounded-[10px] border p-7 pb-6"
+        style={{ borderColor: "var(--dock-line-2)", background: "var(--dock-panel)" }}
       >
         <div
           className="mb-4 flex items-center gap-2.5 font-mono text-[9.5px] uppercase tracking-[0.16em]"

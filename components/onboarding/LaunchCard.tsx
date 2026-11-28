@@ -78,9 +78,11 @@ export function consumeLaunchArrival(workspaceId: string, fallbackGoal = ""): La
 export function LaunchCard({
   goal,
   onDismiss,
+  onStageSwarm,
 }: {
   goal: string
   onDismiss: () => void
+  onStageSwarm?: () => void
 }) {
   const headline = goal.trim()
 
@@ -129,10 +131,23 @@ export function LaunchCard({
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
         <Link
           href="/tasks"
-          className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+          className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
         >
           Add the first work item
         </Link>
+        {onStageSwarm && (
+          <button
+            type="button"
+            onClick={onStageSwarm}
+            className="inline-flex min-h-[36px] items-center justify-center rounded-[8px] border px-3 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
+            style={{
+              borderColor: "var(--dock-line-2)",
+              color: "var(--dock-ink)",
+            }}
+          >
+            Stage swarm brief
+          </button>
+        )}
         <Link
           href="/settings"
           className="inline-flex min-h-[36px] items-center justify-center rounded-[8px] border px-3 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
