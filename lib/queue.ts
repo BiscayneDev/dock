@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js"
+import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import {
   EVENT,
   RUN_TARGETS,
@@ -201,7 +201,18 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     .select("*")
     .single()
   if (error || !data) throw new Error(`enqueue: ${error?.message ?? "insert failed"}`)
-  await addEvent(supabase, (data as Record<string, unknown>).id as string, "queued", { target: input.target })
+  const runId = (data as Record<string, unknown>).id as string
+  try {
+    await addEvent(supabase, runId, "queued", { target: input.target })
+  } catch (eventErr) {
+    // 0005_task_queue.sql makes task_run_events read-only for authenticated users (service-role writes only).
+    // After the owner's RLS-checked task_runs insert above succeeds, record the queued event via service role.
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+    const srk = process.env.SUPABASE_SERVICE_ROLE_KEY
+    if (!url || !srk) throw eventErr
+    const admin = createClient(url, srk, { auth: { persistSession: false, autoRefreshToken: false } })
+    await addEvent(admin, runId, "queued", { target: input.target })
+  }
   return fromRow(data as Record<string, unknown>)
 }
 

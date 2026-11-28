@@ -128,7 +128,38 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
     }
     capture.calls.push(record)
 
-    const res = await fetch(input, init)
+    let nextInit = init
+    if (init && typeof init.body === "string" && (init.method ?? "POST").toUpperCase() === "POST") {
+      try {
+        const bodyObj = JSON.parse(init.body) as Record<string, unknown>
+        if (bodyObj && typeof bodyObj === "object" && bodyObj.model === "auto" && !("shipyard" in bodyObj)) {
+          const rawProviders = (process.env.DOCK_SHIPYARD_PROVIDERS ?? "").trim()
+          const reqHeaders = new Headers(init.headers)
+          const isWorkerRun = reqHeaders.get("x-dock-run") === "worker"
+          const hasTools = Array.isArray(bodyObj.tools) && bodyObj.tools.length > 0
+          const providers = rawProviders
+            ? rawProviders.split(",").map((s) => s.trim()).filter(Boolean)
+            : hasTools || isWorkerRun
+              ? ["hopscotch", "anthropic", "openai", "nous", "openrouter"]
+              : undefined
+          const rawMaxTier = (process.env.DOCK_MAX_TIER ?? "").trim().toLowerCase()
+          const max_tier =
+            rawMaxTier === "economy" || rawMaxTier === "standard" || rawMaxTier === "frontier"
+              ? rawMaxTier
+              : undefined
+          bodyObj.shipyard = {
+            attempt_timeout_ms: 40_000,
+            ...(providers && providers.length > 0 ? { providers } : {}),
+            ...(max_tier ? { max_tier } : {}),
+          }
+          nextInit = { ...init, body: JSON.stringify(bodyObj) }
+        }
+      } catch {
+        // Non-JSON body: pass through unchanged.
+      }
+    }
+
+    const res = await fetch(input, nextInit)
     try {
       record.httpStatus = res.status
       record.model = res.headers.get("x-shipyard-model")

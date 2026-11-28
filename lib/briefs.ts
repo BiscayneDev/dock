@@ -378,14 +378,34 @@ function trimTopHeading(raw: string): string {
 function firstTakeaway(raw: string): string {
   const cleaned = trimTopHeading(raw)
   if (!cleaned) return ""
-  const lines = cleaned
+  const candidates = cleaned
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !/^\|?[\s:-]+\|[\s|:-]*$/.test(l) && !/^#{1,6}\s+/.test(l))
-  const pick = lines[0] ?? cleaned.split(/\r?\n/)[0] ?? ""
+    .filter(
+      (l) =>
+        l.length > 0 &&
+        !/^[-*_]{3,}$/.test(l) &&
+        !/^```/.test(l) &&
+        !/^\|?[\s:-]+\|[\s|:-]*$/.test(l) &&
+        !/^#{1,6}\s+/.test(l) &&
+        !/:\s*$/.test(l) &&
+        !/\b(unavailable|what i attempted)\b/i.test(l) &&
+        !/^(research date|date|product|venture|scope|status|author|prepared by|target|topic|objective)\s*:/i.test(
+          l.replace(/\*\*/g, "").replace(/^[-*+>]\s+/, ""),
+        ) &&
+        !/^(understood|certainly|sure|here is|below is|let me )/i.test(
+          l.replace(/\*\*/g, "").replace(/^[-*+>]\s+/, ""),
+        ) &&
+        !/^(search unavailable|what i |i'll proceed|i will proceed|note:|disclaimer:|assumptions?:)/i.test(l) &&
+        /[a-zA-Z0-9]{3,}/.test(l),
+    )
+  const substantive = candidates.find((l) => l.length >= 24) ?? candidates[0]
+  const pick = substantive ?? cleaned.split(/\r?\n/).find((l) => /[a-zA-Z0-9]{3,}/.test(l) && !/:\s*$/.test(l.trim())) ?? ""
   return pick
-    .replace(/^[-*+]\s+/, "")
+    .replace(/^[-*+>]\s+/, "")
     .replace(/^\d+\.\s+/, "")
+    .replace(/^\|+|\|+$/g, "")
+    .replace(/\s*\|\s*/g, " — ")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\s+/g, " ")

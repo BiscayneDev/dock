@@ -49,7 +49,12 @@ import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
 
-export const MAX_WORKER_STEPS = 6
+export const MAX_WORKER_STEPS = 3
+
+const TOOL_DISCIPLINE_INSTRUCTION =
+  "TOOL BUDGET: Run at most 1-2 targeted tool rounds (web_search, webfetch, recall_knowledge) to gather real facts, " +
+  "then write your complete structured markdown deliverable in your final response (or via write_deliverable). " +
+  "Do not spend your final step issuing more searches."
 
 // ---------------------------------------------------------------------------
 // Knowledge factory tool: flag_knowledge
@@ -315,7 +320,6 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
   const graphInstruction = isPlan ? PLAN_GRAPH_INSTRUCTION : null
   const systemParts = [system, modeInstruction, graphInstruction]
   if (skillBlock) systemParts.push(`SKILLS RELEVANT TO THIS RUN (descriptions only):\n${skillBlock}`)
-  const effectiveSystem = systemParts.filter(Boolean).join("\n\n") || null
 
   const deliverables: Array<{ title: string; markdown: string }> = []
   let stepIndex = 0
@@ -332,13 +336,17 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
     recordEvent: (kind, data) => addEvent(admin, run.id, kind, data),
   })
   const hasTools = Object.keys(tools).length > 0
+  if (hasTools) systemParts.push(TOOL_DISCIPLINE_INSTRUCTION)
+  const finalSystem = systemParts.filter(Boolean).join("\n\n") || null
 
   await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS)
   try {
     const result = await generateText({
       model: model.model,
       prompt: effectivePrompt,
-      ...(effectiveSystem ? { system: effectiveSystem } : {}),
+      maxOutputTokens: 1200,
+      headers: { "x-dock-run": "worker" },
+      ...(finalSystem ? { system: finalSystem } : {}),
       ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
       onStepFinish: async (step) => {
         await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
@@ -353,13 +361,43 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
       },
       abortSignal: AbortSignal.timeout(Math.min(remaining, 150_000)),
     })
-    const finalOutput =
-      (result.text ?? "").trim().length > 0
-        ? result.text
-        : deliverables.length > 0
-          ? deliverables.map((d) => `## ${d.title}\n\n${d.markdown}`).join("\n\n")
-          : result.text
-    const telemetry = collectRunTelemetry(result.steps, capture)
+
+    let allSteps = [...result.steps]
+    let finalOutput =
+      deliverables.length > 0
+        ? deliverables.map((d) => `## ${d.title}\n\n${d.markdown}`).join("\n\n")
+        : (result.text ?? "")
+
+    if (deliverables.length === 0 && finalOutput.trim().length < 200 && result.steps.length > 0) {
+      const evidenceBlocks: string[] = []
+      for (const step of result.steps) {
+        for (const tr of step.toolResults ?? []) {
+          const rawOut = "output" in tr ? tr.output : (tr as { result?: unknown }).result
+          const serialized = typeof rawOut === "string" ? rawOut : JSON.stringify(rawOut ?? null)
+          evidenceBlocks.push(`[${tr.toolName}] ${serialized.slice(0, 2200)}`)
+        }
+      }
+      if (evidenceBlocks.length > 0) {
+        await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+        const evidenceText = evidenceBlocks.join("\n\n").slice(0, 12_000)
+        const synth = await generateText({
+          model: model.model,
+          headers: { "x-dock-run": "worker" },
+          ...(finalSystem ? { system: finalSystem } : {}),
+          prompt:
+            `${effectivePrompt}\n\n---\nLIVE TOOL FINDINGS GATHERED:\n${evidenceText}\n\n---\n` +
+            "Using the live tool findings above, write your complete structured markdown deliverable now. Do not ask to run more tools.",
+          maxOutputTokens: 1200,
+          abortSignal: AbortSignal.timeout(90_000),
+        })
+        allSteps = [...allSteps, ...synth.steps]
+        if ((synth.text ?? "").trim().length > 0) {
+          finalOutput = synth.text
+        }
+      }
+    }
+
+    const telemetry = collectRunTelemetry(allSteps, capture)
     // The model the gateway actually served (x-shipyard-model header, read by the capture). Null if not Shipyard.
     const served = capture.calls[capture.calls.length - 1]
     const reportedCents = centsFromUsd(telemetry?.costUsd)

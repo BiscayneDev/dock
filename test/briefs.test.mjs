@@ -307,3 +307,22 @@ test("swarm synthesis: enforces <=2000 summary cap and <=8000 fullMarkdown cap o
   assert.match(fullMarkdown, /## Researcher/)
   assert.match(fullMarkdown, /## Operations/)
 })
+
+test("swarm synthesis: skips horizontal rules, metadata headers, and conversational acks to extract real findings", () => {
+  const { summary } = composeSwarmSynthesis("Usage-based x402 API metering", [
+    {
+      agentKey: "scout",
+      status: "succeeded",
+      output: "# Market Brief\n---\n**Research Date:** 2026-11-28\n**Scope:** x402 API metering\n\nMetronome and Lago price developer metering between $0.001 and $0.01 per billable event.",
+    },
+    {
+      agentKey: "baron",
+      status: "succeeded",
+      output: "Understood. I'll proceed with conservative unit economics.\n\nTarget 82% gross margin by settling USDC per-call over Solana x402 with a $0.40 brief cap.",
+    },
+  ])
+
+  assert.match(summary, /\[Researcher\] Metronome and Lago price developer metering/)
+  assert.match(summary, /\[Operations\] Target 82% gross margin/)
+  assert.doesNotMatch(summary, /Research Date|Understood/)
+})

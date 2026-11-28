@@ -638,7 +638,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                     color: "var(--dock-ink)",
                   }}
                 >
-                  {formatDollars(activeBrief.budgetCents)} cap
+                  {formatDollars(activeBrief.spentCents)} / {formatDollars(activeBrief.budgetCents)} cap
                 </span>
               </header>
 
@@ -931,22 +931,47 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                       />
                     )}
                     <span>
-                      Swarm complete · {succeededCount}/{totalRuns} succeeded ·{" "}
-                      {formatDollars(activeBrief.spentCents)} spent
+                      Swarm complete · {succeededCount}/{totalRuns} succeeded
                     </span>
                   </span>
-                  {isFailed && (
+                  <span className="inline-flex items-center gap-2">
                     <span
-                      className="inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10.5px]"
+                      className="inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-[11px] tabular-nums"
                       style={{
-                        borderColor: "rgba(240, 185, 185, 0.35)",
-                        color: "#f0b9b9",
+                        borderColor: "var(--dock-line-2)",
+                        color: "var(--dock-ink)",
                       }}
                     >
-                      Needs attention
+                      {formatDollars(activeBrief.spentCents)} / {formatDollars(activeBrief.budgetCents)} cap
                     </span>
-                  )}
+                    {isFailed && (
+                      <span
+                        className="inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10.5px]"
+                        style={{
+                          borderColor: "rgba(240, 185, 185, 0.35)",
+                          color: "#f0b9b9",
+                        }}
+                      >
+                        Needs attention
+                      </span>
+                    )}
+                  </span>
                 </header>
+                {activeBrief.budgetCents > 0 && (
+                  <div
+                    aria-label="Swarm spend meter"
+                    className="h-[2px] w-full overflow-hidden"
+                    style={{ backgroundColor: "var(--dock-line)" }}
+                  >
+                    <div
+                      className="h-full transition-all"
+                      style={{
+                        width: `${Math.min(100, Math.max(2, Math.round((activeBrief.spentCents / activeBrief.budgetCents) * 100)))}%`,
+                        backgroundColor: isFailed ? "#f0b9b9" : "var(--dock-ready)",
+                      }}
+                    />
+                  </div>
+                )}
 
                 <div className="p-5">
                   <h2
@@ -983,14 +1008,49 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                     >
                       Executive synthesis
                     </div>
-                    <div
-                      className="mt-2.5 whitespace-pre-wrap text-[14px] leading-[1.6] [overflow-wrap:anywhere]"
-                      style={{ color: "var(--dock-ink)" }}
-                    >
-                      {activeBrief.outputSummary?.trim()
-                        ? activeBrief.outputSummary
-                        : "Specialist runs finished. Inspect individual deliverables below."}
-                    </div>
+                    {(() => {
+                      const summaryRaw = activeBrief.outputSummary?.trim() ?? ""
+                      const taggedMatches = Array.from(
+                        summaryRaw.matchAll(/\[([^\]]+)\]\s*([^[]+?)(?=(?:\s*·?\s*\[[^\]]+\])|$)/g),
+                      )
+                      if (taggedMatches.length > 0) {
+                        return (
+                          <ul className="mt-3 space-y-2.5">
+                            {taggedMatches.map((m, idx) => {
+                              const role = m[1].trim()
+                              const text = m[2].replace(/^[·•\-–\s]+|[·•\s]+$/g, "").trim()
+                              return (
+                                <li
+                                  key={`${role}-${idx}`}
+                                  className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-3"
+                                >
+                                  <span
+                                    className="w-28 shrink-0 font-mono text-[10.5px] uppercase tracking-[0.045em]"
+                                    style={{ color: "var(--dock-ink-2)" }}
+                                  >
+                                    {role}
+                                  </span>
+                                  <span
+                                    className="min-w-0 flex-1 text-[13.5px] leading-[1.55] [overflow-wrap:anywhere]"
+                                    style={{ color: "var(--dock-ink)" }}
+                                  >
+                                    {text}
+                                  </span>
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        )
+                      }
+                      return (
+                        <div
+                          className="mt-2.5 whitespace-pre-wrap text-[14px] leading-[1.6] [overflow-wrap:anywhere]"
+                          style={{ color: "var(--dock-ink)" }}
+                        >
+                          {summaryRaw || "Specialist runs finished. Inspect individual deliverables below."}
+                        </div>
+                      )
+                    })()}
                   </div>
 
                   {/* Specialist deliverables accordion */}
@@ -1076,31 +1136,18 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                                     </p>
                                   )}
 
-                                  {run.output?.trim() ? (
-                                    <div
-                                      className="whitespace-pre-wrap text-[13.5px] leading-[1.6] [overflow-wrap:anywhere]"
-                                      style={{ color: "var(--dock-ink)" }}
-                                    >
-                                      {run.output}
-                                    </div>
-                                  ) : (
-                                    <p
-                                      className="text-[13px]"
-                                      style={{ color: "#6b6b73" }}
-                                    >
-                                      No output text recorded for this run.
-                                    </p>
-                                  )}
-
                                   <div
-                                    className="mt-3.5 border-t pt-3"
-                                    style={{ borderColor: "var(--dock-line)" }}
+                                    className="mb-3.5 rounded-[7px] border px-3 py-2.5"
+                                    style={{
+                                      borderColor: "var(--dock-line)",
+                                      backgroundColor: "var(--dock-canvas)",
+                                    }}
                                   >
                                     <div
                                       className="font-mono text-[11px] tabular-nums"
                                       style={{ color: "var(--dock-ink-2)" }}
                                     >
-                                      Receipt · {receiptText}
+                                      Receipt · {receiptText} · {formatDollars(run.spentCents)}
                                     </div>
                                     {run.toolSteps.length > 0 && (
                                       <ol className="mt-2 space-y-1">
@@ -1132,6 +1179,22 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                                       </ol>
                                     )}
                                   </div>
+
+                                  {run.output?.trim() ? (
+                                    <div
+                                      className="whitespace-pre-wrap text-[13.5px] leading-[1.6] [overflow-wrap:anywhere]"
+                                      style={{ color: "var(--dock-ink)" }}
+                                    >
+                                      {run.output}
+                                    </div>
+                                  ) : (
+                                    <p
+                                      className="text-[13px]"
+                                      style={{ color: "#6b6b73" }}
+                                    >
+                                      No output text recorded for this run.
+                                    </p>
+                                  )}
                                 </div>
                               )}
                             </div>

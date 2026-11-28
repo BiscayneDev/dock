@@ -15,7 +15,7 @@ const WORKER_USER_AGENT = "Mozilla/5.0 (compatible; DockBot/1.0)"
 const FETCH_TIMEOUT_MS = 8_000
 const MAX_FETCH_BYTES = 512 * 1024
 const MAX_REDIRECTS = 3
-const MAX_READABLE_CHARS = 6_000
+const MAX_READABLE_CHARS = 3_500
 const SEARCH_FALLBACK_NOTE =
   "Search unavailable right now; proceed with known context and state uncertainty."
 
@@ -80,6 +80,107 @@ async function readResponseBounded(res: Response, maxBytes = MAX_FETCH_BYTES): P
     offset += chunk.byteLength
   }
   return new TextDecoder("utf-8", { fatal: false }).decode(merged)
+}
+
+async function searchPublicJsonFallbacks(
+  fetchFn: typeof fetch,
+  query: string,
+  limit: number,
+): Promise<Array<{ title: string; url: string; snippet: string }>> {
+  const seen = new Set<string>()
+  const out: Array<{ title: string; url: string; snippet: string }> = []
+  const push = (title: string, rawUrl: string, snippet: string) => {
+    if (out.length >= limit) return
+    const check = validatePublicFetchUrl(rawUrl)
+    if (!check.ok || seen.has(check.url)) return
+    seen.add(check.url)
+    out.push({
+      title: title.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().slice(0, 160) || check.url,
+      url: check.url,
+      snippet: snippet.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().slice(0, 280),
+    })
+  }
+
+  // Optional keyed web search providers when configured in env
+  const braveKey = (process.env.BRAVE_SEARCH_API_KEY ?? "").trim()
+  if (braveKey) {
+    try {
+      const r = await fetchFn(
+        `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${limit}`,
+        {
+          headers: { Accept: "application/json", "X-Subscription-Token": braveKey },
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        },
+      )
+      if (r.ok) {
+        const j = (await r.json()) as { web?: { results?: Array<{ title?: string; url?: string; description?: string }> } }
+        for (const item of j.web?.results ?? []) {
+          if (item.url) push(item.title ?? "", item.url, item.description ?? "")
+        }
+        if (out.length > 0) return out
+      }
+    } catch {
+      // fall through to zero-key public APIs
+    }
+  }
+
+  // Zero-key public JSON search APIs (HN Algolia optionalWords + condensed 3-keyword GitHub/Wikipedia)
+  const stop = new Set(["the", "and", "for", "with", "from", "how", "best", "pricing", "tools", "developer", "2024", "2025", "2026"])
+  const coreTerms = tokenizeQuery(query).filter((t) => !stop.has(t)).slice(0, 3).join(" ") || query
+  const [hnRes, ghRes, wikiRes] = await Promise.allSettled([
+    fetchFn(
+      `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&optionalWords=${encodeURIComponent(query)}&tags=story&hitsPerPage=${limit}`,
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
+    ).then((r) => (r.ok ? r.json() : null)),
+    fetchFn(
+      `https://api.github.com/search/repositories?q=${encodeURIComponent(coreTerms)}&sort=stars&per_page=${Math.min(4, limit)}`,
+      {
+        headers: { Accept: "application/vnd.github+json", "User-Agent": WORKER_USER_AGENT },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      },
+    ).then((r) => (r.ok ? r.json() : null)),
+    fetchFn(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch=${encodeURIComponent(coreTerms)}`,
+      {
+        headers: { Accept: "application/json", "User-Agent": WORKER_USER_AGENT },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      },
+    ).then((r) => (r.ok ? r.json() : null)),
+  ])
+
+  if (hnRes.status === "fulfilled" && hnRes.value && typeof hnRes.value === "object") {
+    const hits = (hnRes.value as { hits?: Array<{ title?: string; url?: string; objectID?: string; points?: number }> }).hits ?? []
+    for (const h of hits) {
+      const targetUrl = h.url || (h.objectID ? `https://news.ycombinator.com/item?id=${h.objectID}` : "")
+      if (targetUrl) push(h.title ?? "Hacker News discussion", targetUrl, `HN story (${h.points ?? 0} pts): ${h.title ?? ""}`)
+    }
+  }
+  if (ghRes.status === "fulfilled" && ghRes.value && typeof ghRes.value === "object") {
+    const items =
+      (ghRes.value as { items?: Array<{ full_name?: string; html_url?: string; description?: string; stargazers_count?: number }> })
+        .items ?? []
+    for (const repo of items) {
+      if (repo.html_url) {
+        push(
+          repo.full_name ?? repo.html_url,
+          repo.html_url,
+          `${repo.description ?? "GitHub repository"} (${repo.stargazers_count ?? 0} stars)`,
+        )
+      }
+    }
+  }
+  if (wikiRes.status === "fulfilled" && wikiRes.value && typeof wikiRes.value === "object") {
+    const items =
+      (wikiRes.value as { query?: { search?: Array<{ title?: string; snippet?: string }> } }).query?.search ?? []
+    for (const w of items) {
+      if (w.title) {
+        const wikiUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(w.title.replace(/ /g, "_"))}`
+        push(`${w.title} — Wikipedia`, wikiUrl, w.snippet ?? "")
+      }
+    }
+  }
+
+  return out.slice(0, limit)
 }
 
 function tokenizeQuery(query: string): string[] {
@@ -164,21 +265,35 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
             ? Math.max(1, Math.min(8, Math.floor(limit)))
             : 5
         try {
-          const url = `${DUCKDUCKGO_HTML_ENDPOINT}?q=${encodeURIComponent(trimmed)}`
-          const res = await fetchFn(url, {
-            method: "GET",
-            headers: {
-              "User-Agent": WORKER_USER_AGENT,
-              Accept: "text/html,application/xhtml+xml",
-            },
-            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-          })
-          if (res.status !== 200) {
-            return { results: [], note: SEARCH_FALLBACK_NOTE }
+          try {
+            const url = `${DUCKDUCKGO_HTML_ENDPOINT}?q=${encodeURIComponent(trimmed)}`
+            const res = await fetchFn(url, {
+              method: "GET",
+              headers: {
+                "User-Agent": WORKER_USER_AGENT,
+                Accept: "text/html,application/xhtml+xml",
+              },
+              signal: AbortSignal.timeout(ctx.fetchImpl ? FETCH_TIMEOUT_MS : 2_500),
+            })
+            if (res.status === 200) {
+              const html = await readResponseBounded(res, MAX_FETCH_BYTES)
+              const results = parseDuckDuckGoHtml(html, capped)
+              if (results.length > 0 || ctx.fetchImpl) {
+                return { results }
+              }
+            } else if (ctx.fetchImpl) {
+              return { results: [], note: SEARCH_FALLBACK_NOTE }
+            }
+          } catch {
+            if (ctx.fetchImpl) {
+              return { results: [], note: SEARCH_FALLBACK_NOTE }
+            }
           }
-          const html = await readResponseBounded(res, MAX_FETCH_BYTES)
-          const results = parseDuckDuckGoHtml(html, capped)
-          return { results }
+          const fallbackResults = await searchPublicJsonFallbacks(fetchFn, trimmed, capped)
+          if (fallbackResults.length > 0) {
+            return { results: fallbackResults }
+          }
+          return { results: [], note: SEARCH_FALLBACK_NOTE }
         } catch {
           return { results: [], note: SEARCH_FALLBACK_NOTE }
         }

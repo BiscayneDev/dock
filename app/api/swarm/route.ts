@@ -475,7 +475,7 @@ export async function POST(request: Request) {
         if (typeof body.budgetCents !== "number" || !Number.isFinite(body.budgetCents)) {
           return NextResponse.json({ error: "budgetCents must be a finite number" }, { status: 400 })
         }
-        budgetCents = Math.max(4, Math.min(ceiling, Math.floor(body.budgetCents)))
+        budgetCents = Math.max(40, Math.min(ceiling, Math.floor(body.budgetCents)))
       }
 
       const launchCtx = await loadLaunchContext(supabase, workspaceId, state, projectId)
@@ -530,14 +530,17 @@ export async function POST(request: Request) {
       if (queuedErr) throw new Error(`task_runs: ${queuedErr.message}`)
 
       const workerId = `swarm-${process.env.VERCEL_DEPLOYMENT_ID ?? "local"}-${process.pid}-${Date.now()}`.slice(0, 200)
-      const nowIso = new Date().toISOString()
-      const leaseUntilIso = new Date(Date.now() + DEFAULT_LEASE_SECONDS * 1000).toISOString()
+      const candidates = (queuedRows ?? []) as unknown as RawRow[]
+      const deadlineMs = Date.now() + 240_000
 
-      const claimedRuns: TaskRun[] = []
-      for (const candidate of (queuedRows ?? []) as unknown as RawRow[]) {
+      const claimAndRunOne = async (
+        candidate: RawRow,
+      ): Promise<{ runId: string; agentKey: string; outcome: string } | null> => {
         const candidateId = candidate.id as string
         const prevAttempts = typeof candidate.attempts === "number" ? candidate.attempts : 0
         const prevStartedAt = (candidate.started_at as string | null) ?? null
+        const claimNowIso = new Date().toISOString()
+        const leaseUntilIso = new Date(Date.now() + DEFAULT_LEASE_SECONDS * 1000).toISOString()
 
         const { data: leased, error: leaseErr } = await admin
           .from("task_runs")
@@ -546,8 +549,8 @@ export async function POST(request: Request) {
             lease_owner: workerId,
             lease_until: leaseUntilIso,
             attempts: prevAttempts + 1,
-            started_at: prevStartedAt ?? nowIso,
-            updated_at: nowIso,
+            started_at: prevStartedAt ?? claimNowIso,
+            updated_at: claimNowIso,
           })
           .eq("id", candidateId)
           .eq("workspace_id", workspaceId)
@@ -555,34 +558,31 @@ export async function POST(request: Request) {
           .select("*")
           .maybeSingle()
 
-        if (leaseErr) throw new Error(`claim: ${leaseErr.message}`)
-        if (leased) {
-          const run = toTaskRun(leased as unknown as RawRow)
-          await addEvent(admin, run.id, "leased", { worker: workerId, attempt: run.attempts }).catch(() => null)
-          claimedRuns.push(run)
+        if (leaseErr || !leased) return null
+        const run = toTaskRun(leased as unknown as RawRow)
+        await addEvent(admin, run.id, "leased", { worker: workerId, attempt: run.attempts }).catch(() => null)
+
+        try {
+          const outcome = await processRun(admin, run, {
+            workerId,
+            maxRuns: 1,
+            deadlineMs,
+          })
+          return { runId: run.id, agentKey: run.agentKey, outcome }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "worker error"
+          await complete(admin, run.id, workerId, { status: "failed", error: message.slice(0, 1000) }).catch(() => null)
+          await recordRunOutcome(admin, run, briefId, "failed", { error: message.slice(0, 1000) }).catch(() => null)
+          return { runId: run.id, agentKey: run.agentKey, outcome: `error:${message.slice(0, 200)}` }
         }
       }
 
-      const deadlineMs = Date.now() + 120_000
-      const outcomes = await Promise.all(
-        claimedRuns.map(async (run) => {
-          try {
-            const outcome = await processRun(admin, run, {
-              workerId,
-              maxRuns: 1,
-              deadlineMs,
-            })
-            return { runId: run.id, agentKey: run.agentKey, outcome }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : "worker error"
-            await complete(admin, run.id, workerId, { status: "failed", error: message.slice(0, 1000) }).catch(() => null)
-            await recordRunOutcome(admin, run, briefId, "failed", { error: message.slice(0, 1000) }).catch(() => null)
-            return { runId: run.id, agentKey: run.agentKey, outcome: `error:${message.slice(0, 200)}` }
-          }
-        }),
+      const rawOutcomes = await Promise.all(candidates.map((candidate) => claimAndRunOne(candidate)))
+      const outcomes = rawOutcomes.filter(
+        (item): item is { runId: string; agentKey: string; outcome: string } => item !== null,
       )
 
-      return NextResponse.json({ ok: true, worked: claimedRuns.length, outcomes })
+      return NextResponse.json({ ok: true, worked: outcomes.length, outcomes })
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 })
