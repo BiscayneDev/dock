@@ -14,12 +14,14 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     grep: [true, false],
     glob: [true, false],
     webfetch: [true, false],
+    web_search: [true, false],
     memory: [true, false],
     write: [false, false],
     edit: [false, false],
     bash: [false, true],
     diagnostics: [false, false],
     flag_knowledge: [false, false],
+    write_deliverable: [false, false],
   },
   build: {
     read: [true, false],
@@ -29,17 +31,20 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     grep: [true, false],
     glob: [true, false],
     webfetch: [true, false],
+    web_search: [true, false],
     diagnostics: [true, false],
     memory: [true, false],
     // flag_knowledge records an observation about the knowledge base (a write), so it belongs to
     // the executing mode only. Plan mode forbids mutations and explore mode is read-only research;
     // both deny it rather than asking, because a flag is never a deliverable decision.
     flag_knowledge: [true, false],
+    write_deliverable: [true, false],
   },
   explore: {
     read: [true, false],
     grep: [true, false],
     glob: [true, false],
+    web_search: [true, false],
     write: [false, false],
     edit: [false, false],
     bash: [false, true],
@@ -47,6 +52,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     diagnostics: [false, false],
     memory: [false, false],
     flag_knowledge: [false, false],
+    write_deliverable: [false, false],
   },
 };
 
@@ -95,9 +101,9 @@ export interface ToolPolicyInput {
  * in one place. Build mode has no default denies: it is the executing mode.
  */
 export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
-  plan: ["write", "edit", "diagnostics", "flag_knowledge"],
+  plan: ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable"],
   build: [],
-  explore: ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge"],
+  explore: ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable"],
 };
 
 function knownTool(mode: RunMode, tool: string): boolean {

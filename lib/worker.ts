@@ -1,4 +1,4 @@
-import { generateText } from "ai"
+import { generateText, stepCountIs } from "ai"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildModel, collectRunTelemetry, resolveModel } from "@/lib/inference"
 import { createShipyardCapture } from "@/lib/inference/shipyard-capture"
@@ -45,8 +45,10 @@ import { loadInjectableSkills as loadInjectableSkillList } from "@/lib/injectabl
 import { profile, skillInjectionBlock } from "@/lib/agent-templates"
 import { PLAN_GRAPH_INSTRUCTION } from "@/lib/plan-graph"
 import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
-import { readFile } from "fs/promises"
-import { join } from "path"
+import { buildWorkerTools } from "@/lib/worker-tools"
+import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
+
+export const MAX_WORKER_STEPS = 6
 
 // ---------------------------------------------------------------------------
 // Knowledge factory tool: flag_knowledge
@@ -293,14 +295,48 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
   if (skillBlock) systemParts.push(`SKILLS RELEVANT TO THIS RUN (descriptions only):\n${skillBlock}`)
   const effectiveSystem = systemParts.filter(Boolean).join("\n\n") || null
 
+  const deliverables: Array<{ title: string; markdown: string }> = []
+  let stepIndex = 0
+  const tools = buildWorkerTools({
+    admin,
+    workspaceId: run.workspaceId,
+    ownerId: run.ownerId,
+    runId: run.id,
+    mode,
+    onDeliverable: (d) => {
+      deliverables.push(d)
+    },
+    callFlagKnowledge: callFlagKnowledgeTool,
+    recordEvent: (kind, data) => addEvent(admin, run.id, kind, data),
+  })
+  const hasTools = Object.keys(tools).length > 0
+
   await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS)
   try {
     const result = await generateText({
       model: model.model,
       prompt: effectivePrompt,
       ...(effectiveSystem ? { system: effectiveSystem } : {}),
+      ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
+      onStepFinish: async (step) => {
+        await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+        for (const tc of step.toolCalls ?? []) {
+          const rawArgs = "input" in tc ? tc.input : (tc as { args?: unknown }).args
+          await addEvent(admin, run.id, EVENT.toolCall, {
+            tool: tc.toolName,
+            label: summarizeToolCallLabel(tc.toolName, rawArgs),
+            step: ++stepIndex,
+          }).catch(() => null)
+        }
+      },
       abortSignal: AbortSignal.timeout(Math.min(remaining, 150_000)),
     })
+    const finalOutput =
+      (result.text ?? "").trim().length > 0
+        ? result.text
+        : deliverables.length > 0
+          ? deliverables.map((d) => `## ${d.title}\n\n${d.markdown}`).join("\n\n")
+          : result.text
     const telemetry = collectRunTelemetry(result.steps, capture)
     // The model the gateway actually served (x-shipyard-model header, read by the capture). Null if not Shipyard.
     const served = capture.calls[capture.calls.length - 1]
@@ -339,10 +375,10 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
     // Wrapped as { step, snapshot } so resumePlan's step/snapshot shape matches.
     await addEvent(admin, run.id, EVENT.checkpoint, {
       step: 1,
-      snapshot: checkpointData(result.text, run.spentCents + costCents),
+      snapshot: checkpointData(finalOutput, run.spentCents + costCents),
     })
     return finish(admin, { ...run, spentCents: run.spentCents + costCents }, workerId, "succeeded", {
-      output: result.text,
+      output: finalOutput,
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : "model call failed"

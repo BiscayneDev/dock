@@ -2,29 +2,60 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { permissionsFor, modeForColumn, evaluateToolPolicy, DEFAULT_TOOL_DENY } from "../lib/tool-permissions.ts";
 
-const TOOLS = ["read", "write", "edit", "bash", "grep", "glob", "webfetch", "diagnostics", "memory", "flag_knowledge"];
+const TOOLS = [
+  "read",
+  "write",
+  "edit",
+  "bash",
+  "grep",
+  "glob",
+  "webfetch",
+  "web_search",
+  "diagnostics",
+  "memory",
+  "flag_knowledge",
+  "write_deliverable",
+];
 
 test("plan mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("plan").map(p => [p.tool, p]));
-  assert.deepEqual(TOOLS.sort(), Object.keys(perms).sort());
-  for (const t of ["read", "grep", "glob", "webfetch"]) assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
-  for (const t of ["write", "edit", "diagnostics", "flag_knowledge"]) assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false });
+  assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
+  for (const t of ["read", "grep", "glob", "webfetch", "web_search"]) {
+    assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
+  }
+  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable"]) {
+    assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false });
+  }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
   assert.deepEqual(perms.memory, { tool: "memory", allowed: true, ask: false });
 });
 
 test("build mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("build").map(p => [p.tool, p]));
+  assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
   for (const t of TOOLS) assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
 });
 
 test("explore mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("explore").map(p => [p.tool, p]));
-  for (const t of ["read", "grep", "glob"]) assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
+  assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
+  for (const t of ["read", "grep", "glob", "web_search"]) {
+    assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
+  }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
-  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge"]) {
+  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false }, t);
   }
+});
+
+test("web_search and write_deliverable policy across plan, build, and explore", () => {
+  for (const mode of ["plan", "build", "explore"]) {
+    assert.equal(evaluateToolPolicy({ mode, tool: "web_search" }), "allow", `web_search in ${mode}`);
+  }
+  assert.equal(evaluateToolPolicy({ mode: "build", tool: "write_deliverable" }), "allow");
+  assert.equal(evaluateToolPolicy({ mode: "plan", tool: "write_deliverable" }), "deny");
+  assert.equal(evaluateToolPolicy({ mode: "explore", tool: "write_deliverable" }), "deny");
+  assert.equal(evaluateToolPolicy({ mode: "explore", tool: "webfetch" }), "deny");
 });
 
 test("modeForColumn mappings", () => {

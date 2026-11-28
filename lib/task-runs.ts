@@ -58,6 +58,8 @@ export const EVENT = {
   actionExecuted: "action_executed",
   actionFailed: "action_failed",
   modelCall: "model_call",
+  toolCall: "tool_call",
+  deliverable: "deliverable",
   costUnknown: "cost_unknown",
   completed: "completed",
   failed: "failed",
