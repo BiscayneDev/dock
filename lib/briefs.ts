@@ -154,11 +154,6 @@ export function validateBrief(raw: unknown, maxBudgetCents: number): BriefPropos
     agentKey = b.agent
   }
 
-  const declared = Array.isArray(b.risk_flags)
-    ? b.risk_flags.filter((f): f is RiskFlag => typeof f === "string" && (RISK_FLAGS as readonly string[]).includes(f))
-    : []
-  const riskFlags = Array.from(new Set<RiskFlag>([...declared, ...detectRiskFlags(`${goal} ${deliverables.join(" ")} ${context}`)]))
-
   const parsed = parseAssignments(b.assignments)
   if (typeof parsed === "string") return parsed
   // Without explicit assignments, the whole task goes to the single agent named (or the chief) with the standard prompt.
@@ -351,4 +346,118 @@ export function checkMonthlyCap(input: { capCents: number | null; spentCents: nu
   if (capCents === null) return { ok: true, capCents, spentCents, reservedCents, remainingCents: null }
   const remainingCents = capCents - spentCents - reservedCents
   return { ok: remainingCents >= 0, capCents, spentCents, reservedCents, remainingCents }
+}
+
+// ── Swarm fan-in synthesis ──────────────────────────────────────────────────
+
+export const SPECIALIST_LABELS: Record<string, string> = {
+  scout: "Researcher",
+  builder: "Builder",
+  "deal-flow": "Growth",
+  baron: "Operations",
+}
+
+export const SWARM_SUMMARY_MAX = 2000
+export const SWARM_MARKDOWN_MAX = 8000
+
+export interface SwarmSynthesisRun {
+  agentKey: string
+  agentName?: string | null
+  status: string
+  output: string | null
+  error?: string | null
+}
+
+function trimTopHeading(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ""
+  const stripped = trimmed.replace(/^#{1,2}\s+[^\r\n]+(?:\r?\n)+/, "").trim()
+  return stripped || trimmed.replace(/^#{1,2}\s+/, "").trim()
+}
+
+function firstTakeaway(raw: string): string {
+  const cleaned = trimTopHeading(raw)
+  if (!cleaned) return ""
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !/^\|?[\s:-]+\|[\s|:-]*$/.test(l) && !/^#{1,6}\s+/.test(l))
+  const pick = lines[0] ?? cleaned.split(/\r?\n/)[0] ?? ""
+  return pick
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^\d+\.\s+/, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+function clipText(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text
+  return `${text.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`
+}
+
+/**
+ * Combines 1+ finished specialist runs into a structured Chief synthesis (`fullMarkdown`, <=8000 chars)
+ * and a crisp executive digest (`summary`, <=2000 chars for `project_briefs.output_summary`).
+ */
+export function composeSwarmSynthesis(
+  goal: string,
+  runs: ReadonlyArray<SwarmSynthesisRun>,
+): { summary: string; fullMarkdown: string } {
+  const cleanGoal = goal.trim().replace(/\s+/g, " ").slice(0, BRIEF_GOAL_MAX) || "Untitled brief"
+  const total = runs.length
+  const succeeded = runs.filter((r) => r.status === "succeeded")
+
+  // Executive digest (`[Researcher] ... · [Builder] ...`), budgeted per succeeded specialist so none are dropped.
+  const digestEntries = succeeded
+    .map((r) => {
+      const label = SPECIALIST_LABELS[r.agentKey] ?? (r.agentName?.trim() || r.agentKey || "Specialist")
+      const takeaway = r.output ? firstTakeaway(r.output) : ""
+      return takeaway ? { label, takeaway } : null
+    })
+    .filter((x): x is { label: string; takeaway: string } => x !== null)
+
+  let summary = ""
+  if (digestEntries.length > 0) {
+    const separatorOverhead = (digestEntries.length - 1) * 3
+    const perEntryBudget = Math.max(
+      40,
+      Math.floor((SWARM_SUMMARY_MAX - separatorOverhead) / digestEntries.length),
+    )
+    summary = digestEntries
+      .map(({ label, takeaway }) => {
+        const prefix = `[${label}] `
+        return `${prefix}${clipText(takeaway, Math.max(20, perEntryBudget - prefix.length))}`
+      })
+      .join(" · ")
+      .slice(0, SWARM_SUMMARY_MAX)
+  }
+
+  // Full Markdown deliverable (`# Swarm deliverable — ${goal}` + status header + `## <AgentName>` per run).
+  const header = `# Swarm deliverable — ${cleanGoal}\n\n_${succeeded.length}/${total} specialists succeeded_`
+  if (total === 0) {
+    return { summary, fullMarkdown: header.slice(0, SWARM_MARKDOWN_MAX) }
+  }
+
+  const availableForSections = Math.max(400, SWARM_MARKDOWN_MAX - header.length - total * 4)
+  const perSectionBudget = Math.max(120, Math.floor(availableForSections / total))
+
+  const sections = runs.map((r) => {
+    const agentHeading = r.agentName?.trim() || SPECIALIST_LABELS[r.agentKey] || r.agentKey || "Specialist"
+    const prefix = `## ${agentHeading}\n\n`
+    let body: string
+    if (r.status === "succeeded") {
+      body = r.output ? trimTopHeading(r.output) : "_Completed with no output._"
+      if (!body) body = "_Completed with no output._"
+    } else {
+      const reason = r.error?.trim() || r.status || "did not finish"
+      body = `_Specialist ${r.status}: ${reason}._`
+    }
+    const maxBody = Math.max(40, perSectionBudget - prefix.length)
+    return `${prefix}${clipText(body, maxBody)}`
+  })
+
+  const fullMarkdown = clipText(`${header}\n\n${sections.join("\n\n")}`, SWARM_MARKDOWN_MAX)
+  return { summary, fullMarkdown }
 }

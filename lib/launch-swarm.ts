@@ -1,0 +1,272 @@
+/**
+ * Launch Swarm Brief composer.
+ *
+ * Pure module: ZERO runtime imports and no I/O so `node --test` loads it directly under Node 25
+ * native type-stripping. Produces a `BriefProposal`-compatible 4-specialist proposal that starts in
+ * `proposed` ($0 spent, 0 runs created until owner approval).
+ */
+
+export const LAUNCH_SPECIALIST_KEYS = ["scout", "builder", "deal-flow", "baron"] as const
+export type LaunchSpecialistKey = (typeof LAUNCH_SPECIALIST_KEYS)[number]
+
+export interface SpecialistRoleMeta {
+  label: string
+  focus: string
+}
+
+export const LAUNCH_SPECIALIST_ROLES: Record<LaunchSpecialistKey, SpecialistRoleMeta> = {
+  scout: {
+    label: "Researcher",
+    focus: "Market & competitor intelligence",
+  },
+  builder: {
+    label: "Builder",
+    focus: "Product & engineering architecture",
+  },
+  "deal-flow": {
+    label: "Growth",
+    focus: "Distribution, positioning & first customers",
+  },
+  baron: {
+    label: "Operations",
+    focus: "Unit economics, pricing & risk guardrails",
+  },
+}
+
+export const DEFAULT_SPECIALIST_ROLE_MAP: Record<LaunchSpecialistKey, string> = {
+  scout: LAUNCH_SPECIALIST_ROLES.scout.label,
+  builder: LAUNCH_SPECIALIST_ROLES.builder.label,
+  "deal-flow": LAUNCH_SPECIALIST_ROLES["deal-flow"].label,
+  baron: LAUNCH_SPECIALIST_ROLES.baron.label,
+}
+
+export const SPECIALIST_ROLE_MAP = DEFAULT_SPECIALIST_ROLE_MAP
+
+export const LAUNCH_GOAL_MAX = 280
+export const LAUNCH_CONTEXT_MAX = 1199
+export const LAUNCH_PROMPT_MAX = 1500
+export const LAUNCH_DELIVERABLE_MAX = 119
+export const DEFAULT_LAUNCH_BUDGET_CENTS = 40
+export const MIN_LAUNCH_BUDGET_CENTS = 4
+export const MAX_LAUNCH_BUDGET_CENTS = 2000
+
+export type LaunchRiskFlag = "spends_money" | "contacts_people" | "publishes_externally" | "deletes_data"
+
+export interface LaunchAssignment {
+  agentKey: string
+  prompt: string
+  skills: string[]
+}
+
+export interface LaunchSwarmProposal {
+  goal: string
+  context: string
+  deliverables: string[]
+  budgetCents: number
+  agentKey: string
+  assignments: LaunchAssignment[]
+  riskFlags: LaunchRiskFlag[]
+}
+
+export interface LaunchRosterEntry {
+  key: string
+  displayName: string
+  isChief?: boolean
+}
+
+export interface LaunchSwarmInput {
+  goal: string
+  source?: string | null
+  story?: string | null
+  stage?: string | null
+  direction?: string | null
+  customer?: string | null
+  pricing?: string | null
+  payment?: string | null
+  acquisition?: string | null
+  rules?: string[]
+  roster?: LaunchRosterEntry[]
+  budgetCents?: number
+}
+
+function cleanField(value: string | null | undefined, maxLen = 140): string | null {
+  if (typeof value !== "string") return null
+  const normalized = value.trim().replace(/\s+/g, " ")
+  if (!normalized || /^not set\b/i.test(normalized)) return null
+  return normalized.slice(0, maxLen)
+}
+
+function clampBudget(budgetCents: number | undefined): number {
+  if (typeof budgetCents !== "number" || !Number.isFinite(budgetCents)) {
+    return DEFAULT_LAUNCH_BUDGET_CENTS
+  }
+  return Math.max(MIN_LAUNCH_BUDGET_CENTS, Math.min(MAX_LAUNCH_BUDGET_CENTS, Math.floor(budgetCents)))
+}
+
+function resolveSpecialistKeys(roster?: LaunchRosterEntry[]): Record<LaunchSpecialistKey, string> {
+  const nonChiefs = Array.isArray(roster) ? roster.filter((r) => r && !r.isChief && typeof r.key === "string") : []
+  const pick = (target: LaunchSpecialistKey): string => {
+    const exact = nonChiefs.find((r) => r.key.trim().toLowerCase() === target)
+    const key = exact?.key.trim()
+    return key && /^[a-z0-9_-]{1,64}$/.test(key) ? key : target
+  }
+  return {
+    scout: pick("scout"),
+    builder: pick("builder"),
+    "deal-flow": pick("deal-flow"),
+    baron: pick("baron"),
+  }
+}
+
+function buildContext(
+  goal: string,
+  fields: {
+    source: string | null
+    story: string | null
+    stage: string | null
+    direction: string | null
+    customer: string | null
+    pricing: string | null
+    payment: string | null
+    acquisition: string | null
+  },
+  rules: string[],
+): string {
+  const lines: string[] = [`Venture goal: ${goal}`]
+  if (fields.source) lines.push(`Starting point: ${fields.source}`)
+  if (fields.story) lines.push(`Origin: ${fields.story}`)
+  if (fields.stage) lines.push(`Current stage: ${fields.stage}`)
+  if (fields.direction) lines.push(`Direction: ${fields.direction}`)
+  if (fields.customer) lines.push(`First paying customer: ${fields.customer}`)
+  if (fields.pricing) lines.push(`Pricing model: ${fields.pricing}`)
+  if (fields.payment) lines.push(`Payment rail: ${fields.payment}`)
+  if (fields.acquisition) lines.push(`Acquisition channel: ${fields.acquisition}`)
+  if (rules.length > 0) {
+    lines.push(`Workspace rules: ${rules.join("; ")}`)
+  }
+  const joined = lines.join("\n")
+  return joined.length <= LAUNCH_CONTEXT_MAX ? joined : `${joined.slice(0, LAUNCH_CONTEXT_MAX - 1).trimEnd()}…`
+}
+
+function clipPrompt(text: string): string {
+  return text.length <= LAUNCH_PROMPT_MAX ? text : `${text.slice(0, LAUNCH_PROMPT_MAX - 1).trimEnd()}…`
+}
+
+/**
+ * Composes a 4-specialist Launch Swarm Brief from saved venture/workspace profile answers.
+ * Returns `null` if `goal` is empty or whitespace — never invents a goal.
+ */
+export function composeLaunchSwarmBrief(input: LaunchSwarmInput): LaunchSwarmProposal | null {
+  if (!input || typeof input.goal !== "string") return null
+  const goal = input.goal.trim().replace(/\s+/g, " ").slice(0, LAUNCH_GOAL_MAX)
+  if (!goal) return null
+
+  const budgetCents = clampBudget(input.budgetCents)
+  const keys = resolveSpecialistKeys(input.roster)
+
+  const fields = {
+    source: cleanField(input.source, 120),
+    story: cleanField(input.story, 120),
+    stage: cleanField(input.stage, 100),
+    direction: cleanField(input.direction, 120),
+    customer: cleanField(input.customer, 120),
+    pricing: cleanField(input.pricing, 100),
+    payment: cleanField(input.payment, 100),
+    acquisition: cleanField(input.acquisition, 120),
+  }
+
+  const rules = Array.isArray(input.rules)
+    ? input.rules
+        .filter((r): r is string => typeof r === "string")
+        .map((r) => r.trim().replace(/\s+/g, " ").slice(0, 120))
+        .filter(Boolean)
+        .slice(0, 8)
+    : []
+
+  const context = buildContext(goal, fields, rules)
+
+  const customerLine = fields.customer ?? "early adopters with urgent need"
+  const pricingLine = fields.pricing ?? "lean starter pricing"
+  const paymentLine = fields.payment ?? "USDC checkout (MoonPay Commerce paylinks or x402 on Solana/Base)"
+  const stageLine = fields.stage ?? "pre-launch"
+  const acquisitionLine = fields.acquisition ?? "high-signal founder channels and niche communities"
+  const sourceLine = fields.source ? `Starting point: ${fields.source}. ` : ""
+  const directionLine = fields.direction ? `Direction: ${fields.direction}. ` : ""
+  const rulesSummary =
+    rules.length > 0
+      ? rules.join("; ").slice(0, 320)
+      : "No external spend, outreach, or public posting without explicit owner approval"
+
+  const scoutPrompt = clipPrompt(
+    [
+      `Role: Researcher — Market & competitor intelligence for: "${goal}".`,
+      `Target first customer: ${customerLine}. ${directionLine}`.trim(),
+      `Use web_search and webfetch to verify real live competitors, current pricing pages, and positioning gaps. If write_deliverable is available, save the artifact as "competitor-landscape.md".`,
+      `Produce concrete evidence, not generic advice:`,
+      `1. Markdown table of the top 5 real alternatives (Columns: Competitor | URL | Core Offer | Live Pricing | Key Weakness for ${customerLine}).`,
+      `2. Sharpest market wedge: 3 bullet checklist items explaining why ${customerLine} switches or buys now.`,
+      `3. Pricing benchmark range grounded in the live alternatives you checked.`,
+    ].join("\n"),
+  )
+
+  const builderPrompt = clipPrompt(
+    [
+      `Role: Builder — Technical & MVP execution spec for: "${goal}".`,
+      `${sourceLine}Stage: ${stageLine}. Pricing: ${pricingLine}. Payment rail: ${paymentLine}.`,
+      `Use web_search or webfetch if needed to confirm current SDK/protocol details (for USDC, prefer MoonPay Commerce paylinks or x402 on Solana USDC then Base USDC). If write_deliverable is available, save as "mvp-architecture.md".`,
+      `Deliver a build-ready engineering spec, not vague platitudes:`,
+      `1. Core user loop: numbered end-to-end flow from first visit to value delivered in <5 steps.`,
+      `2. Architecture & checkout table (Columns: Layer | Concrete Choice | Responsibility) covering product core, metering/entitlements for ${pricingLine}, and payment verification via ${paymentLine}.`,
+      `3. First shippable milestone checklist (6–8 concrete tasks an engineer can ship in 48 hours, plus explicit non-goals to defer).`,
+    ].join("\n"),
+  )
+
+  const growthPrompt = clipPrompt(
+    [
+      `Role: Growth — First-10-customers distribution plan for: "${goal}".`,
+      `Target customer: ${customerLine}. Current stage: ${stageLine}. Primary acquisition path: ${acquisitionLine}.`,
+      `Use web_search and webfetch to pinpoint specific, real communities, directories, or distribution venues where ${customerLine} already gathers. Planning only — do NOT contact anyone or publish externally. If write_deliverable is available, save as "first-10-customers.md".`,
+      `Deliver a concrete playbook:`,
+      `1. Positioning angle: one-line hook + 3 proof points tailored to ${customerLine}.`,
+      `2. Markdown experiment table of 3 ranked acquisition experiments tailored to ${acquisitionLine} (Columns: Channel | Exact Venue/Format | Offer/CTA | Target Metric | Effort).`,
+      `3. Day-1 to Day-7 execution checklist for landing the first 10 paying customers.`,
+    ].join("\n"),
+  )
+
+  const baronPrompt = clipPrompt(
+    [
+      `Role: Operations — Unit economics, pricing & risk guardrails for: "${goal}".`,
+      `Customer: ${customerLine}. Pricing model: ${pricingLine}. Payment rail: ${paymentLine}.`,
+      `Active operating rules: ${rulesSummary}.`,
+      `Use web_search or webfetch if benchmark infra/API unit costs are needed. If write_deliverable is available, save as "unit-economics-guardrails.md".`,
+      `Deliver concrete numbers and enforceable controls:`,
+      `1. Cost floor breakdown per active customer/transaction (inference, hosting, payment/settlement fees).`,
+      `2. Unit-economics table across Low / Base / Heavy usage tiers (Columns: Tier | Price | Direct Cost | Net Margin % | Break-even Volume).`,
+      `3. Operating & compliance guardrail checklist enforcing spend caps, approval gates, and every active workspace rule.`,
+    ].join("\n"),
+  )
+
+  const assignments: LaunchAssignment[] = [
+    { agentKey: keys.scout, prompt: scoutPrompt, skills: [] },
+    { agentKey: keys.builder, prompt: builderPrompt, skills: [] },
+    { agentKey: keys["deal-flow"], prompt: growthPrompt, skills: [] },
+    { agentKey: keys.baron, prompt: baronPrompt, skills: [] },
+  ]
+
+  const deliverables = [
+    "Competitor & market matrix (top 5 live alternatives, pricing, and wedge)".slice(0, LAUNCH_DELIVERABLE_MAX),
+    "MVP technical spec (core user loop, checkout architecture, first milestone)".slice(0, LAUNCH_DELIVERABLE_MAX),
+    "First-10-customers distribution plan (channels, positioning, 3 experiments)".slice(0, LAUNCH_DELIVERABLE_MAX),
+    "Unit economics & risk guardrails (cost floor, margin table, spend caps)".slice(0, LAUNCH_DELIVERABLE_MAX),
+  ]
+
+  return {
+    goal,
+    context,
+    deliverables,
+    budgetCents,
+    agentKey: assignments[0].agentKey,
+    assignments,
+    riskFlags: [],
+  }
+}

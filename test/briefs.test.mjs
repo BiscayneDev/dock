@@ -211,3 +211,99 @@ test("protocol: the chief sees the roster, the assignment shape and its distilli
   assert.match(text, /distill the owner's request/)
   assert.match(MAKE_TASK_INSTRUCTION, /Read the whole thread above/)
 })
+
+// ── Swarm fan-in synthesis ──
+import { SPECIALIST_LABELS, composeSwarmSynthesis } from "../lib/briefs.ts"
+
+test("swarm synthesis: SPECIALIST_LABELS covers the 4 launch specialist keys", () => {
+  assert.deepEqual(SPECIALIST_LABELS, {
+    scout: "Researcher",
+    builder: "Builder",
+    "deal-flow": "Growth",
+    baron: "Operations",
+  })
+})
+
+test("swarm synthesis: 4/4 succeeded builds fullMarkdown with trimmed top headings and crisp summary", () => {
+  const { summary, fullMarkdown } = composeSwarmSynthesis("Ship x402 API gateway", [
+    {
+      agentKey: "scout",
+      status: "succeeded",
+      output: "# Competitor Matrix\n\nTop 5 alternatives lack native Solana USDC settlement.\n\n| Name | Price |\n| --- | --- |\n| Kong | $99/mo |",
+    },
+    {
+      agentKey: "builder",
+      agentName: "Forge",
+      status: "succeeded",
+      output: "## MVP Architecture\nCore proxy verifies x402 payment proof in <15ms before upstream forwarding.",
+    },
+    {
+      agentKey: "deal-flow",
+      status: "succeeded",
+      output: "- Launch wedge: open-source middleware repo + 3 founder demo threads.",
+    },
+    {
+      agentKey: "baron",
+      status: "succeeded",
+      output: "Gross margin holds at 78% at $0.002/call floor with hard $20/mo workspace caps.",
+    },
+  ])
+
+  assert.ok(fullMarkdown.startsWith("# Swarm deliverable — Ship x402 API gateway\n\n"))
+  assert.match(fullMarkdown, /4\/4 specialists succeeded/)
+  assert.match(fullMarkdown, /## Researcher\n\nTop 5 alternatives/)
+  assert.doesNotMatch(fullMarkdown, /# Competitor Matrix/)
+  assert.match(fullMarkdown, /## Forge\n\nCore proxy verifies/)
+  assert.doesNotMatch(fullMarkdown, /## MVP Architecture/)
+  assert.match(fullMarkdown, /## Growth/)
+  assert.match(fullMarkdown, /## Operations/)
+  assert.ok(fullMarkdown.length <= 8000)
+
+  assert.match(summary, /\[Researcher\] Top 5 alternatives lack native Solana USDC settlement\./)
+  assert.match(summary, /· \[Builder\] Core proxy verifies x402 payment proof/)
+  assert.match(summary, /· \[Growth\] Launch wedge: open-source middleware repo/)
+  assert.match(summary, /· \[Operations\] Gross margin holds at 78%/)
+  assert.ok(summary.length <= 2000)
+})
+
+test("swarm synthesis: partial failure keeps succeeded takeaways in summary and surfaces failure reason in markdown", () => {
+  const { summary, fullMarkdown } = composeSwarmSynthesis("Validate pricing tiers", [
+    {
+      agentKey: "scout",
+      status: "succeeded",
+      output: "Benchmarked 5 tools clustering around $19–$49/mo.",
+    },
+    {
+      agentKey: "builder",
+      status: "failed",
+      output: null,
+      error: "budget",
+    },
+  ])
+
+  assert.match(fullMarkdown, /1\/2 specialists succeeded/)
+  assert.match(fullMarkdown, /## Researcher\n\nBenchmarked 5 tools/)
+  assert.match(fullMarkdown, /## Builder[\s\S]*budget/)
+  assert.match(summary, /\[Researcher\] Benchmarked 5 tools clustering around \$19–\$49\/mo\./)
+  assert.doesNotMatch(summary, /\[Builder\]/)
+})
+
+test("swarm synthesis: enforces <=2000 summary cap and <=8000 fullMarkdown cap on oversized outputs", () => {
+  const giantLine = "Concrete finding with numbers and tables ".repeat(40)
+  const giantBody = `${giantLine}\n\n${"Detailed section row | value | metric\n".repeat(120)}`
+  const { summary, fullMarkdown } = composeSwarmSynthesis("Stress test caps", [
+    { agentKey: "scout", status: "succeeded", output: giantBody },
+    { agentKey: "builder", status: "succeeded", output: giantBody },
+    { agentKey: "deal-flow", status: "succeeded", output: giantBody },
+    { agentKey: "baron", status: "succeeded", output: giantBody },
+  ])
+
+  assert.ok(summary.length > 0 && summary.length <= 2000, `summary length ${summary.length} exceeded 2000`)
+  assert.ok(fullMarkdown.length > 0 && fullMarkdown.length <= 8000, `fullMarkdown length ${fullMarkdown.length} exceeded 8000`)
+  assert.match(summary, /\[Researcher\]/)
+  assert.match(summary, /\[Builder\]/)
+  assert.match(summary, /\[Growth\]/)
+  assert.match(summary, /\[Operations\]/)
+  assert.match(fullMarkdown, /## Researcher/)
+  assert.match(fullMarkdown, /## Operations/)
+})

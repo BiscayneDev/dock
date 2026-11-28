@@ -2,12 +2,15 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { enqueueRun, type TaskRun } from "@/lib/queue"
 import { resolveAgentExplore } from "@/lib/agent-flags"
 import { resolveModelRef } from "@/lib/inference"
+import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
 import {
   canApprove,
   canCancel,
   checkMonthlyCap,
+  composeSwarmSynthesis,
   monthStartIso,
   pickChief,
+  SPECIALIST_LABELS,
   type RosterEntry,
   composeRunPrompt,
   outcomeForRun,
@@ -162,11 +165,11 @@ export async function ensureCentralConversation(
   return { id: data.id as string }
 }
 
-/** Stores proposals from one assistant reply. Each becomes a `proposed` brief plus a ledger line. */
+/** Stores proposals from one assistant reply or swarm composer. Each becomes a `proposed` brief plus a ledger line. */
 export async function createBriefs(
   client: SupabaseClient,
   scope: Scope,
-  input: { projectId: string; conversationId: string; proposals: BriefProposal[]; defaultAgentKey: string },
+  input: { projectId: string | null; conversationId: string | null; proposals: BriefProposal[]; defaultAgentKey: string },
 ): Promise<Brief[]> {
   const out: Brief[] = []
   for (const p of input.proposals) {
@@ -216,6 +219,26 @@ export async function listBriefsForProject(client: SupabaseClient, projectId: st
     .eq("project_id", projectId)
     .order("created_at", { ascending: false })
     .limit(limit)
+  if (error) throw new Error(`briefs: ${error.message}`)
+  return ((data ?? []) as unknown as Row[]).map(toBrief)
+}
+
+export async function listBriefsForWorkspace(
+  client: SupabaseClient,
+  workspaceId: string,
+  opts: { projectId?: string | null; limit?: number } = {},
+): Promise<Brief[]> {
+  const limit = opts.limit ?? 15
+  let query = client
+    .from("project_briefs")
+    .select(BRIEF_COLS)
+    .eq("workspace_id", workspaceId)
+    .order("created_at", { ascending: false })
+    .limit(limit)
+  if (opts.projectId) {
+    query = query.eq("project_id", opts.projectId)
+  }
+  const { data, error } = await query
   if (error) throw new Error(`briefs: ${error.message}`)
   return ((data ?? []) as unknown as Row[]).map(toBrief)
 }
@@ -329,9 +352,10 @@ export async function approveBrief(
   const share = Math.max(1, Math.floor(total / assignments.length))
   const runs: TaskRun[] = []
   try {
+    const shipyardReady = Boolean(process.env.SHIPYARD_INFERENCE_URL || process.env.SHIPYARD_INFERENCE_API_KEY)
     for (const a of assignments) {
       const agentKey = a.agentKey ?? current.agentKey
-      const model = resolveModelRef(agentKey)
+      const model = resolveModelRef(agentKey) ?? (shipyardReady ? SHIPYARD_AUTO_MODEL : null)
       if (!model) throw new Error(`No model configured for ${agentKey}`)
       runs.push(
         await enqueueRun(client, {
@@ -410,6 +434,7 @@ export async function cancelBrief(client: SupabaseClient, scope: Scope, briefId:
 /**
  * Called by the worker when a brief-linked run finishes. Updates the brief, writes the ledger line, and posts the
  * result into the central thread so the work shows up where the conversation is. Service-role client only.
+ * Never throws into the worker.
  */
 export async function recordRunOutcome(
   admin: SupabaseClient,
@@ -418,64 +443,97 @@ export async function recordRunOutcome(
   status: "succeeded" | "failed" | "cancelled",
   detail: { output?: string | null; error?: string | null },
 ): Promise<void> {
-  const brief = await getBrief(admin, briefId)
-  if (!brief) return
-  const { ledgerKind } = outcomeForRun(status)
-  const summary = (detail.output ?? "").trim().slice(0, 2000)
-  const scope = { workspaceId: run.workspaceId, ownerId: run.ownerId }
+  try {
+    const brief = await getBrief(admin, briefId)
+    if (!brief) return
+    const { ledgerKind } = outcomeForRun(status)
+    const summary = (detail.output ?? "").trim().slice(0, 2000)
+    const scope = { workspaceId: run.workspaceId, ownerId: run.ownerId }
 
-  // This subagent's outcome: its own ledger line and its own result message in the thread.
-  await writeLedger(admin, scope, {
-    projectId: run.projectId,
-    briefId,
-    runId: run.id,
-    kind: ledgerKind,
-    agentKey: run.agentKey,
-    summary:
-      status === "succeeded"
-        ? summary.split("\n")[0] || brief.goal
-        : `${brief.goal}: ${detail.error ?? status}`,
-    costCents: run.spentCents,
-  })
-  if (brief.conversationId) {
-    const content = status === "succeeded" ? summary || "Finished with no output." : `The run stopped: ${detail.error ?? status}.`
-    await admin.from("messages").insert({
-      conversation_id: brief.conversationId,
-      role: "agent",
-      content,
-      agent: run.agentKey,
-      meta: { kind: "result", briefId, runId: run.id },
+    // This subagent's outcome: its own ledger line and its own result message in the thread.
+    await writeLedger(admin, scope, {
+      projectId: run.projectId,
+      briefId,
+      runId: run.id,
+      kind: ledgerKind,
+      agentKey: run.agentKey,
+      summary:
+        status === "succeeded"
+          ? summary.split("\n")[0] || brief.goal
+          : `${brief.goal}: ${detail.error ?? status}`,
+      costCents: run.spentCents,
     })
-    await admin.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", brief.conversationId)
+    if (brief.conversationId) {
+      const content = status === "succeeded" ? summary || "Finished with no output." : `The run stopped: ${detail.error ?? status}.`
+      await admin.from("messages").insert({
+        conversation_id: brief.conversationId,
+        role: "agent",
+        content,
+        agent: run.agentKey,
+        meta: { kind: "result", briefId, runId: run.id },
+      })
+      await admin.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", brief.conversationId)
+    }
+
+    // The task settles only when every run it spawned has finished.
+    const { data: runRows, error } = await admin
+      .from("task_runs")
+      .select("id, agent_key, status, output, error")
+      .contains("payload", { briefId })
+      .order("created_at", { ascending: true })
+    if (error) return
+    const rows = (runRows ?? []) as Array<{
+      id: string
+      agent_key: string
+      status: string
+      output: string | null
+      error: string | null
+    }>
+    const terminal = new Set(["succeeded", "failed", "cancelled"])
+    if (rows.length === 0 || !rows.every((r) => terminal.has(r.status))) return
+
+    const roster = await loadRoster(admin, run.workspaceId).catch(() => [] as RosterEntry[])
+    const nameByKey = new Map(roster.map((a) => [a.key, a.displayName]))
+    const { summary: synthesisSummary, fullMarkdown } = composeSwarmSynthesis(
+      brief.goal,
+      rows.map((r) => ({
+        agentKey: r.agent_key,
+        agentName: nameByKey.get(r.agent_key) ?? SPECIALIST_LABELS[r.agent_key] ?? r.agent_key,
+        status: r.status,
+        output: r.output,
+        error: r.error,
+      })),
+    )
+
+    const allSucceeded = rows.every((r) => r.status === "succeeded")
+    const now = new Date().toISOString()
+    const { data: settled } = await admin
+      .from("project_briefs")
+      .update({
+        state: allSucceeded ? "succeeded" : "failed",
+        output_summary: synthesisSummary.slice(0, 2000),
+        error: allSucceeded ? null : "one or more subagents did not finish",
+        finished_at: now,
+        updated_at: now,
+      })
+      .eq("id", briefId)
+      .in("state", ["approved", "running"])
+      .select("id")
+
+    if (settled && settled.length > 0 && rows.length > 1 && brief.conversationId) {
+      const synthesisAgent = (await chiefKey(admin, run.workspaceId).catch(() => null)) ?? brief.agentKey
+      await admin.from("messages").insert({
+        conversation_id: brief.conversationId,
+        role: "agent",
+        agent: synthesisAgent,
+        content: fullMarkdown,
+        meta: { kind: "swarm_synthesis", briefId },
+      })
+      await admin.from("conversations").update({ updated_at: now }).eq("id", brief.conversationId)
+    }
+  } catch {
+    // Outcome recording must never throw back into the worker.
   }
-
-  // The task settles only when every run it spawned has finished.
-  const { data: runRows, error } = await admin
-    .from("task_runs")
-    .select("id, status, output")
-    .contains("payload", { briefId })
-  if (error) throw new Error(`task_runs: ${error.message}`)
-  const rows = (runRows ?? []) as Array<{ id: string; status: string; output: string | null }>
-  const terminal = new Set(["succeeded", "failed", "cancelled"])
-  if (rows.length === 0 || !rows.every((r) => terminal.has(r.status))) return
-
-  const allSucceeded = rows.every((r) => r.status === "succeeded")
-  const digest = rows
-    .filter((r) => r.status === "succeeded" && r.output)
-    .map((r) => (r.output ?? "").trim().split("\n")[0])
-    .filter(Boolean)
-    .join(" · ")
-    .slice(0, 2000)
-  await admin
-    .from("project_briefs")
-    .update({
-      state: allSucceeded ? "succeeded" : "failed",
-      output_summary: digest,
-      error: allSucceeded ? null : "one or more subagents did not finish",
-      finished_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", briefId)
 }
 
 /** Hard ceiling on any brief's budget. Same env knob the run queue uses. */

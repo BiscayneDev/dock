@@ -1,0 +1,150 @@
+// Launch Swarm Brief composer (pure, zero runtime imports).
+// Run: node --test test/launch-swarm.test.mjs
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import {
+  DEFAULT_SPECIALIST_ROLE_MAP,
+  LAUNCH_SPECIALIST_KEYS,
+  LAUNCH_SPECIALIST_ROLES,
+  composeLaunchSwarmBrief,
+} from "../lib/launch-swarm.ts"
+
+test("specialist role map: maps the 4 default keys to Researcher, Builder, Growth, Operations", () => {
+  assert.deepEqual(LAUNCH_SPECIALIST_KEYS, ["scout", "builder", "deal-flow", "baron"])
+  assert.deepEqual(DEFAULT_SPECIALIST_ROLE_MAP, {
+    scout: "Researcher",
+    builder: "Builder",
+    "deal-flow": "Growth",
+    baron: "Operations",
+  })
+  assert.match(LAUNCH_SPECIALIST_ROLES.scout.focus, /competitor/i)
+  assert.match(LAUNCH_SPECIALIST_ROLES.builder.focus, /architecture/i)
+  assert.match(LAUNCH_SPECIALIST_ROLES["deal-flow"].focus, /customer/i)
+  assert.match(LAUNCH_SPECIALIST_ROLES.baron.focus, /economics/i)
+})
+
+test("composeLaunchSwarmBrief: returns null when goal is missing or blank (never invents a goal)", () => {
+  assert.equal(composeLaunchSwarmBrief({ goal: "" }), null)
+  assert.equal(composeLaunchSwarmBrief({ goal: "   \n\t  " }), null)
+})
+
+test("composeLaunchSwarmBrief: minimal goal produces 4 specialist assignments, $0.40 default budget, and [] riskFlags", () => {
+  const brief = composeLaunchSwarmBrief({
+    goal: "Instant USDC paylinks and x402 API metering for solo AI toolmakers",
+  })
+  assert.ok(brief)
+  assert.equal(brief.goal, "Instant USDC paylinks and x402 API metering for solo AI toolmakers")
+  assert.equal(brief.budgetCents, 40)
+  assert.equal(brief.agentKey, "scout")
+  assert.deepEqual(brief.riskFlags, [])
+  assert.equal(brief.deliverables.length, 4)
+  for (const d of brief.deliverables) {
+    assert.ok(d.length > 0 && d.length < 120, `deliverable must be <120 chars: ${d}`)
+  }
+  assert.ok(brief.context.length > 0 && brief.context.length < 1200)
+  assert.equal(brief.assignments.length, 4)
+  assert.deepEqual(
+    brief.assignments.map((a) => a.agentKey),
+    ["scout", "builder", "deal-flow", "baron"],
+  )
+
+  for (const a of brief.assignments) {
+    assert.ok(a.prompt.length > 50 && a.prompt.length <= 1500, `prompt length out of range for ${a.agentKey}: ${a.prompt.length}`)
+    assert.match(a.prompt, /Instant USDC paylinks/)
+    assert.match(a.prompt, /web_search|webfetch|write_deliverable/)
+    assert.match(a.prompt, /table|checklist/i)
+    assert.doesNotMatch(a.prompt, /\bvic\b/i)
+    assert.doesNotMatch(a.prompt, /\bstripe\b/i)
+  }
+  assert.doesNotMatch(brief.context, /\bvic\b/i)
+  assert.doesNotMatch(brief.context, /\bstripe\b/i)
+})
+
+test("composeLaunchSwarmBrief: clamps goal to 280 chars and budgetCents to 4..2000", () => {
+  const longGoal = "Ship ".repeat(80)
+  const low = composeLaunchSwarmBrief({ goal: longGoal, budgetCents: 1 })
+  assert.ok(low)
+  assert.equal(low.goal.length, 280)
+  assert.equal(low.budgetCents, 4)
+
+  const high = composeLaunchSwarmBrief({ goal: "Valid goal", budgetCents: 9999 })
+  assert.ok(high)
+  assert.equal(high.budgetCents, 2000)
+
+  const exact = composeLaunchSwarmBrief({ goal: "Valid goal", budgetCents: 120 })
+  assert.ok(exact)
+  assert.equal(exact.budgetCents, 120)
+
+  const nanBudget = composeLaunchSwarmBrief({ goal: "Valid goal", budgetCents: Number.NaN })
+  assert.ok(nanBudget)
+  assert.equal(nanBudget.budgetCents, 40)
+})
+
+test("composeLaunchSwarmBrief: resolves matching non-chief roster keys and falls back cleanly", () => {
+  const brief = composeLaunchSwarmBrief({
+    goal: "Autonomous code review service",
+    roster: [
+      { key: "scout", displayName: "Chief Scout", isChief: true },
+      { key: "builder", displayName: "Forge", isChief: false },
+      { key: "deal-flow", displayName: "Pipeline", isChief: false },
+    ],
+  })
+  assert.ok(brief)
+  assert.deepEqual(
+    brief.assignments.map((a) => a.agentKey),
+    ["scout", "builder", "deal-flow", "baron"],
+  )
+})
+
+test("composeLaunchSwarmBrief: tailors context and prompts to profile fields & rules while omitting empty/skipped values", () => {
+  const brief = composeLaunchSwarmBrief({
+    goal: "Automated podcast show-notes and clip generator",
+    source: "Start blank",
+    story: null,
+    stage: "Nobody yet",
+    direction: "   ",
+    customer: "Solo founder",
+    pricing: "Usage-based",
+    payment: "USDC (crypto)",
+    acquisition: "Founder social posts",
+    rules: ["Never spend money without my approval", "Never post publicly without my approval"],
+  })
+  assert.ok(brief)
+  assert.match(brief.context, /Solo founder/)
+  assert.match(brief.context, /Usage-based/)
+  assert.match(brief.context, /USDC \(crypto\)/)
+  assert.match(brief.context, /Founder social posts/)
+  assert.match(brief.context, /Never spend money without my approval/)
+  assert.doesNotMatch(brief.context, /Origin:/i)
+  assert.doesNotMatch(brief.context, /Direction:/i)
+  assert.doesNotMatch(brief.context, /null|undefined/)
+
+  const [scout, builder, growth, ops] = brief.assignments
+  assert.match(scout.prompt, /Solo founder/)
+  assert.match(builder.prompt, /Usage-based/)
+  assert.match(builder.prompt, /USDC \(crypto\)/)
+  assert.match(growth.prompt, /Founder social posts/)
+  assert.match(ops.prompt, /Never spend money without my approval/)
+})
+
+test("composeLaunchSwarmBrief: enforces strict <1200 context and <=1500 prompt ceilings under worst-case inputs", () => {
+  const huge = "x".repeat(600)
+  const brief = composeLaunchSwarmBrief({
+    goal: "A".repeat(400),
+    source: huge,
+    story: huge,
+    stage: huge,
+    direction: huge,
+    customer: huge,
+    pricing: huge,
+    payment: huge,
+    acquisition: huge,
+    rules: Array.from({ length: 15 }, (_, i) => `Rule ${i + 1}: ${"guardrail ".repeat(30)}`),
+  })
+  assert.ok(brief)
+  assert.ok(brief.goal.length <= 280)
+  assert.ok(brief.context.length < 1200, `context was ${brief.context.length} chars`)
+  for (const a of brief.assignments) {
+    assert.ok(a.prompt.length <= 1500, `${a.agentKey} prompt was ${a.prompt.length} chars`)
+  }
+})
