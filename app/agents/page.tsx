@@ -1,253 +1,379 @@
 "use client"
 
-import { useEffect, useState, useCallback } from "react"
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
+import Link from "next/link"
 import type { AgentData } from "@/app/api/agents/route"
+import { deriveMonogram } from "@/lib/swarm-roster"
 
-// Session key → agent display info
-const SESSION_AGENT_MAP: Record<string, { emoji: string; name: string }> = {
-  subagent: { emoji: "⚡", name: "Builder" },
-  builder: { emoji: "⚡", name: "Builder" },
-  scout: { emoji: "🔭", name: "Scout" },
-  dealflow: { emoji: "🤝", name: "Deal Flow" },
-  "deal-flow": { emoji: "🤝", name: "Deal Flow" },
-  wallet: { emoji: "🏦", name: "Baron" },
+function emptySubscribe() {
+  return () => {}
 }
 
-function resolveSession(key: string): { emoji: string; name: string } {
-  const lower = key.toLowerCase()
-  for (const [pattern, info] of Object.entries(SESSION_AGENT_MAP)) {
-    if (lower.includes(pattern)) return info
-  }
-  return { emoji: "🤖", name: key }
-}
-
-interface Session {
-  key?: string
-  id?: string
-  label?: string
-  model?: string
-  status?: string
-  startedAt?: string
-  created_at?: string
-  [key: string]: unknown
-}
-
-interface ActivityEvent {
-  id: string
-  timestamp: string
-  agentEmoji: string
-  agentName: string
-  action: string
-  detail: string
-}
-
-interface ActivityResponse {
-  events: ActivityEvent[]
-  lastUpdated: string | null
-}
-
-function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 2) return "just now"
-  if (mins < 60) return `${mins}m ago`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h ago`
-  return `${Math.floor(hrs / 24)}d ago`
-}
-
-function truncateModel(model: string): string {
-  return model.replace(/^(anthropic|openai|google)\//, "").slice(0, 30)
-}
-
-function getFormattedDate(): string {
+function formatToday(): string {
   return new Date().toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
+    weekday: "short",
+    month: "short",
     day: "numeric",
   })
 }
 
-// ── Agent Modal ───────────────────────────────────────────────────────────────
+function formatBudget(budget?: number): string | null {
+  if (typeof budget !== "number" || !Number.isFinite(budget)) return null
+  const formatted = Number.isInteger(budget)
+    ? String(budget)
+    : budget.toFixed(2)
+  return `$${formatted}/mo`
+}
+
+function getAgentMonogram(agent: AgentData): string {
+  if (agent.isChief) return "CS"
+  if (agent.monogram && agent.monogram.trim().length >= 2) {
+    return agent.monogram.trim().slice(0, 2).toUpperCase()
+  }
+  return deriveMonogram({
+    kind: agent.isChief ? "chief_of_staff" : "subagent",
+    display_name: agent.name,
+    runtime_agent: agent.runtimeAgent ?? agent.id,
+  })
+}
+
+// ── Monogram Badge ───────────────────────────────────────────────────────────
+
+function MonogramBadge({
+  code,
+  prominent = false,
+}: {
+  code: string
+  prominent?: boolean
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-flex shrink-0 items-center justify-center rounded-[8px] font-mono text-[11px] font-medium tracking-[0.04em] select-none ${
+        prominent ? "h-9 w-9" : "h-8 w-8"
+      }`}
+      style={{
+        backgroundColor: "var(--dock-canvas)",
+        border: "1px solid var(--dock-line-2)",
+        color: "var(--dock-ink)",
+      }}
+    >
+      {code}
+    </span>
+  )
+}
+
+// ── Agent Form Modal ─────────────────────────────────────────────────────────
+
+interface AgentFormPayload {
+  name: string
+  role: string
+  description: string
+  budget: number | null
+  tags: string[]
+}
 
 interface AgentModalProps {
-  agent: AgentData | null  // null = create mode
+  agent: AgentData | null // null = create specialist
   onClose: () => void
-  onSave: (data: Partial<AgentData>) => Promise<void>
+  onSave: (payload: AgentFormPayload) => Promise<void>
 }
 
 function AgentModal({ agent, onClose, onSave }: AgentModalProps) {
   const isCreate = agent === null
+  const isChief = Boolean(agent?.isChief)
+
   const [name, setName] = useState(agent?.name ?? "")
-  const [emoji, setEmoji] = useState(agent?.emoji ?? "🤖")
-  const [role, setRole] = useState(agent?.role ?? "")
+  const [role, setRole] = useState(
+    agent?.role ?? (isChief ? "Chief of Staff" : ""),
+  )
   const [description, setDescription] = useState(agent?.description ?? "")
-  const [accent, setAccent] = useState(agent?.accent ?? "#6366f1")
+  const [budgetInput, setBudgetInput] = useState(
+    typeof agent?.budget === "number" ? String(agent.budget) : isCreate ? "25" : "",
+  )
   const [tagsInput, setTagsInput] = useState(agent?.tags?.join(", ") ?? "")
   const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !saving) {
+        onClose()
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [onClose, saving])
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setFormError(null)
+
+    const trimmedBudget = budgetInput.trim()
+    let parsedBudget: number | null = null
+    if (trimmedBudget !== "") {
+      const num = Number(trimmedBudget)
+      if (!Number.isFinite(num) || num < 0 || num > 100_000) {
+        setFormError("Monthly cap must be between $0 and $100,000.")
+        return
+      }
+      parsedBudget = Math.round(num * 100) / 100
+    }
+
+    const tags = tagsInput
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean)
+
     setSaving(true)
     try {
-      const tags = tagsInput
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean)
-      await onSave({ name, emoji, role, description, accent, tags })
+      await onSave({
+        name: name.trim(),
+        role: role.trim(),
+        description: description.trim(),
+        budget: parsedBudget,
+        tags,
+      })
       onClose()
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "Could not save agent changes.",
+      )
     } finally {
       setSaving(false)
     }
   }
 
-  const inputStyle = {
-    backgroundColor: "var(--surface-2)",
-    border: "1px solid var(--line)",
-    color: "var(--ink)",
-    outline: "none",
+  const fieldStyle = {
+    backgroundColor: "var(--dock-canvas)",
+    border: "1px solid var(--dock-control-line)",
+    color: "var(--dock-ink)",
   } as const
+
+  const previewMonogram = isChief
+    ? "CS"
+    : deriveMonogram({
+        kind: "subagent",
+        display_name: name || "Agent",
+        runtime_agent: agent?.runtimeAgent ?? agent?.id ?? "",
+      })
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="agent-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: "rgba(0,0,0,0.7)" }}
+      style={{ backgroundColor: "rgba(10, 10, 11, 0.82)" }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose()
+      }}
     >
       <div
-        className="w-full max-w-md space-y-5 rounded-[17px] p-7"
+        className="w-full max-w-[480px] rounded-[10px]"
         style={{
-          backgroundColor: "var(--surface-1)",
-          border: "1px solid var(--line)",
+          backgroundColor: "var(--dock-panel)",
+          border: "1px solid var(--dock-line-2)",
+          color: "var(--dock-ink)",
         }}
       >
-        <div className="flex items-baseline justify-between">
-          <h2 className="font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-            {isCreate ? "New agent" : `Edit · ${agent.name}`}
-          </h2>
+        <div
+          className="flex items-center justify-between gap-3 px-5 py-4"
+          style={{ borderBottom: "1px solid var(--dock-line)" }}
+        >
+          <div className="flex items-center gap-3">
+            <MonogramBadge code={previewMonogram} />
+            <div>
+              <h2
+                id="agent-modal-title"
+                className="text-[15px] font-medium"
+                style={{ color: "var(--dock-ink)" }}
+              >
+                {isCreate
+                  ? "Add specialist"
+                  : isChief
+                    ? `Edit Chief of Staff`
+                    : `Edit ${agent.name}`}
+              </h2>
+              <p
+                className="font-mono text-[11px]"
+                style={{ color: "#6b6b73" }}
+              >
+                {isCreate
+                  ? "Creates a workspace specialist in Supabase"
+                  : `@${agent.runtimeAgent ?? agent.id}`}
+              </p>
+            </div>
+          </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-[15px] leading-none transition-colors"
-            style={{ color: "var(--ink-3)" }}
+            disabled={saving}
+            className="min-h-[36px] rounded-[8px] px-2.5 text-[13px] transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+            style={{
+              border: "1px solid var(--dock-line-2)",
+              color: "var(--dock-ink-2)",
+              backgroundColor: "transparent",
+            }}
           >
-            ✕
+            Close
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="flex gap-3">
-            <div className="w-20">
-              <label className="mb-1.5 block font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-                Emoji
-              </label>
-              <input
-                value={emoji}
-                onChange={(e) => setEmoji(e.target.value)}
-                className="w-full rounded-[10px] px-3 py-2 text-center text-xl"
-                style={inputStyle}
-                maxLength={4}
-                required
-              />
-            </div>
-            <div className="flex-1">
-              <label className="mb-1.5 block font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
+        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_150px]">
+            <div>
+              <label
+                htmlFor="agent-name-input"
+                className="mb-1.5 block font-mono text-[11px]"
+                style={{ color: "var(--dock-ink-2)" }}
+              >
                 Name
               </label>
               <input
+                id="agent-name-input"
+                type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-[10px] px-3 py-2 text-[13px]"
-                style={inputStyle}
-                placeholder="Agent name"
+                maxLength={24}
                 required
+                placeholder="e.g. Legal Counsel"
+                className="min-h-[40px] w-full rounded-[8px] px-3 py-2 text-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                style={fieldStyle}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="agent-budget-input"
+                className="mb-1.5 block font-mono text-[11px]"
+                style={{ color: "var(--dock-ink-2)" }}
+              >
+                Monthly cap (USD)
+              </label>
+              <input
+                id="agent-budget-input"
+                type="number"
+                min={0}
+                max={100000}
+                step="1"
+                value={budgetInput}
+                onChange={(e) => setBudgetInput(e.target.value)}
+                placeholder="25"
+                className="min-h-[40px] w-full rounded-[8px] px-3 py-2 font-mono text-[14px] tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                style={fieldStyle}
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1.5 block font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
+            <label
+              htmlFor="agent-role-input"
+              className="mb-1.5 block font-mono text-[11px]"
+              style={{ color: "var(--dock-ink-2)" }}
+            >
               Role
             </label>
             <input
+              id="agent-role-input"
+              type="text"
               value={role}
               onChange={(e) => setRole(e.target.value)}
-              className="w-full rounded-[10px] px-3 py-2 text-[13px]"
-              style={inputStyle}
-              placeholder="e.g. Market Intelligence"
+              maxLength={120}
+              placeholder="e.g. Contracts, terms & regulatory review"
+              className="min-h-[40px] w-full rounded-[8px] px-3 py-2 text-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+              style={fieldStyle}
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-              Description
-            </label>
+            <div className="mb-1.5 flex items-baseline justify-between gap-2">
+              <label
+                htmlFor="agent-persona-input"
+                className="font-mono text-[11px]"
+                style={{ color: "var(--dock-ink-2)" }}
+              >
+                Persona & operating brief
+              </label>
+              <span
+                className="font-mono text-[11px] tabular-nums"
+                style={{ color: "#6b6b73" }}
+              >
+                {description.length}/4000
+              </span>
+            </div>
             <textarea
+              id="agent-persona-input"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full resize-none rounded-[10px] px-3 py-2 text-[13px]"
-              style={inputStyle}
-              rows={3}
-              placeholder="What does this agent do?"
+              maxLength={4000}
+              rows={4}
+              placeholder="Describe what this agent owns, what sources or tools it uses, and when it should pause for approval."
+              className="w-full resize-y rounded-[8px] px-3 py-2 text-[14px] leading-[1.5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+              style={fieldStyle}
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-              Identity dot
-            </label>
-            <div className="flex items-center gap-2.5">
-              <span
-                className="h-[18px] w-[18px] shrink-0 rounded-full"
-                style={{ backgroundColor: accent, boxShadow: `0 0 8px ${accent}66` }}
-              />
-              <input
-                value={accent}
-                onChange={(e) => setAccent(e.target.value)}
-                className="flex-1 rounded-[10px] px-3 py-2 font-mono text-[12px]"
-                style={inputStyle}
-                placeholder="#7c3aed"
-              />
-              <input
-                type="color"
-                value={accent}
-                onChange={(e) => setAccent(e.target.value)}
-                className="h-[34px] w-[34px] shrink-0 cursor-pointer rounded-[10px] border"
-                style={{ borderColor: "var(--line)", backgroundColor: "transparent", padding: "1px" }}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1.5 block font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-              Tags
+            <label
+              htmlFor="agent-tags-input"
+              className="mb-1.5 block font-mono text-[11px]"
+              style={{ color: "var(--dock-ink-2)" }}
+            >
+              Scope tags (comma-separated)
             </label>
             <input
+              id="agent-tags-input"
+              type="text"
               value={tagsInput}
               onChange={(e) => setTagsInput(e.target.value)}
-              className="w-full rounded-[10px] px-3 py-2 text-[13px]"
-              style={inputStyle}
-              placeholder="DeFi, Solana, Yield"
+              placeholder="research, pricing, compliance"
+              className="min-h-[40px] w-full rounded-[8px] px-3 py-2 text-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+              style={fieldStyle}
             />
           </div>
 
-          <div className="flex gap-2.5 pt-2">
+          {formError && (
+            <p
+              role="alert"
+              className="rounded-[8px] px-3 py-2 text-[13px]"
+              style={{
+                border: "1px solid var(--dock-line-2)",
+                backgroundColor: "var(--dock-canvas)",
+                color: "#f0b9b9",
+              }}
+            >
+              {formError}
+            </p>
+          )}
+
+          <div
+            className="flex flex-wrap items-center justify-end gap-2 pt-2"
+            style={{ borderTop: "1px solid var(--dock-line)" }}
+          >
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 rounded-[10px] border py-2 font-mono text-[10.5px] uppercase tracking-[0.08em] transition-colors"
-              style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-2)", color: "var(--ink-2)" }}
+              disabled={saving}
+              className="min-h-[36px] rounded-[8px] px-3.5 text-[13.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+              style={{
+                border: "1px solid var(--dock-line-2)",
+                backgroundColor: "transparent",
+                color: "var(--dock-ink-2)",
+              }}
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 rounded-[10px] py-2 font-mono text-[10.5px] uppercase tracking-[0.08em] transition-all duration-200 hover:-translate-y-[1px]"
-              style={{
-                backgroundColor: saving ? "rgba(231,201,121,.4)" : "var(--gold)",
-                color: "#1a1508",
-              }}
+              className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
             >
-              {saving ? "Saving…" : isCreate ? "Create" : "Save"}
+              {saving
+                ? "Saving..."
+                : isCreate
+                  ? "Add specialist"
+                  : "Save changes"}
             </button>
           </div>
         </form>
@@ -256,66 +382,124 @@ function AgentModal({ agent, onClose, onSave }: AgentModalProps) {
   )
 }
 
-// ── Delete confirm dialog ─────────────────────────────────────────────────────
+// ── Remove Confirmation Modal ────────────────────────────────────────────────
 
-interface DeleteDialogProps {
+interface RemoveModalProps {
   agent: AgentData
   onClose: () => void
   onConfirm: () => Promise<void>
 }
 
-function DeleteDialog({ agent, onClose, onConfirm }: DeleteDialogProps) {
-  const [deleting, setDeleting] = useState(false)
+function RemoveModal({ agent, onClose, onConfirm }: RemoveModalProps) {
+  const [removing, setRemoving] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !removing) {
+        onClose()
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [onClose, removing])
 
   async function handleConfirm() {
-    setDeleting(true)
+    setRemoving(true)
+    setRemoveError(null)
     try {
       await onConfirm()
       onClose()
+    } catch (err) {
+      setRemoveError(
+        err instanceof Error ? err.message : "Could not remove specialist.",
+      )
     } finally {
-      setDeleting(false)
+      setRemoving(false)
     }
   }
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="remove-agent-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: "rgba(0,0,0,0.7)" }}
+      style={{ backgroundColor: "rgba(10, 10, 11, 0.82)" }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !removing) onClose()
+      }}
     >
       <div
-        className="w-full max-w-sm space-y-5 rounded-[17px] p-7"
+        className="w-full max-w-[400px] space-y-4 rounded-[10px] p-5"
         style={{
-          backgroundColor: "var(--surface-1)",
-          border: "1px solid var(--line)",
+          backgroundColor: "var(--dock-panel)",
+          border: "1px solid var(--dock-line-2)",
+          color: "var(--dock-ink)",
         }}
       >
-        <div className="space-y-2.5 text-center">
-          <div className="text-[26px]">{agent.emoji}</div>
-          <h2 className="text-[15px] font-semibold" style={{ color: "var(--ink)" }}>
-            Delete {agent.name}?
-          </h2>
-          <p className="text-[12px]" style={{ color: "var(--ink-3)" }}>
-            This cannot be undone. The agent will be removed permanently.
-          </p>
+        <div className="flex items-center gap-3">
+          <MonogramBadge code={getAgentMonogram(agent)} />
+          <div>
+            <h2
+              id="remove-agent-title"
+              className="text-[15px] font-medium"
+              style={{ color: "var(--dock-ink)" }}
+            >
+              Remove {agent.name}?
+            </h2>
+            <p
+              className="font-mono text-[11px]"
+              style={{ color: "#6b6b73" }}
+            >
+              @{agent.runtimeAgent ?? agent.id}
+            </p>
+          </div>
         </div>
-        <div className="flex gap-2.5">
+
+        <p
+          className="text-[14px] leading-[1.5]"
+          style={{ color: "var(--dock-ink-2)" }}
+        >
+          This removes the specialist from your active swarm roster. Existing
+          conversations and run logs remain intact.
+        </p>
+
+        {removeError && (
+          <p
+            role="alert"
+            className="rounded-[8px] px-3 py-2 text-[13px]"
+            style={{
+              border: "1px solid var(--dock-line-2)",
+              backgroundColor: "var(--dock-canvas)",
+              color: "#f0b9b9",
+            }}
+          >
+            {removeError}
+          </p>
+        )}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
           <button
+            type="button"
             onClick={onClose}
-            className="flex-1 rounded-[10px] border py-2 font-mono text-[10.5px] uppercase tracking-[0.08em] transition-colors"
-            style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-2)", color: "var(--ink-2)" }}
+            disabled={removing}
+            className="min-h-[36px] rounded-[8px] px-3.5 text-[13.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+            style={{
+              border: "1px solid var(--dock-line-2)",
+              backgroundColor: "transparent",
+              color: "var(--dock-ink-2)",
+            }}
           >
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleConfirm}
-            disabled={deleting}
-            className="flex-1 rounded-[10px] py-2 font-mono text-[10.5px] uppercase tracking-[0.08em] transition-colors"
-            style={{
-              backgroundColor: deleting ? "rgba(239,68,68,.4)" : "rgba(239,68,68,.85)",
-              color: "#fff",
-            }}
+            disabled={removing}
+            className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
           >
-            {deleting ? "Deleting…" : "Delete"}
+            {removing ? "Removing..." : "Remove specialist"}
           </button>
         </div>
       </div>
@@ -323,433 +507,699 @@ function DeleteDialog({ agent, onClose, onConfirm }: DeleteDialogProps) {
   )
 }
 
-// ── Main page ─────────────────────────────────────────────────────────────────
+// ── Main Agents Workstation Page ─────────────────────────────────────────────
 
 export default function AgentsPage() {
   const [agents, setAgents] = useState<AgentData[]>([])
-  const [agentsLoading, setAgentsLoading] = useState(true)
-  const [activity, setActivity] = useState<ActivityResponse | null>(null)
-  const [activityLoading, setActivityLoading] = useState(true)
-  const [sessions, setSessions] = useState<Session[]>([])
-  const [sessionsLoading, setSessionsLoading] = useState(true)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [restoring, setRestoring] = useState(false)
 
-  // Modal state: undefined = closed, null = create mode, AgentData = edit mode
-  const [editAgent, setEditAgent] = useState<AgentData | null | undefined>(undefined)
-  const [deleteAgent, setDeleteAgent] = useState<AgentData | null>(null)
+  // Modal state: undefined = closed, null = create specialist, AgentData = edit
+  const [editTarget, setEditTarget] = useState<AgentData | null | undefined>(
+    undefined,
+  )
+  const [removeTarget, setRemoveTarget] = useState<AgentData | null>(null)
 
-  const fetchAgents = useCallback(async () => {
-    try {
-      const res = await fetch("/api/agents", { cache: "no-store" })
-      const data: AgentData[] = await res.json()
-      setAgents(data)
-    } catch {
-      // ignore
-    } finally {
-      setAgentsLoading(false)
+  const todayLabel = useSyncExternalStore(emptySubscribe, formatToday, () => "")
+
+  const reloadRoster = useCallback(async () => {
+    const res = await fetch("/api/agents", { cache: "no-store" })
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => ({}))) as { error?: string }
+      throw new Error(payload.error ?? `Request failed (${res.status})`)
     }
-  }, [])
-
-  const fetchActivity = useCallback(async () => {
-    try {
-      const res = await fetch("/api/activity", { cache: "no-store" })
-      const data: ActivityResponse = await res.json()
-      setActivity(data)
-    } catch {
-      // ignore
-    } finally {
-      setActivityLoading(false)
-    }
-  }, [])
-
-  const fetchSessions = useCallback(async () => {
-    try {
-      const res = await fetch("/api/sessions", { cache: "no-store" })
-      const data: { sessions: Session[] } = await res.json()
-      setSessions(data.sessions ?? [])
-    } catch {
-      setSessions([])
-    } finally {
-      setSessionsLoading(false)
-    }
+    const data = (await res.json()) as AgentData[]
+    setAgents(Array.isArray(data) ? data : [])
+    setLoadError(null)
   }, [])
 
   useEffect(() => {
-    fetchAgents()
-    fetchActivity()
-    fetchSessions()
-
-    const activityInterval = setInterval(fetchActivity, 30_000)
-    const sessionsInterval = setInterval(fetchSessions, 15_000)
-
+    let active = true
+    fetch("/api/agents", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => ({}))) as {
+            error?: string
+          }
+          throw new Error(payload.error ?? `Request failed (${res.status})`)
+        }
+        return (await res.json()) as AgentData[]
+      })
+      .then((data) => {
+        if (!active) return
+        setAgents(Array.isArray(data) ? data : [])
+        setLoadError(null)
+        setLoading(false)
+      })
+      .catch((err: unknown) => {
+        if (!active) return
+        setLoadError(
+          err instanceof Error ? err.message : "Could not load swarm roster.",
+        )
+        setLoading(false)
+      })
     return () => {
-      clearInterval(activityInterval)
-      clearInterval(sessionsInterval)
+      active = false
     }
-  }, [fetchAgents, fetchActivity, fetchSessions])
+  }, [])
 
-  async function handleSave(data: Partial<AgentData>) {
-    if (editAgent === null) {
-      // Create new agent
+  async function handleSaveAgent(payload: AgentFormPayload) {
+    if (editTarget === null) {
       const res = await fetch("/api/agents", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({
+          name: payload.name,
+          role: payload.role,
+          description: payload.description,
+          budget: payload.budget ?? undefined,
+          tags: payload.tags,
+        }),
       })
-      if (res.ok) {
-        const created: AgentData = await res.json()
-        setAgents((prev) => [...prev, created])
+      const data = (await res.json().catch(() => ({}))) as AgentData & {
+        error?: string
       }
-    } else if (editAgent) {
-      // Optimistic update
-      setAgents((prev) =>
-        prev.map((a) => (a.id === editAgent.id ? { ...a, ...data } : a))
-      )
-      await fetch(`/api/agents/${editAgent.id}`, {
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to create specialist.")
+      }
+      setAgents((prev) => [...prev, data])
+      return
+    }
+
+    if (editTarget) {
+      const res = await fetch("/api/agents", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({
+          dbId: editTarget.dbId,
+          id: editTarget.id,
+          name: payload.name,
+          role: payload.role,
+          description: payload.description,
+          budget: payload.budget,
+          tags: payload.tags,
+        }),
       })
-      await fetchAgents()
+      const data = (await res.json().catch(() => ({}))) as AgentData & {
+        error?: string
+      }
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to update agent.")
+      }
+      setAgents((prev) =>
+        prev.map((item) => {
+          if (editTarget.dbId && item.dbId === editTarget.dbId) return data
+          if (!editTarget.dbId && item.id === editTarget.id) return data
+          return item
+        }),
+      )
     }
   }
 
-  async function handleDelete(agent: AgentData) {
-    // Optimistic remove
-    setAgents((prev) => prev.filter((a) => a.id !== agent.id))
-    await fetch(`/api/agents/${agent.id}`, { method: "DELETE" })
-    await fetchAgents()
+  async function handleRemoveAgent(agent: AgentData) {
+    const targetKey = agent.dbId ?? agent.id
+    const res = await fetch(
+      `/api/agents?id=${encodeURIComponent(targetKey)}`,
+      { method: "DELETE" },
+    )
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean
+      error?: string
+    }
+    if (!res.ok) {
+      throw new Error(data.error ?? "Failed to remove specialist.")
+    }
+    setAgents((prev) =>
+      prev.filter((item) =>
+        agent.dbId ? item.dbId !== agent.dbId : item.id !== agent.id,
+      ),
+    )
   }
 
-  const chiefAgent = agents.find((a) => a.isChief)
-  const otherAgents = agents.filter((a) => !a.isChief)
-  const displayEvents = activity?.events?.slice(0, 8) ?? []
+  async function handleRestoreDefaults() {
+    setRestoring(true)
+    setLoadError(null)
+    try {
+      const res = await fetch("/api/agents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "seed-defaults" }),
+      })
+      const data = (await res.json().catch(() => ({}))) as
+        | AgentData[]
+        | { error?: string }
+      if (!res.ok || !Array.isArray(data)) {
+        const message =
+          !Array.isArray(data) && data.error
+            ? data.error
+            : "Could not restore default specialists."
+        throw new Error(message)
+      }
+      setAgents(data)
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : "Could not restore default specialists.",
+      )
+    } finally {
+      setRestoring(false)
+    }
+  }
+
+  const chief = agents.find((a) => a.isChief) ?? null
+  const specialists = agents.filter((a) => !a.isChief)
+  const chiefBudgetLabel = formatBudget(chief?.budget)
+
+  const totalMonthlyCap = agents.reduce(
+    (sum, a) =>
+      typeof a.budget === "number" && Number.isFinite(a.budget)
+        ? sum + a.budget
+        : sum,
+    0,
+  )
 
   return (
-    <div className="relative mx-auto max-w-[820px] px-5 pb-24 pt-2 lg:px-8">
-      {/* meta row */}
-      <div className="flex items-center justify-between">
+    <div
+      className="mx-auto max-w-[920px] px-4 pb-20 pt-2 sm:px-6 lg:px-8"
+      style={{ color: "var(--dock-ink)" }}
+    >
+      {/* Top status bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <span
-          className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em]"
-          style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-1)", color: "var(--ink-2)" }}
+          className="inline-flex items-center gap-2 rounded-full px-3 py-1 font-mono text-[11px] tabular-nums"
+          style={{
+            backgroundColor: "var(--dock-panel)",
+            border: "1px solid var(--dock-line-2)",
+            color: "var(--dock-ink)",
+          }}
         >
           <span
+            aria-hidden="true"
             className="h-[5px] w-[5px] rounded-full"
             style={{ backgroundColor: "var(--dock-ready)" }}
           />
-          {agentsLoading ? "syncing…" : `${agents.length} agents · ${sessions.length} live`}
+          {loading
+            ? "Loading swarm roster..."
+            : `Swarm roster · ${specialists.length} ${
+                specialists.length === 1 ? "specialist" : "specialists"
+              }`}
         </span>
-        <span className="font-mono text-[10.5px] uppercase tracking-[0.1em]" style={{ color: "var(--ink-3)" }}>
-          {getFormattedDate()}
-        </span>
+
+        {todayLabel && (
+          <span
+            className="font-mono text-[11px]"
+            style={{ color: "#6b6b73" }}
+          >
+            {todayLabel}
+          </span>
+        )}
       </div>
 
-      {/* title */}
-      <h1
-        className="dock-entry-title mt-8"
-        style={{ color: "var(--ink)" }}
-      >
-        Agents
-      </h1>
-      <p className="mt-2.5 max-w-[62ch] text-[14px] leading-[1.6]" style={{ color: "var(--ink-2)" }}>
-        Manage your Chief of Staff, specialists, and active sessions.
-      </p>
-
-      {/* Chief of staff hero */}
-      {agentsLoading ? (
-        <div
-          className="mt-10 rounded-[15px] border p-5"
-          style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-1)" }}
-        >
-          <div className="h-6 w-1/3 animate-pulse rounded" style={{ backgroundColor: "var(--surface-3)" }} />
-        </div>
-      ) : chiefAgent ? (
-        <section
-          className="relative mt-10 overflow-hidden rounded-[17px] border p-6"
-          style={{ borderColor: "var(--line)", background: "var(--dock-panel)" }}
-        >
-          <div className="flex items-center gap-3.5">
-            <span className="text-[22px]">{chiefAgent.emoji}</span>
-            <span
-              className="h-[7px] w-[7px] shrink-0 rounded-full"
-              style={{ backgroundColor: chiefAgent.accent }}
-            />
-            <span className="text-[20px] font-medium" style={{ color: "var(--ink)" }}>
-              {chiefAgent.name}
-            </span>
-            <span className="font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-              orchestrator
-            </span>
-            {chiefAgent.tags.length > 0 && (
-              <span className="ml-auto hidden font-mono text-[10px] tracking-[0.05em] sm:block" style={{ color: "var(--ink-3)" }}>
-                {chiefAgent.tags.join(" · ")}
-              </span>
-            )}
-            <button
-              onClick={() => setEditAgent(chiefAgent)}
-              title="Edit chief of staff"
-              className="ml-auto shrink-0 text-[13px] transition-colors sm:ml-4"
-              style={{ color: "var(--ink-3)" }}
-            >
-              ✎
-            </button>
-          </div>
-          <p className="mt-3 max-w-[62ch] text-[13.5px] leading-[1.65]" style={{ color: "var(--ink-2)" }}>
-            {chiefAgent.description}
+      {/* Header + primary actions */}
+      <header className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <h1
+            className="dock-entry-title mb-0"
+            style={{ color: "var(--dock-ink)" }}
+          >
+            Agents
+          </h1>
+          <p
+            className="mt-2 max-w-[62ch] text-[14px] leading-[1.5]"
+            style={{ color: "var(--dock-ink-2)" }}
+          >
+            Your Chief of Staff decomposes briefs into parallel specialist runs.
+            Edit roles, personas, and monthly caps here.
           </p>
-        </section>
-      ) : null}
+        </div>
 
-      {/* delegation line */}
-      <p className="mt-5 flex items-center justify-center gap-2 font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-        <span>input</span>
-        <span>→</span>
-        <span style={{ color: "var(--gold)" }}>{chiefAgent?.name ?? "chief of staff"}</span>
-        <span>→</span>
-        <span>specialists</span>
-      </p>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {!loading && specialists.length < 4 && (
+            <button
+              type="button"
+              onClick={handleRestoreDefaults}
+              disabled={restoring}
+              className="min-h-[36px] rounded-[8px] px-3 text-[13.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+              style={{
+                border: "1px solid var(--dock-line-2)",
+                backgroundColor: "var(--dock-panel)",
+                color: "var(--dock-ink)",
+              }}
+            >
+              {restoring ? "Restoring crew..." : "Restore default crew"}
+            </button>
+          )}
 
-      {/* team header */}
-      <div className="mb-4 mt-10 flex items-baseline justify-between">
-        <h2 className="font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-          Team · {otherAgents.length}
-        </h2>
-        <button
-          onClick={() => setEditAgent(null)}
-          className="rounded-[10px] px-4 py-2 font-mono text-[10.5px] uppercase tracking-[0.08em] transition-all duration-200 hover:-translate-y-[1px]"
+          <button
+            type="button"
+            onClick={() => setEditTarget(null)}
+            className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+          >
+            Add specialist
+          </button>
+        </div>
+      </header>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-[10px] px-4 py-3 text-[13.5px]"
           style={{
-            backgroundColor: "var(--gold)",
-            color: "#1a1508",
+            backgroundColor: "var(--dock-panel)",
+            border: "1px solid var(--dock-line-2)",
+            color: "#f0b9b9",
           }}
         >
-          + New agent
-        </button>
-      </div>
-
-      {/* Agent grid */}
-      {agentsLoading ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="rounded-[15px] border p-5"
-              style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-1)" }}
-            >
-              <div className="h-3.5 w-1/3 animate-pulse rounded" style={{ backgroundColor: "var(--surface-3)" }} />
-              <div className="mt-3 h-3 w-2/3 animate-pulse rounded" style={{ backgroundColor: "var(--surface-3)" }} />
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {otherAgents.map((agent) => (
-            <div
-              key={agent.id}
-              className="group relative rounded-[15px] border p-5 transition-all duration-300 hover:-translate-y-[2px]"
-              style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-1)" }}
-            >
-              {/* Edit / Delete — appear on hover */}
-              <div className="absolute right-3.5 top-3.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                <button
-                  onClick={() => setEditAgent(agent)}
-                  title="Edit agent"
-                  className="text-[12px] transition-colors"
-                  style={{ color: "var(--ink-3)" }}
-                >
-                  ✎
-                </button>
-                <button
-                  onClick={() => setDeleteAgent(agent)}
-                  title="Delete agent"
-                  className="text-[12px] transition-colors"
-                  style={{ color: "var(--ink-3)" }}
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2.5">
-                <span className="text-[17px]">{agent.emoji}</span>
-                <span className="text-[13.5px] font-semibold tracking-[-0.003em]" style={{ color: "var(--ink)" }}>
-                  {agent.name}
-                </span>
-                <span
-                  className="h-[7px] w-[7px] shrink-0 rounded-full"
-                  style={{ backgroundColor: agent.accent, boxShadow: `0 0 8px ${agent.accent}99` }}
-                />
-                {agent.role && (
-                  <span className="font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-                    {agent.role}
-                  </span>
-                )}
-              </div>
-              <p className="mt-2.5 line-clamp-2 text-[12px] leading-[1.55]" style={{ color: "var(--ink-2)" }}>
-                {agent.description}
-              </p>
-              {agent.tags.length > 0 && (
-                <p className="mt-3 font-mono text-[10px] tracking-[0.05em]" style={{ color: "var(--ink-3)" }}>
-                  {agent.tags.join(" · ")}
-                </p>
-              )}
-            </div>
-          ))}
-
-          {otherAgents.length === 0 && (
-            <div
-              className="col-span-2 rounded-[15px] border p-8 text-center"
-              style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-1)" }}
-            >
-              <p className="text-[13px]" style={{ color: "var(--ink-3)" }}>
-                No specialists yet — add one to start delegating.
-              </p>
-            </div>
-          )}
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true)
+              reloadRoster().finally(() => setLoading(false))
+            }}
+            className="min-h-[32px] rounded-[8px] px-3 text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+            style={{
+              border: "1px solid var(--dock-line-2)",
+              color: "var(--dock-ink)",
+            }}
+          >
+            Retry
+          </button>
         </div>
       )}
 
-      {/* Live Sessions */}
-      <div className="mb-4 mt-10 flex items-baseline justify-between">
-        <h2 className="font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-          Live sessions
-        </h2>
-        <span className="font-mono text-[10px]" style={{ color: "var(--ink-3)" }}>
-          refreshes every 15s
-        </span>
-      </div>
-      <div
-        className="overflow-hidden rounded-[15px] border"
-        style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-1)" }}
-      >
-        {sessionsLoading ? (
-          <p className="px-5 py-4 text-[12px]" style={{ color: "var(--ink-3)" }}>
-            Connecting to gateway…
-          </p>
-        ) : sessions.length === 0 ? (
-          <p className="px-5 py-4 text-[12px]" style={{ color: "var(--ink-3)" }}>
-            All quiet — no active sessions right now.
-          </p>
-        ) : (
-          <div>
-            {sessions.map((session, idx) => {
-              const key = session.key ?? session.id ?? session.label ?? String(idx)
-              const { emoji, name } = resolveSession(key)
-              const model = session.model ? truncateModel(String(session.model)) : null
-              const startedAt = session.startedAt ?? session.created_at
-              const status = session.status ?? "active"
+      {/* Lead Card — Chief of Staff */}
+      <section aria-labelledby="chief-section-heading" className="mt-8">
+        <div className="mb-2.5 flex items-center justify-between">
+          <h2
+            id="chief-section-heading"
+            className="font-mono text-[11px]"
+            style={{ color: "var(--dock-ink-2)" }}
+          >
+            Lead orchestrator
+          </h2>
+          {totalMonthlyCap > 0 && (
+            <span
+              className="font-mono text-[11px] tabular-nums"
+              style={{ color: "#6b6b73" }}
+            >
+              Combined monthly cap · ${totalMonthlyCap}/mo
+            </span>
+          )}
+        </div>
 
-              return (
-                <div
-                  key={key}
-                  className="flex items-center gap-3 border-b px-5 py-3 transition-colors last:border-b-0 hover:bg-[var(--surface-2)]"
-                  style={{ borderColor: "var(--line)" }}
-                >
-                  <span className="shrink-0 text-[15px]">{emoji}</span>
-                  <div className="flex flex-1 flex-wrap items-baseline gap-2">
-                    <span className="text-[12.5px] font-semibold" style={{ color: "var(--ink)" }}>
-                      {name}
-                    </span>
-                    <span className="max-w-[160px] truncate font-mono text-[10px]" style={{ color: "var(--ink-3)" }}>
-                      {key}
-                    </span>
-                    {model && (
-                      <span className="max-w-[160px] truncate font-mono text-[10px]" style={{ color: "var(--ink-3)" }}>
-                        · {model}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2.5">
+        {loading ? (
+          <div
+            aria-busy="true"
+            className="rounded-[10px] p-5"
+            style={{
+              backgroundColor: "var(--dock-panel)",
+              border: "1px solid var(--dock-line-2)",
+            }}
+          >
+            <p
+              className="font-mono text-[11px]"
+              style={{ color: "var(--dock-ink-2)" }}
+            >
+              Loading Chief of Staff configuration...
+            </p>
+          </div>
+        ) : chief ? (
+          <article
+            className="rounded-[10px]"
+            style={{
+              backgroundColor: "var(--dock-panel)",
+              border: "1px solid var(--dock-line-2)",
+            }}
+          >
+            <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3.5">
+                <MonogramBadge code="CS" prominent />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3
+                      className="text-[18px] font-medium tracking-[-0.015em]"
+                      style={{ color: "var(--dock-ink)" }}
+                    >
+                      {chief.name}
+                    </h3>
                     <span
-                      className="inline-flex items-center gap-1.5 font-mono text-[10px] capitalize"
-                      style={{ color: "var(--gold)" }}
+                      className="rounded-[6px] px-2 py-0.5 font-mono text-[11px]"
+                      style={{
+                        border: "1px solid var(--dock-line-2)",
+                        color: "var(--dock-ink-2)",
+                      }}
+                    >
+                      Chief of Staff
+                    </span>
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px]"
+                      style={{
+                        border: "1px solid var(--dock-line)",
+                        color: "var(--dock-ink)",
+                      }}
                     >
                       <span
+                        aria-hidden="true"
                         className="h-[5px] w-[5px] rounded-full"
-                        style={{ backgroundColor: "var(--gold)", boxShadow: "0 0 6px var(--gold)" }}
+                        style={{ backgroundColor: "var(--dock-ready)" }}
                       />
-                      {status}
+                      Ready
                     </span>
-                    {startedAt && (
-                      <span className="hidden font-mono text-[10px] tabular-nums sm:inline" style={{ color: "var(--ink-3)" }}>
-                        {timeAgo(String(startedAt))}
+                    {chiefBudgetLabel && (
+                      <span
+                        className="font-mono text-[11px] tabular-nums"
+                        style={{ color: "var(--dock-ink-2)" }}
+                      >
+                        {chiefBudgetLabel}
                       </span>
                     )}
                   </div>
+
+                  {chief.role &&
+                    chief.role.toLowerCase() !== "chief of staff" && (
+                      <p
+                        className="mt-1 text-[13px]"
+                        style={{ color: "var(--dock-ink-2)" }}
+                      >
+                        {chief.role}
+                      </p>
+                    )}
+
+                  <p
+                    className="mt-2.5 max-w-[68ch] text-[14px] leading-[1.55]"
+                    style={{ color: "var(--dock-ink-2)" }}
+                  >
+                    {chief.description ||
+                      "Coordinates projects, decomposes venture briefs into specialist runs, and pauses before external commitments."}
+                  </p>
+
+                  {chief.tags.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {chief.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-[6px] px-2 py-0.5 font-mono text-[11px]"
+                          style={{
+                            border: "1px solid var(--dock-line)",
+                            color: "#6b6b73",
+                          }}
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditTarget(chief)}
+                  className="min-h-[36px] rounded-[8px] px-3 text-[13.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                  style={{
+                    border: "1px solid var(--dock-line-2)",
+                    backgroundColor: "transparent",
+                    color: "var(--dock-ink)",
+                  }}
+                >
+                  Edit
+                </button>
+                <Link
+                  href="/assistant"
+                  className="min-h-[36px] inline-flex items-center justify-center rounded-[8px] px-3 text-[13.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                  style={{
+                    border: "1px solid var(--dock-line-2)",
+                    backgroundColor: "var(--dock-canvas)",
+                    color: "var(--dock-ink)",
+                  }}
+                >
+                  Open chat
+                </Link>
+              </div>
+            </div>
+          </article>
+        ) : (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] p-5"
+            style={{
+              backgroundColor: "var(--dock-panel)",
+              border: "1px solid var(--dock-line-2)",
+            }}
+          >
+            <div>
+              <p
+                className="text-[14px] font-medium"
+                style={{ color: "var(--dock-ink)" }}
+              >
+                No Chief of Staff configured yet
+              </p>
+              <p
+                className="mt-1 text-[13px]"
+                style={{ color: "var(--dock-ink-2)" }}
+              >
+                Complete workspace setup to name your Chief of Staff and seed
+                your default specialist crew.
+              </p>
+            </div>
+            <Link href="/onboarding" className="dock-action">
+              Finish setup
+            </Link>
+          </div>
+        )}
+      </section>
+
+      {/* Specialist Crew Grid */}
+      <section aria-labelledby="specialists-section-heading" className="mt-8">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <h2
+            id="specialists-section-heading"
+            className="font-mono text-[11px] tabular-nums"
+            style={{ color: "var(--dock-ink-2)" }}
+          >
+            Specialist crew · {specialists.length}
+          </h2>
+          <span
+            className="font-mono text-[11px]"
+            style={{ color: "#6b6b73" }}
+          >
+            Route directly in chat with @handle
+          </span>
+        </div>
+
+        {loading ? (
+          <div
+            aria-busy="true"
+            className="grid grid-cols-1 gap-3 md:grid-cols-2"
+          >
+            {[0, 1, 2, 3].map((slot) => (
+              <div
+                key={slot}
+                className="rounded-[10px] p-5"
+                style={{
+                  backgroundColor: "var(--dock-panel)",
+                  border: "1px solid var(--dock-line)",
+                }}
+              >
+                <p
+                  className="font-mono text-[11px]"
+                  style={{ color: "#6b6b73" }}
+                >
+                  Loading specialist slot {slot + 1}...
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : specialists.length === 0 ? (
+          <div
+            className="flex flex-col items-start justify-between gap-4 rounded-[10px] p-5 sm:flex-row sm:items-center"
+            style={{
+              backgroundColor: "var(--dock-panel)",
+              border: "1px solid var(--dock-line-2)",
+            }}
+          >
+            <div>
+              <p
+                className="text-[14px] font-medium"
+                style={{ color: "var(--dock-ink)" }}
+              >
+                No specialists in this workspace
+              </p>
+              <p
+                className="mt-1 text-[13px]"
+                style={{ color: "var(--dock-ink-2)" }}
+              >
+                Restore the 4-specialist default crew or add a custom role for
+                your venture.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRestoreDefaults}
+                disabled={restoring}
+                className="min-h-[36px] rounded-[8px] px-3 text-[13.5px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                style={{
+                  border: "1px solid var(--dock-line-2)",
+                  backgroundColor: "transparent",
+                  color: "var(--dock-ink)",
+                }}
+              >
+                {restoring ? "Restoring crew..." : "Restore default crew"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="dock-action"
+              >
+                Add specialist
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {specialists.map((agent) => {
+              const runtimeHandle = agent.runtimeAgent ?? agent.id
+              const budgetLabel = formatBudget(agent.budget)
+
+              return (
+                <article
+                  key={agent.dbId ?? agent.id}
+                  className="flex flex-col justify-between rounded-[10px]"
+                  style={{
+                    backgroundColor: "var(--dock-panel)",
+                    border: "1px solid var(--dock-line-2)",
+                  }}
+                >
+                  <div className="p-4 sm:p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <MonogramBadge code={getAgentMonogram(agent)} />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3
+                              className="truncate text-[15px] font-medium"
+                              style={{ color: "var(--dock-ink)" }}
+                            >
+                              {agent.name}
+                            </h3>
+                            <span
+                              className="rounded-[5px] px-1.5 py-0.5 font-mono text-[11px]"
+                              style={{
+                                backgroundColor: "var(--dock-canvas)",
+                                border: "1px solid var(--dock-line)",
+                                color: "var(--dock-ink-2)",
+                              }}
+                            >
+                              @{runtimeHandle}
+                            </span>
+                          </div>
+                          <p
+                            className="mt-0.5 text-[13px]"
+                            style={{ color: "var(--dock-ink-2)" }}
+                          >
+                            {agent.role || "Specialist"}
+                          </p>
+                        </div>
+                      </div>
+
+                      <span
+                        className="shrink-0 font-mono text-[11px] tabular-nums"
+                        style={{
+                          color: budgetLabel ? "var(--dock-ink)" : "#6b6b73",
+                        }}
+                      >
+                        {budgetLabel ?? "No cap"}
+                      </span>
+                    </div>
+
+                    <p
+                      className="mt-3 line-clamp-3 text-[13.5px] leading-[1.55]"
+                      style={{ color: "var(--dock-ink-2)" }}
+                    >
+                      {agent.description || "No operating persona specified."}
+                    </p>
+                  </div>
+
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5"
+                    style={{ borderTop: "1px solid var(--dock-line)" }}
+                  >
+                    <div className="flex min-w-0 flex-wrap gap-1.5">
+                      {agent.tags.length > 0 ? (
+                        agent.tags.slice(0, 4).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-[5px] px-1.5 py-0.5 font-mono text-[11px]"
+                            style={{
+                              border: "1px solid var(--dock-line)",
+                              color: "#6b6b73",
+                            }}
+                          >
+                            {tag}
+                          </span>
+                        ))
+                      ) : (
+                        <span
+                          className="font-mono text-[11px]"
+                          style={{ color: "#6b6b73" }}
+                        >
+                          specialist
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditTarget(agent)}
+                        className="min-h-[32px] rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                        style={{
+                          border: "1px solid var(--dock-line-2)",
+                          backgroundColor: "transparent",
+                          color: "var(--dock-ink)",
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRemoveTarget(agent)}
+                        className="min-h-[32px] rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                        style={{
+                          border: "1px solid var(--dock-line)",
+                          backgroundColor: "transparent",
+                          color: "var(--dock-ink-2)",
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                </article>
               )
             })}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Activity */}
-      <div className="mb-4 mt-10 flex items-baseline justify-between">
-        <h2 className="font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
-          Activity
-        </h2>
-        {activity?.lastUpdated && (
-          <span className="font-mono text-[10px]" style={{ color: "var(--ink-3)" }}>
-            updated {timeAgo(activity.lastUpdated)}
-          </span>
-        )}
-      </div>
-      <div
-        className="overflow-hidden rounded-[15px] border"
-        style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-1)" }}
-      >
-        {activityLoading ? (
-          <p className="px-5 py-4 text-[12px]" style={{ color: "var(--ink-3)" }}>
-            Loading activity…
-          </p>
-        ) : displayEvents.length === 0 ? (
-          <p className="px-5 py-4 text-[12px]" style={{ color: "var(--ink-3)" }}>
-            No recent activity — events appear as agents run.
-          </p>
-        ) : (
-          <div>
-            {displayEvents.map((event) => (
-              <div
-                key={event.id}
-                className="flex items-start gap-3 border-b px-5 py-3 transition-colors last:border-b-0 hover:bg-[var(--surface-2)]"
-                style={{ borderColor: "var(--line)" }}
-              >
-                <span className="mt-0.5 shrink-0 text-[15px]">{event.agentEmoji}</span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-1.5">
-                    <span className="text-[12.5px] font-semibold" style={{ color: "var(--ink)" }}>
-                      {event.agentName}
-                    </span>
-                    <span className="text-[12px]" style={{ color: "var(--ink-2)" }}>
-                      {event.action}
-                    </span>
-                    {event.detail && (
-                      <span className="max-w-[200px] truncate text-[12px]" style={{ color: "var(--ink-3)" }}>
-                        · {event.detail}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: "var(--ink-3)" }}>
-                  {timeAgo(event.timestamp)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Modals */}
-      {editAgent !== undefined && (
+      {editTarget !== undefined && (
         <AgentModal
-          agent={editAgent}
-          onClose={() => setEditAgent(undefined)}
-          onSave={handleSave}
+          key={editTarget ? (editTarget.dbId ?? editTarget.id) : "create"}
+          agent={editTarget}
+          onClose={() => setEditTarget(undefined)}
+          onSave={handleSaveAgent}
         />
       )}
 
-      {deleteAgent && (
-        <DeleteDialog
-          agent={deleteAgent}
-          onClose={() => setDeleteAgent(null)}
-          onConfirm={() => handleDelete(deleteAgent)}
+      {removeTarget && (
+        <RemoveModal
+          agent={removeTarget}
+          onClose={() => setRemoveTarget(null)}
+          onConfirm={() => handleRemoveAgent(removeTarget)}
         />
       )}
     </div>
