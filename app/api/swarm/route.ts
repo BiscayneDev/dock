@@ -45,6 +45,17 @@ import {
   type TaskRun,
 } from "@/lib/queue"
 import type { RunStatus, RunTarget } from "@/lib/task-runs"
+import type {
+  ChiefSynthesisEnvelope,
+  SwarmActionKind,
+  SwarmNextAction,
+} from "@/lib/swarm-types"
+import {
+  executeSwarmNextAction,
+  loadBriefSyntheses,
+  runAndPersistChiefSynthesis,
+  type FallbackSynthesisInput,
+} from "@/lib/swarm-synthesis-server"
 import { processRun } from "@/lib/worker"
 
 export const dynamic = "force-dynamic"
@@ -87,6 +98,7 @@ export interface SwarmBriefView extends Omit<Brief, "assignments"> {
   assignments: SwarmAssignmentView[]
   spentCents: number
   runs: SwarmRunView[]
+  synthesis: ChiefSynthesisEnvelope | null
 }
 
 export interface SwarmGetResponse {
@@ -263,8 +275,45 @@ async function hydrateBriefs(
     else runsByBrief.set(briefId, [view])
   }
 
-  return briefs.map((brief) => {
+  const orderedRunsByBrief = new Map<string, SwarmRunView[]>()
+  const runIdsByBrief = new Map<string, string[]>()
+  const fallbackByBrief = new Map<string, FallbackSynthesisInput>()
+
+  for (const brief of briefs) {
     const runs = orderRunsForBrief(runsByBrief.get(brief.id) ?? [], brief.assignments)
+    orderedRunsByBrief.set(brief.id, runs)
+    runIdsByBrief.set(
+      brief.id,
+      runs.map((r) => r.id),
+    )
+    if (brief.state === "succeeded" || brief.state === "failed") {
+      fallbackByBrief.set(brief.id, {
+        briefId: brief.id,
+        goal: brief.goal,
+        context: brief.context || undefined,
+        runs: runs.map((r) => ({
+          agentKey: r.agentKey,
+          agentName: r.agentName,
+          status: r.status,
+          output: r.output,
+          error: r.error,
+        })),
+      })
+    }
+  }
+
+  const synthesisClient =
+    process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
+      ? adminClient()
+      : supabase
+  const synthesisMap = await loadBriefSyntheses(
+    synthesisClient,
+    runIdsByBrief,
+    fallbackByBrief,
+  ).catch(() => new Map<string, ChiefSynthesisEnvelope>())
+
+  return briefs.map((brief) => {
+    const runs = orderedRunsByBrief.get(brief.id) ?? []
     const spentCents = runs.reduce((sum, r) => sum + r.spentCents, 0)
     const assignments: SwarmAssignmentView[] = brief.assignments.map((a) => {
       const key = a.agentKey ?? brief.agentKey
@@ -283,6 +332,7 @@ async function hydrateBriefs(
       state: brief.state as BriefState,
       spentCents,
       runs,
+      synthesis: synthesisMap.get(brief.id) ?? null,
     }
   })
 }
@@ -582,7 +632,73 @@ export async function POST(request: Request) {
         (item): item is { runId: string; agentKey: string; outcome: string } => item !== null,
       )
 
+      await runAndPersistChiefSynthesis({
+        admin,
+        briefId,
+        workspaceId,
+        ownerId: userId,
+      }).catch(() => null)
+
       return NextResponse.json({ ok: true, worked: outcomes.length, outcomes })
+    }
+
+    if (action === "execute-next-action") {
+      const briefId = typeof body?.briefId === "string" ? body.briefId.trim() : ""
+      if (!briefId || !isUuid(briefId)) {
+        return NextResponse.json({ error: "Valid briefId is required" }, { status: 400 })
+      }
+
+      const brief = await getBrief(supabase, briefId)
+      if (!brief || brief.workspaceId !== workspaceId) {
+        return NextResponse.json({ error: "Brief not found" }, { status: 404 })
+      }
+
+      const rawAction = body?.nextAction
+      if (!rawAction || typeof rawAction !== "object" || Array.isArray(rawAction)) {
+        return NextResponse.json({ error: "Valid nextAction is required" }, { status: 400 })
+      }
+
+      const actionObj = rawAction as Record<string, unknown>
+      const validKinds = new Set<SwarmActionKind>([
+        "save_knowledge",
+        "stage_followup_swarm",
+        "ask_chief",
+      ])
+      const kind = typeof actionObj.kind === "string" ? (actionObj.kind as SwarmActionKind) : null
+      if (!kind || !validKinds.has(kind)) {
+        return NextResponse.json({ error: "Invalid nextAction.kind" }, { status: 400 })
+      }
+
+      const label = typeof actionObj.label === "string" ? actionObj.label.trim() : ""
+      if (!label) {
+        return NextResponse.json({ error: "nextAction.label is required" }, { status: 400 })
+      }
+
+      const rawPayload = actionObj.payload
+      if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
+        return NextResponse.json({ error: "nextAction.payload must be an object" }, { status: 400 })
+      }
+
+      const nextAction: SwarmNextAction = {
+        id:
+          typeof actionObj.id === "string" && actionObj.id.trim()
+            ? actionObj.id.trim()
+            : `act-${kind}`,
+        kind,
+        label,
+        rationale: typeof actionObj.rationale === "string" ? actionObj.rationale : "",
+        payload: rawPayload as SwarmNextAction["payload"],
+      }
+
+      const result = await executeSwarmNextAction({
+        supabase,
+        admin: adminClient(),
+        workspaceId,
+        ownerId: userId,
+        briefId,
+        action: nextAction,
+      })
+      return NextResponse.json(result)
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 })

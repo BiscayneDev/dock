@@ -1,4 +1,4 @@
-import { generateText, stepCountIs } from "ai"
+import { generateText, stepCountIs, streamText } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildModel, collectRunTelemetry, resolveModel, type ResolvedModel } from "@/lib/inference"
@@ -108,12 +108,49 @@ export function callEstimateCents(): number {
   return Number.isFinite(raw) && raw > 0 ? Math.ceil(raw) : 10
 }
 
+export type WorkerStreamEvent =
+  | { kind: "running"; runId: string; agentKey: string }
+  | {
+      kind: "tool_step"
+      runId: string
+      agentKey: string
+      tool: string
+      label: string
+      step: number
+      createdAt: string
+    }
+  | { kind: "text_delta"; runId: string; agentKey: string; preview: string }
+  | {
+      kind: "finished"
+      runId: string
+      agentKey: string
+      status: "succeeded" | "failed"
+      servedModel: string | null
+      spentCents: number
+      error: string | null
+    }
+
 export interface TickOptions {
   workerId: string
   maxRuns: number
   /** Absolute time (ms since epoch) after which no new work starts. */
   deadlineMs: number
   executors?: Record<string, MoneyExecutor>
+  onStreamEvent?: (ev: WorkerStreamEvent) => void
+}
+
+export type WorkerOptions = TickOptions
+
+const STREAM_PREVIEW_MAX_CHARS = 240
+const STREAM_DELTA_THROTTLE_MS = 120
+
+function cleanStreamingPreview(raw: string): string {
+  const cleaned = raw
+    .replace(/[#*_`>~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (cleaned.length <= STREAM_PREVIEW_MAX_CHARS) return cleaned
+  return cleaned.slice(-STREAM_PREVIEW_MAX_CHARS).trimStart()
 }
 
 export interface TickSummary {
@@ -145,12 +182,27 @@ async function finish(
   workerId: string,
   status: "succeeded" | "failed" | "cancelled",
   detail: { output?: string | null; error?: string | null },
+  stream?: {
+    emit: (ev: WorkerStreamEvent) => void
+    servedModel?: string | null
+  },
 ): Promise<string> {
   await complete(admin, run.id, workerId, { status, ...detail })
   // Brief-linked runs write their outcome back to the brief, the ledger and the central thread. Never fails the run.
   const briefId = typeof run.payload.briefId === "string" ? run.payload.briefId : null
   if (briefId) {
     await recordRunOutcome(admin, run, briefId, status, detail).catch(() => null)
+  }
+  if (stream && (status === "succeeded" || status === "failed")) {
+    stream.emit({
+      kind: "finished",
+      runId: run.id,
+      agentKey: run.agentKey,
+      status,
+      servedModel: stream.servedModel ?? null,
+      spentCents: run.spentCents,
+      error: status === "succeeded" ? null : (detail.error ?? null),
+    })
   }
   return status === "succeeded" ? "succeeded" : `${status}:${detail.error ?? ""}`
 }
@@ -179,10 +231,19 @@ async function routeForApproval(admin: SupabaseClient, run: TaskRun) {
 }
 
 /** Works one claimed run. Returns a short outcome label for the tick summary. */
-export async function processRun(admin: SupabaseClient, run: TaskRun, opts: TickOptions): Promise<string> {
+export async function processRun(admin: SupabaseClient, run: TaskRun, opts: WorkerOptions): Promise<string> {
   const workerId = opts.workerId
   const executors = opts.executors ?? DEFAULT_MONEY_EXECUTORS
+  const emitStream = (ev: WorkerStreamEvent) => {
+    if (!opts.onStreamEvent) return
+    try {
+      opts.onStreamEvent(ev)
+    } catch {
+      // Never let stream listener errors break worker execution.
+    }
+  }
   if (!(await markRunning(admin, run.id, workerId))) return "lease_lost"
+  emitStream({ kind: "running", runId: run.id, agentKey: run.agentKey })
   await addEvent(admin, run.id, EVENT.started, { worker: workerId, attempt: run.attempts })
 
   // 1. Money gate. Nothing that moves money runs here; only an approved action reaches an executor.
@@ -235,7 +296,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
     } catch (error) {
       const message = error instanceof Error ? error.message : "action failed"
       await addEvent(admin, run.id, EVENT.actionFailed, { actionId: gate.action.id, error: message })
-      return finish(admin, run, workerId, "failed", { error: message })
+      return finish(admin, run, workerId, "failed", { error: message }, { emit: emitStream })
     }
   }
 
@@ -247,7 +308,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
       estimateCents: estimate,
       budgetCents: run.budgetCents,
     })
-    return finish(admin, run, workerId, "failed", { error: "budget" })
+    return finish(admin, run, workerId, "failed", { error: "budget" }, { emit: emitStream })
   }
 
   // 3. Time budget. Do not start a call with too little time left; the lease expires and the next tick retries.
@@ -278,9 +339,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
       }
     }
   }
-  if (!model) return finish(admin, run, workerId, "failed", { error: "no model configured" })
+  if (!model) return finish(admin, run, workerId, "failed", { error: "no model configured" }, { emit: emitStream })
   const prompt = typeof run.payload.prompt === "string" ? run.payload.prompt : ""
-  if (!prompt.trim()) return finish(admin, run, workerId, "failed", { error: "empty prompt" })
+  if (!prompt.trim()) return finish(admin, run, workerId, "failed", { error: "empty prompt" }, { emit: emitStream })
 
   // Resume: a retried run with a checkpoint carries its prior output as continuation context.
   // The event history is the audit trail; nothing extra is logged. Belt-and-braces: a checkpoint
@@ -339,40 +400,112 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
   if (hasTools) systemParts.push(TOOL_DISCIPLINE_INSTRUCTION)
   const finalSystem = systemParts.filter(Boolean).join("\n\n") || null
 
+  const handleStepFinish = async (step: {
+    toolCalls?: ReadonlyArray<{ toolName: string }>
+  }) => {
+    await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+    for (const tc of step.toolCalls ?? []) {
+      const tcRecord = tc as unknown as Record<string, unknown>
+      const rawArgs = "input" in tcRecord ? tcRecord.input : tcRecord.args
+      const label = summarizeToolCallLabel(tc.toolName, rawArgs)
+      const currentStep = ++stepIndex
+      const createdAt = new Date().toISOString()
+      emitStream({
+        kind: "tool_step",
+        runId: run.id,
+        agentKey: run.agentKey,
+        tool: tc.toolName,
+        label,
+        step: currentStep,
+        createdAt,
+      })
+      await addEvent(admin, run.id, EVENT.toolCall, {
+        tool: tc.toolName,
+        label,
+        step: currentStep,
+      }).catch(() => null)
+    }
+  }
+
+  const consumeTextStreamThrottled = async (textStream: AsyncIterable<string>): Promise<string> => {
+    let rolling = ""
+    let lastEmitMs = 0
+    let lastPreview = ""
+    for await (const chunk of textStream) {
+      rolling += chunk
+      const now = Date.now()
+      if (now - lastEmitMs >= STREAM_DELTA_THROTTLE_MS) {
+        const preview = cleanStreamingPreview(rolling)
+        if (preview && preview !== lastPreview) {
+          lastEmitMs = now
+          lastPreview = preview
+          emitStream({ kind: "text_delta", runId: run.id, agentKey: run.agentKey, preview })
+        }
+      }
+    }
+    const finalPreview = cleanStreamingPreview(rolling)
+    if (finalPreview && finalPreview !== lastPreview) {
+      emitStream({ kind: "text_delta", runId: run.id, agentKey: run.agentKey, preview: finalPreview })
+    }
+    return rolling
+  }
+
   await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS)
   try {
-    const result = await generateText({
-      model: model.model,
-      prompt: effectivePrompt,
-      maxOutputTokens: 1200,
-      headers: { "x-dock-run": "worker" },
-      ...(finalSystem ? { system: finalSystem } : {}),
-      ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
-      onStepFinish: async (step) => {
-        await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
-        for (const tc of step.toolCalls ?? []) {
-          const rawArgs = "input" in tc ? tc.input : (tc as { args?: unknown }).args
-          await addEvent(admin, run.id, EVENT.toolCall, {
-            tool: tc.toolName,
-            label: summarizeToolCallLabel(tc.toolName, rawArgs),
-            step: ++stepIndex,
-          }).catch(() => null)
-        }
-      },
-      abortSignal: AbortSignal.timeout(Math.min(remaining, 150_000)),
-    })
+    type TelemetrySteps = Parameters<typeof collectRunTelemetry>[0]
+    type StepWithToolResults = TelemetrySteps[number] & {
+      toolResults?: ReadonlyArray<{ toolName: string }>
+    }
 
-    let allSteps = [...result.steps]
+    let primarySteps: StepWithToolResults[]
+    let primaryText: string
+
+    if (opts.onStreamEvent) {
+      const streamResult = streamText({
+        model: model.model,
+        prompt: effectivePrompt,
+        maxOutputTokens: 1200,
+        headers: { "x-dock-run": "worker" },
+        ...(finalSystem ? { system: finalSystem } : {}),
+        ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
+        onStepFinish: (step) => handleStepFinish(step),
+        abortSignal: AbortSignal.timeout(Math.min(remaining, 150_000)),
+      })
+      const streamedRolling = await consumeTextStreamThrottled(streamResult.textStream)
+      const [resolvedSteps, resolvedText] = await Promise.all([
+        streamResult.steps,
+        streamResult.text,
+        streamResult.response,
+      ])
+      primarySteps = [...resolvedSteps] as StepWithToolResults[]
+      primaryText = resolvedText || streamedRolling
+    } else {
+      const result = await generateText({
+        model: model.model,
+        prompt: effectivePrompt,
+        maxOutputTokens: 1200,
+        headers: { "x-dock-run": "worker" },
+        ...(finalSystem ? { system: finalSystem } : {}),
+        ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
+        onStepFinish: (step) => handleStepFinish(step),
+        abortSignal: AbortSignal.timeout(Math.min(remaining, 150_000)),
+      })
+      primarySteps = [...result.steps] as StepWithToolResults[]
+      primaryText = result.text ?? ""
+    }
+
+    let allSteps: TelemetrySteps = [...primarySteps]
     let finalOutput =
       deliverables.length > 0
         ? deliverables.map((d) => `## ${d.title}\n\n${d.markdown}`).join("\n\n")
-        : (result.text ?? "")
+        : primaryText
 
-    if (deliverables.length === 0 && finalOutput.trim().length < 200 && result.steps.length > 0) {
+    if (deliverables.length === 0 && finalOutput.trim().length < 200 && primarySteps.length > 0) {
       const evidenceBlocks: string[] = []
-      for (const step of result.steps) {
+      for (const step of primarySteps) {
         for (const tr of step.toolResults ?? []) {
-          const rawOut = "output" in tr ? tr.output : (tr as { result?: unknown }).result
+          const trRecord = tr as unknown as Record<string, unknown>
+          const rawOut = "output" in trRecord ? trRecord.output : trRecord.result
           const serialized = typeof rawOut === "string" ? rawOut : JSON.stringify(rawOut ?? null)
           evidenceBlocks.push(`[${tr.toolName}] ${serialized.slice(0, 2200)}`)
         }
@@ -380,19 +513,43 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
       if (evidenceBlocks.length > 0) {
         await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
         const evidenceText = evidenceBlocks.join("\n\n").slice(0, 12_000)
-        const synth = await generateText({
-          model: model.model,
-          headers: { "x-dock-run": "worker" },
-          ...(finalSystem ? { system: finalSystem } : {}),
-          prompt:
-            `${effectivePrompt}\n\n---\nLIVE TOOL FINDINGS GATHERED:\n${evidenceText}\n\n---\n` +
-            "Using the live tool findings above, write your complete structured markdown deliverable now. Do not ask to run more tools.",
-          maxOutputTokens: 1200,
-          abortSignal: AbortSignal.timeout(90_000),
-        })
-        allSteps = [...allSteps, ...synth.steps]
-        if ((synth.text ?? "").trim().length > 0) {
-          finalOutput = synth.text
+        const synthPrompt =
+          `${effectivePrompt}\n\n---\nLIVE TOOL FINDINGS GATHERED:\n${evidenceText}\n\n---\n` +
+          "Using the live tool findings above, write your complete structured markdown deliverable now. Do not ask to run more tools."
+
+        if (opts.onStreamEvent) {
+          const synthStream = streamText({
+            model: model.model,
+            headers: { "x-dock-run": "worker" },
+            ...(finalSystem ? { system: finalSystem } : {}),
+            prompt: synthPrompt,
+            maxOutputTokens: 1200,
+            abortSignal: AbortSignal.timeout(90_000),
+          })
+          const synthRolling = await consumeTextStreamThrottled(synthStream.textStream)
+          const [synthSteps, synthText] = await Promise.all([
+            synthStream.steps,
+            synthStream.text,
+            synthStream.response,
+          ])
+          allSteps = [...allSteps, ...synthSteps]
+          const resolvedSynth = (synthText || synthRolling).trim()
+          if (resolvedSynth.length > 0) {
+            finalOutput = synthText || synthRolling
+          }
+        } else {
+          const synth = await generateText({
+            model: model.model,
+            headers: { "x-dock-run": "worker" },
+            ...(finalSystem ? { system: finalSystem } : {}),
+            prompt: synthPrompt,
+            maxOutputTokens: 1200,
+            abortSignal: AbortSignal.timeout(90_000),
+          })
+          allSteps = [...allSteps, ...synth.steps]
+          if ((synth.text ?? "").trim().length > 0) {
+            finalOutput = synth.text
+          }
         }
       }
     }
@@ -400,6 +557,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
     const telemetry = collectRunTelemetry(allSteps, capture)
     // The model the gateway actually served (x-shipyard-model header, read by the capture). Null if not Shipyard.
     const served = capture.calls[capture.calls.length - 1]
+    const effectiveServedModel = served?.model ?? model.label ?? null
     const reportedCents = centsFromUsd(telemetry?.costUsd)
     // Unknown cost (e.g. BYO-key providers report none) is charged the estimate, so the cap still bites.
     const costCents = reportedCents ?? estimate
@@ -437,11 +595,17 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
       step: 1,
       snapshot: checkpointData(finalOutput, run.spentCents + costCents),
     })
-    return finish(admin, { ...run, spentCents: run.spentCents + costCents }, workerId, "succeeded", {
-      output: finalOutput,
-    })
+    return finish(
+      admin,
+      { ...run, spentCents: run.spentCents + costCents },
+      workerId,
+      "succeeded",
+      { output: finalOutput },
+      { emit: emitStream, servedModel: effectiveServedModel },
+    )
   } catch (error) {
     const message = error instanceof Error ? error.message : "model call failed"
+    const lastServed = capture.calls[capture.calls.length - 1]
     // Checkpoint on the failure path too: a retried run resumes from this event. The failed
     // call carries no partial output we can rely on, so store an empty-output snapshot with
     // the run's spend so the retry at least resumes the ledger state (fromStep > 0).
@@ -449,7 +613,14 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
       step: 1,
       snapshot: checkpointData("", run.spentCents),
     })
-    return finish(admin, run, workerId, "failed", { error: message.slice(0, 1000) })
+    return finish(
+      admin,
+      run,
+      workerId,
+      "failed",
+      { error: message.slice(0, 1000) },
+      { emit: emitStream, servedModel: lastServed?.model ?? model.label ?? null },
+    )
   }
 }
 
