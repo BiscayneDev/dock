@@ -390,7 +390,7 @@ function firstTakeaway(raw: string): string {
         !/^#{1,6}\s+/.test(l) &&
         !/:\s*$/.test(l) &&
         !/\b(unavailable|what i attempted)\b/i.test(l) &&
-        !/^(research date|date|product|venture|scope|status|author|prepared by|target|topic|objective)\s*:/i.test(
+        !/^([a-z]+\s+date|date|product|venture|scope|status|author|prepared by|target|topic|objective)\s*:/i.test(
           l.replace(/\*\*/g, "").replace(/^[-*+>]\s+/, ""),
         ) &&
         !/^(understood|certainly|sure|here is|below is|let me )/i.test(

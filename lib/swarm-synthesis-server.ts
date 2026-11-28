@@ -172,9 +172,17 @@ async function resolveChiefSynthesisModel(
   const resolvedChiefKey =
     pickChief(roster)?.key ?? (await chiefKey(admin, workspaceId).catch(() => null))
   const capture = createShipyardCapture()
-  let model: ResolvedModel | null =
-    (resolvedChiefKey ? resolveModel(resolvedChiefKey, capture) : null) ??
-    buildModel(SHIPYARD_AUTO_MODEL, capture)
+  const shipyardReady = Boolean(
+    process.env.SHIPYARD_INFERENCE_URL ||
+      process.env.SHIPYARD_INFERENCE_API_KEY ||
+      process.env.SHIPYARD_ROUTE_KEY ||
+      process.env.SHIPYARD_CONNECT_ENC_KEY,
+  )
+  let model: ResolvedModel | null = shipyardReady
+    ? buildModel(SHIPYARD_AUTO_MODEL, capture) ??
+      (resolvedChiefKey ? resolveModel(resolvedChiefKey, capture) : null)
+    : (resolvedChiefKey ? resolveModel(resolvedChiefKey, capture) : null) ??
+      buildModel(SHIPYARD_AUTO_MODEL, capture)
 
   if (
     model?.provider === "shipyard" &&
@@ -322,19 +330,23 @@ export async function runAndPersistChiefSynthesis(
             system,
             prompt,
             headers: { "x-dock-run": "worker" },
-            maxOutputTokens: 800,
-            abortSignal: AbortSignal.timeout(30_000),
+            maxOutputTokens: 1500,
+            abortSignal: AbortSignal.timeout(40_000),
           })
           for await (const delta of stream.textStream) {
             fullText += delta
-            const normalized = scrubBannedPaymentTerms(fullText).replace(/\s+/g, " ").trim()
-            if (normalized) {
-              const preview =
-                normalized.length <= 260 ? normalized : `…${normalized.slice(-259)}`
-              try {
-                params.onDelta(preview)
-              } catch {
-                // Ignore stream observer errors
+            const headlineMatch = /"headline"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(fullText)
+            if (headlineMatch && headlineMatch[1]) {
+              const unescaped = headlineMatch[1]
+                .replace(/\\"/g, '"')
+                .replace(/\\n/g, " ")
+              const cleanPreview = scrubBannedPaymentTerms(unescaped).replace(/\s+/g, " ").trim()
+              if (cleanPreview) {
+                try {
+                  params.onDelta(cleanPreview.slice(0, 260))
+                } catch {
+                  // Ignore stream observer errors
+                }
               }
             }
           }
@@ -347,8 +359,8 @@ export async function runAndPersistChiefSynthesis(
             system,
             prompt,
             headers: { "x-dock-run": "worker" },
-            maxOutputTokens: 800,
-            abortSignal: AbortSignal.timeout(30_000),
+            maxOutputTokens: 1500,
+            abortSignal: AbortSignal.timeout(40_000),
           })
           fullText = result.text ?? ""
         }
