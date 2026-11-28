@@ -1,7 +1,8 @@
 import { generateText, stepCountIs } from "ai"
+import { createOpenAI } from "@ai-sdk/openai"
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { buildModel, collectRunTelemetry, resolveModel } from "@/lib/inference"
-import { createShipyardCapture } from "@/lib/inference/shipyard-capture"
+import { buildModel, collectRunTelemetry, resolveModel, type ResolvedModel } from "@/lib/inference"
+import { createCapturingFetch, createShipyardCapture } from "@/lib/inference/shipyard-capture"
 import { chiefKey, recordRunOutcome } from "@/lib/briefs-store"
 import { captureApprovalPreview } from "@/lib/approval-preview"
 import {
@@ -11,7 +12,7 @@ import {
   type RouteMessage,
 } from "@/lib/route-preview"
 import { previewTargetFromRun } from "@/lib/preview-guard"
-import { routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { inferenceOrigin, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
 import { buildChiefPrompt, loadProfile, loadRules, loadVentureProfile } from "@/lib/onboarding-server"
 import {
   addEvent,
@@ -250,7 +251,28 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Tick
 
   // 4. Model call through the inference layer, metered from the gateway's cost telemetry.
   const capture = createShipyardCapture()
-  const model = run.model ? buildModel(run.model, capture) : resolveModel(run.agentKey, capture)
+  let model: ResolvedModel | null = run.model ? buildModel(run.model, capture) : resolveModel(run.agentKey, capture)
+  if (
+    model?.provider === "shipyard" &&
+    !process.env.SHIPYARD_INFERENCE_API_KEY &&
+    !process.env.SHIPYARD_INFERENCE_URL
+  ) {
+    const wsKey = await routeKeyForWorkspace(admin, run.workspaceId).catch(() => ({ source: "none" as const }))
+    if (wsKey.source === "connection" || wsKey.source === "global") {
+      const baseURL = `${inferenceOrigin()}/v1`
+      const shipyard = createOpenAI({
+        apiKey: wsKey.key,
+        baseURL,
+        fetch: createCapturingFetch(baseURL, capture),
+      })
+      model = {
+        model: shipyard.chat(model.modelId),
+        label: model.label,
+        provider: "shipyard",
+        modelId: model.modelId,
+      }
+    }
+  }
   if (!model) return finish(admin, run, workerId, "failed", { error: "no model configured" })
   const prompt = typeof run.payload.prompt === "string" ? run.payload.prompt : ""
   if (!prompt.trim()) return finish(admin, run, workerId, "failed", { error: "empty prompt" })

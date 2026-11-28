@@ -75,7 +75,16 @@ export interface SwarmRunView {
   finishedAt: string | null
 }
 
-export interface SwarmBriefView extends Brief {
+export interface SwarmAssignmentView {
+  agentKey: string
+  agentName: string
+  prompt: string
+  skills: string[]
+}
+
+export interface SwarmBriefView extends Omit<Brief, "assignments"> {
+  projectName: string | null
+  assignments: SwarmAssignmentView[]
   spentCents: number
   runs: SwarmRunView[]
 }
@@ -224,6 +233,7 @@ async function hydrateBriefs(
   }
 
   const agentNameByKey = new Map(state.agents.map((a) => [a.runtimeAgent, a.displayName]))
+  const projectNameById = new Map(state.projects.map((p) => [p.id, p.name]))
   const runsByBrief = new Map<string, SwarmRunView[]>()
 
   for (const run of taskRuns) {
@@ -256,8 +266,19 @@ async function hydrateBriefs(
   return briefs.map((brief) => {
     const runs = orderRunsForBrief(runsByBrief.get(brief.id) ?? [], brief.assignments)
     const spentCents = runs.reduce((sum, r) => sum + r.spentCents, 0)
+    const assignments: SwarmAssignmentView[] = brief.assignments.map((a) => {
+      const key = a.agentKey ?? brief.agentKey
+      return {
+        agentKey: key,
+        agentName: agentNameByKey.get(key) ?? SPECIALIST_LABELS[key] ?? key,
+        prompt: a.prompt,
+        skills: a.skills,
+      }
+    })
     return {
       ...brief,
+      projectName: brief.projectId ? (projectNameById.get(brief.projectId) ?? null) : null,
+      assignments,
       riskFlags: brief.riskFlags as RiskFlag[],
       state: brief.state as BriefState,
       spentCents,

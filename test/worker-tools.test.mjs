@@ -12,10 +12,10 @@ import { EVENT } from "../lib/task-runs.ts"
 // ── 1. validatePublicFetchUrl ──────────────────────────────────────────────────
 
 test("validatePublicFetchUrl allows valid public https URLs", () => {
-  const res = validatePublicFetchUrl("https://docs.stripe.com/payments/checkout?lang=node")
+  const res = validatePublicFetchUrl("https://docs.moonpay.com/payments/checkout?lang=node")
   assert.deepEqual(res, {
     ok: true,
-    url: "https://docs.stripe.com/payments/checkout?lang=node",
+    url: "https://docs.moonpay.com/payments/checkout?lang=node",
   })
 
   // Public IPv4 edges just outside private ranges are permitted
@@ -188,8 +188,8 @@ test("summarizeToolCallLabel formats all worker tools concisely within 100 chars
     "Searching web: B2B SaaS pricing benchmarks",
   )
   assert.equal(
-    summarizeToolCallLabel("webfetch", { url: "https://docs.stripe.com/billing/subscriptions?ref=1" }),
-    "Reading docs.stripe.com/billing/subscriptions",
+    summarizeToolCallLabel("webfetch", { url: "https://docs.moonpay.com/billing/subscriptions?ref=1" }),
+    "Reading docs.moonpay.com/billing/subscriptions",
   )
   assert.equal(
     summarizeToolCallLabel("memory", { query: "icp enterprise" }),

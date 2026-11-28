@@ -352,10 +352,16 @@ export async function approveBrief(
   const share = Math.max(1, Math.floor(total / assignments.length))
   const runs: TaskRun[] = []
   try {
-    const shipyardReady = Boolean(process.env.SHIPYARD_INFERENCE_URL || process.env.SHIPYARD_INFERENCE_API_KEY)
+    const shipyardReady = Boolean(
+      process.env.SHIPYARD_INFERENCE_URL ||
+        process.env.SHIPYARD_INFERENCE_API_KEY ||
+        process.env.SHIPYARD_ROUTE_KEY ||
+        process.env.SHIPYARD_CONNECT_ENC_KEY,
+    )
+    const fallbackChiefModel = resolveModelRef(current.agentKey)
     for (const a of assignments) {
       const agentKey = a.agentKey ?? current.agentKey
-      const model = resolveModelRef(agentKey) ?? (shipyardReady ? SHIPYARD_AUTO_MODEL : null)
+      const model = resolveModelRef(agentKey) ?? (shipyardReady ? SHIPYARD_AUTO_MODEL : fallbackChiefModel)
       if (!model) throw new Error(`No model configured for ${agentKey}`)
       runs.push(
         await enqueueRun(client, {

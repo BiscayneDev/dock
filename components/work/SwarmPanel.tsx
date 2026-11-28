@@ -15,7 +15,7 @@ export interface SwarmRunView {
   id: string
   agentKey: string
   agentName: string
-  status: "queued" | "running" | "awaiting_approval" | "succeeded" | "failed" | "cancelled"
+  status: "queued" | "leased" | "running" | "awaiting_approval" | "succeeded" | "failed" | "cancelled"
   budgetCents: number
   spentCents: number
   output: string | null
@@ -107,6 +107,7 @@ function cleanAssignmentPreview(prompt: string, deliverableFallback?: string): s
 
 function runStatusLabel(status: SwarmRunView["status"]): string {
   switch (status) {
+    case "leased":
     case "running":
       return "Running"
     case "queued":
