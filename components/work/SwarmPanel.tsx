@@ -2,6 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
+import {
+  consumeSwarmSseBuffer,
+  type ChiefSynthesisEnvelope,
+  type SwarmActionKind,
+  type SwarmNextAction,
+  type SwarmStreamEvent,
+} from "@/lib/swarm-types"
 
 // ── /api/swarm HTTP contract ──────────────────────────────────────────────────
 
@@ -49,23 +57,27 @@ export interface SwarmBriefView {
   runs: SwarmRunView[]
 }
 
+export type HydratedSwarmBrief = SwarmBriefView & {
+  synthesis?: ChiefSynthesisEnvelope | null
+}
+
 export interface SwarmGetResponse {
   workspaceId: string
   chiefName: string | null
-  briefs: SwarmBriefView[]
+  briefs: HydratedSwarmBrief[]
 }
 
 interface SwarmProposeResponse {
   ok: boolean
   created: boolean
-  brief: SwarmBriefView | null
+  brief: HydratedSwarmBrief | null
   error?: string
 }
 
 interface SwarmComposeResponse {
   ok: boolean
   created: boolean
-  brief: SwarmBriefView
+  brief: HydratedSwarmBrief
   error?: string
 }
 
@@ -73,6 +85,15 @@ interface SwarmWorkResponse {
   ok: boolean
   worked: number
   outcomes: Array<{ runId: string; outcome: string }>
+  error?: string
+}
+
+interface SwarmExecuteNextActionResponse {
+  ok?: boolean
+  kind?: SwarmActionKind
+  docId?: string
+  newBriefId?: string
+  redirectUrl?: string
   error?: string
 }
 
@@ -137,6 +158,44 @@ function briefPillStateLabel(state: SwarmBriefView["state"]): string {
     case "cancelled":
       return "cancelled"
   }
+}
+
+function nextActionKindTag(kind: SwarmActionKind): string {
+  switch (kind) {
+    case "save_knowledge":
+      return "Knowledge"
+    case "stage_followup_swarm":
+      return "Follow-up swarm"
+    case "ask_chief":
+      return "Chief execution"
+  }
+}
+
+function synthesisBadgeLabel(synthesizedBy: string | null | undefined): string | null {
+  if (!synthesizedBy) return null
+  if (synthesizedBy === "deterministic") return "Structured summary"
+  return "Chief synthesis"
+}
+
+function orderRunsByAssignments(
+  runs: SwarmRunView[],
+  assignments: SwarmBriefView["assignments"],
+): SwarmRunView[] {
+  return [...runs].sort((a, b) => {
+    const idxA = assignments.findIndex((item) => item.agentKey === a.agentKey)
+    const idxB = assignments.findIndex((item) => item.agentKey === b.agentKey)
+    const rankA = idxA >= 0 ? idxA : 999
+    const rankB = idxB >= 0 ? idxB : 999
+    if (rankA !== rankB) return rankA - rankB
+    return a.createdAt.localeCompare(b.createdAt)
+  })
+}
+
+function sumRunsSpentCents(runs: SwarmRunView[]): number {
+  return runs.reduce(
+    (sum, run) => sum + (Number.isFinite(run.spentCents) ? Math.max(0, run.spentCents) : 0),
+    0,
+  )
 }
 
 // ── Inline status icons (crisp SVG, zero decorative pictographs) ──────────────
@@ -218,10 +277,11 @@ function RunStatusIndicator({ status }: { status: SwarmRunView["status"] }) {
 // ── SwarmPanel component ──────────────────────────────────────────────────────
 
 export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: SwarmPanelProps) {
+  const router = useRouter()
   const internalInputRef = useRef<HTMLInputElement | null>(null)
   const inputRef = composerInputRef ?? internalInputRef
 
-  const [briefs, setBriefs] = useState<SwarmBriefView[]>([])
+  const [briefs, setBriefs] = useState<HydratedSwarmBrief[]>([])
   const [chiefName, setChiefName] = useState<string | null>(null)
   const [selectedBriefId, setSelectedBriefId] = useState<string | null>(null)
   const [initialLoading, setInitialLoading] = useState(true)
@@ -235,13 +295,39 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
   const [workingBriefId, setWorkingBriefId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
+  const [streamingPreviews, setStreamingPreviews] = useState<Record<string, string>>({})
+  const [chiefSynthesizingByBrief, setChiefSynthesizingByBrief] = useState<Record<string, boolean>>({})
+  const [chiefSynthesisPreview, setChiefSynthesisPreview] = useState<Record<string, string>>({})
+
+  const [executingActionsByKey, setExecutingActionsByKey] = useState<Record<string, boolean>>({})
+  const [savedKnowledgeByActionKey, setSavedKnowledgeByActionKey] = useState<Record<string, string>>({})
+
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({})
 
   const fetchSeqRef = useRef(0)
   const proposeAttemptedRef = useRef(false)
   const agentsSeededPromiseRef = useRef<Promise<unknown> | null>(null)
+  const postActiveBriefIdsRef = useRef<Set<string>>(new Set())
+  const abortControllersRef = useRef<Set<AbortController>>(new Set())
+  const fallbackTimersRef = useRef<Set<number>>(new Set())
 
-  const refreshSwarm = useCallback(async (): Promise<SwarmGetResponse | null> => {
+  // Clean up any active POST stream controllers and fallback timers on unmount.
+  useEffect(() => {
+    const controllers = abortControllersRef.current
+    const timers = fallbackTimersRef.current
+    return () => {
+      for (const ctrl of controllers) {
+        ctrl.abort()
+      }
+      controllers.clear()
+      for (const timer of timers) {
+        window.clearInterval(timer)
+      }
+      timers.clear()
+    }
+  }, [])
+
+  const fetchSwarm = useCallback(async (): Promise<SwarmGetResponse | null> => {
     const seq = ++fetchSeqRef.current
     try {
       const res = await fetch("/api/swarm", { cache: "no-store" })
@@ -249,13 +335,352 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
       const data = (await res.json()) as SwarmGetResponse
       if (seq === fetchSeqRef.current) {
         setChiefName(typeof data.chiefName === "string" ? data.chiefName : null)
-        setBriefs(Array.isArray(data.briefs) ? data.briefs : [])
+        const incomingBriefs = Array.isArray(data.briefs) ? data.briefs : []
+        setBriefs((prev) => {
+          const prevById = new Map(prev.map((item) => [item.id, item]))
+          return incomingBriefs.map((item) => {
+            const existing = prevById.get(item.id)
+            const keepOptimisticRunning =
+              postActiveBriefIdsRef.current.has(item.id) &&
+              (item.state === "proposed" || item.state === "approved")
+            return {
+              ...item,
+              state: keepOptimisticRunning ? "running" : item.state,
+              synthesis:
+                item.synthesis !== undefined
+                  ? item.synthesis
+                  : (existing?.synthesis ?? null),
+            }
+          })
+        })
       }
       return data
     } catch {
       return null
     }
   }, [])
+
+  const applyStreamEvent = useCallback((ev: SwarmStreamEvent) => {
+    switch (ev.type) {
+      case "swarm_started": {
+        setBriefs((prev) =>
+          prev.map((brief) => {
+            if (brief.id !== ev.briefId) return brief
+            return {
+              ...brief,
+              state:
+                brief.state === "proposed" || brief.state === "approved"
+                  ? "running"
+                  : brief.state,
+              budgetCents: ev.budgetCents > 0 ? ev.budgetCents : brief.budgetCents,
+            }
+          }),
+        )
+        break
+      }
+
+      case "run_status": {
+        if (
+          ev.status === "succeeded" ||
+          ev.status === "failed" ||
+          ev.status === "cancelled"
+        ) {
+          setStreamingPreviews((prev) => {
+            if (!(ev.runId in prev)) return prev
+            const next = { ...prev }
+            delete next[ev.runId]
+            return next
+          })
+        }
+        setBriefs((prev) =>
+          prev.map((brief) => {
+            if (brief.id !== ev.briefId) return brief
+            const nowIso = new Date().toISOString()
+            const existingIdx = brief.runs.findIndex((r) => r.id === ev.runId)
+            let nextRuns: SwarmRunView[]
+            if (existingIdx >= 0) {
+              nextRuns = brief.runs.map((run, idx) =>
+                idx !== existingIdx
+                  ? run
+                  : {
+                      ...run,
+                      agentKey: ev.agentKey || run.agentKey,
+                      agentName: ev.agentName || run.agentName,
+                      status: ev.status,
+                      servedModel: ev.servedModel ?? run.servedModel,
+                      spentCents: ev.spentCents,
+                      error: ev.error,
+                      startedAt:
+                        run.startedAt ??
+                        (ev.status === "running" || ev.status === "leased" ? nowIso : null),
+                      finishedAt:
+                        ev.status === "succeeded" ||
+                        ev.status === "failed" ||
+                        ev.status === "cancelled"
+                          ? (run.finishedAt ?? nowIso)
+                          : run.finishedAt,
+                    },
+              )
+            } else {
+              const perRunBudget = Math.max(
+                0,
+                Math.floor(brief.budgetCents / Math.max(1, brief.assignments.length || 4)),
+              )
+              const inserted: SwarmRunView = {
+                id: ev.runId,
+                agentKey: ev.agentKey,
+                agentName: ev.agentName,
+                status: ev.status,
+                budgetCents: perRunBudget,
+                spentCents: ev.spentCents,
+                output: null,
+                error: ev.error,
+                servedModel: ev.servedModel,
+                latestTool: null,
+                toolSteps: [],
+                createdAt: nowIso,
+                startedAt: ev.status === "running" || ev.status === "leased" ? nowIso : null,
+                finishedAt:
+                  ev.status === "succeeded" ||
+                  ev.status === "failed" ||
+                  ev.status === "cancelled"
+                    ? nowIso
+                    : null,
+              }
+              nextRuns = orderRunsByAssignments([...brief.runs, inserted], brief.assignments)
+            }
+
+            return {
+              ...brief,
+              state:
+                brief.state === "proposed" || brief.state === "approved"
+                  ? "running"
+                  : brief.state,
+              runs: nextRuns,
+              spentCents: sumRunsSpentCents(nextRuns),
+            }
+          }),
+        )
+        break
+      }
+
+      case "tool_step": {
+        const nextStep: SwarmToolStep = {
+          tool: ev.tool,
+          label: ev.label,
+          createdAt: ev.createdAt,
+        }
+        setBriefs((prev) =>
+          prev.map((brief) => {
+            if (brief.id !== ev.briefId) return brief
+            const existingIdx = brief.runs.findIndex((r) => r.id === ev.runId)
+            let nextRuns: SwarmRunView[]
+            if (existingIdx >= 0) {
+              nextRuns = brief.runs.map((run, idx) => {
+                if (idx !== existingIdx) return run
+                const duplicate = run.toolSteps.some(
+                  (s) =>
+                    s.tool === nextStep.tool &&
+                    s.label === nextStep.label &&
+                    s.createdAt === nextStep.createdAt,
+                )
+                return {
+                  ...run,
+                  status:
+                    run.status === "queued" || run.status === "leased"
+                      ? "running"
+                      : run.status,
+                  latestTool: nextStep,
+                  toolSteps: duplicate ? run.toolSteps : [...run.toolSteps, nextStep],
+                }
+              })
+            } else {
+              const matchedAssignment = brief.assignments.find(
+                (a) => a.agentKey === ev.agentKey,
+              )
+              const perRunBudget = Math.max(
+                0,
+                Math.floor(brief.budgetCents / Math.max(1, brief.assignments.length || 4)),
+              )
+              const inserted: SwarmRunView = {
+                id: ev.runId,
+                agentKey: ev.agentKey,
+                agentName: matchedAssignment?.agentName ?? ev.agentKey,
+                status: "running",
+                budgetCents: perRunBudget,
+                spentCents: 0,
+                output: null,
+                error: null,
+                servedModel: null,
+                latestTool: nextStep,
+                toolSteps: [nextStep],
+                createdAt: ev.createdAt,
+                startedAt: ev.createdAt,
+                finishedAt: null,
+              }
+              nextRuns = orderRunsByAssignments([...brief.runs, inserted], brief.assignments)
+            }
+            return {
+              ...brief,
+              state:
+                brief.state === "proposed" || brief.state === "approved"
+                  ? "running"
+                  : brief.state,
+              runs: nextRuns,
+            }
+          }),
+        )
+        break
+      }
+
+      case "text_delta": {
+        setStreamingPreviews((prev) =>
+          prev[ev.runId] === ev.preview ? prev : { ...prev, [ev.runId]: ev.preview },
+        )
+        setBriefs((prev) =>
+          prev.map((brief) => {
+            if (brief.id !== ev.briefId) return brief
+            const existingIdx = brief.runs.findIndex((r) => r.id === ev.runId)
+            if (existingIdx >= 0) {
+              const target = brief.runs[existingIdx]
+              if (target.status !== "queued" && target.status !== "leased") {
+                return brief
+              }
+              return {
+                ...brief,
+                runs: brief.runs.map((run, idx) =>
+                  idx === existingIdx ? { ...run, status: "running" } : run,
+                ),
+              }
+            }
+            const matchedAssignment = brief.assignments.find(
+              (a) => a.agentKey === ev.agentKey,
+            )
+            const nowIso = new Date().toISOString()
+            const perRunBudget = Math.max(
+              0,
+              Math.floor(brief.budgetCents / Math.max(1, brief.assignments.length || 4)),
+            )
+            const inserted: SwarmRunView = {
+              id: ev.runId,
+              agentKey: ev.agentKey,
+              agentName: matchedAssignment?.agentName ?? ev.agentKey,
+              status: "running",
+              budgetCents: perRunBudget,
+              spentCents: 0,
+              output: null,
+              error: null,
+              servedModel: null,
+              latestTool: null,
+              toolSteps: [],
+              createdAt: nowIso,
+              startedAt: nowIso,
+              finishedAt: null,
+            }
+            return {
+              ...brief,
+              state:
+                brief.state === "proposed" || brief.state === "approved"
+                  ? "running"
+                  : brief.state,
+              runs: orderRunsByAssignments([...brief.runs, inserted], brief.assignments),
+            }
+          }),
+        )
+        break
+      }
+
+      case "chief_synthesizing": {
+        setChiefSynthesizingByBrief((prev) => ({ ...prev, [ev.briefId]: true }))
+        break
+      }
+
+      case "synthesis_delta": {
+        setChiefSynthesizingByBrief((prev) => ({ ...prev, [ev.briefId]: true }))
+        setChiefSynthesisPreview((prev) => ({ ...prev, [ev.briefId]: ev.preview }))
+        break
+      }
+
+      case "swarm_complete": {
+        setChiefSynthesizingByBrief((prev) => ({ ...prev, [ev.briefId]: false }))
+        setChiefSynthesisPreview((prev) => {
+          if (!(ev.briefId in prev)) return prev
+          const next = { ...prev }
+          delete next[ev.briefId]
+          return next
+        })
+        setBriefs((prev) =>
+          prev.map((brief) => {
+            if (brief.id !== ev.briefId) return brief
+            return {
+              ...brief,
+              state: ev.state,
+              spentCents: ev.spentCents,
+              synthesis: ev.synthesis,
+              finishedAt: brief.finishedAt ?? new Date().toISOString(),
+            }
+          }),
+        )
+        break
+      }
+
+      case "swarm_error": {
+        setChiefSynthesizingByBrief((prev) => ({ ...prev, [ev.briefId]: false }))
+        if (ev.error) {
+          setActionError(ev.error)
+        }
+        break
+      }
+    }
+  }, [])
+
+  const readSseStream = useCallback(
+    async (res: Response): Promise<{ completed: boolean }> => {
+      const contentType = res.headers.get("content-type") ?? ""
+      if (!res.ok || !res.body || !contentType.includes("text/event-stream")) {
+        return { completed: false }
+      }
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ""
+      let completed = false
+
+      while (true) {
+        const { value, done } = await reader.read()
+        if (value) {
+          buffer += decoder.decode(value, { stream: !done })
+          const parsed = consumeSwarmSseBuffer(buffer)
+          buffer = parsed.remainder
+          for (const ev of parsed.events) {
+            if (ev.type === "swarm_complete") {
+              completed = true
+            }
+            applyStreamEvent(ev)
+          }
+        }
+        if (done) {
+          const tail = decoder.decode()
+          if (tail) buffer += tail
+          if (buffer.trim().length > 0) {
+            const parsed = consumeSwarmSseBuffer(
+              buffer.endsWith("\n\n") ? buffer : `${buffer}\n\n`,
+            )
+            for (const ev of parsed.events) {
+              if (ev.type === "swarm_complete") {
+                completed = true
+              }
+              applyStreamEvent(ev)
+            }
+          }
+          break
+        }
+      }
+
+      return { completed }
+    },
+    [applyStreamEvent],
+  )
 
   const tryAutoProposeLaunch = useCallback(async () => {
     if (proposeAttemptedRef.current) return
@@ -293,7 +718,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
         if (!agentsSeededPromiseRef.current) {
           agentsSeededPromiseRef.current = fetch("/api/agents", { cache: "no-store" }).catch(() => null)
         }
-        const initial = await refreshSwarm()
+        const initial = await fetchSwarm()
         if (cancelled) return
 
         const loadedBriefs = initial?.briefs ?? []
@@ -310,7 +735,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
       cancelled = true
       window.clearTimeout(bootTimer)
     }
-  }, [refreshSwarm, tryAutoProposeLaunch])
+  }, [fetchSwarm, tryAutoProposeLaunch])
 
   // Secondary check if `autoProposeLaunch` turns true after workspace arrival resolves while briefs are still empty.
   useEffect(() => {
@@ -329,18 +754,65 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
     visibleBriefs[0] ??
     null
 
-  const shouldPoll =
-    workingBriefId !== null ||
-    activeBrief?.state === "approved" ||
-    activeBrief?.state === "running"
+  const activeBriefId = activeBrief?.id ?? null
+  const activeBriefIsLive =
+    activeBrief?.state === "approved" || activeBrief?.state === "running"
+  const isPostActiveForBrief =
+    activeBriefId !== null &&
+    (workingBriefId === activeBriefId || approvingBriefId === activeBriefId)
 
+  // Mid-run reconnect: attach GET /api/swarm/stream?briefId= when viewing a live brief with no active POST stream in this tab.
   useEffect(() => {
-    if (!shouldPoll) return
-    const interval = window.setInterval(() => {
-      void refreshSwarm()
-    }, 2000)
-    return () => window.clearInterval(interval)
-  }, [shouldPoll, refreshSwarm])
+    if (
+      !activeBriefId ||
+      !activeBriefIsLive ||
+      isPostActiveForBrief ||
+      postActiveBriefIdsRef.current.has(activeBriefId)
+    ) {
+      return
+    }
+
+    const controller = new AbortController()
+    let slowPollTimer: number | null = null
+
+    const startSlowFallbackPoll = () => {
+      if (controller.signal.aborted || slowPollTimer !== null) return
+      void fetchSwarm()
+      slowPollTimer = window.setInterval(() => {
+        void fetchSwarm()
+      }, 5000)
+    }
+
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/swarm/stream?briefId=${encodeURIComponent(activeBriefId)}`,
+          {
+            cache: "no-store",
+            signal: controller.signal,
+          },
+        )
+        const { completed } = await readSseStream(res)
+        if (controller.signal.aborted) return
+        if (completed) {
+          await fetchSwarm()
+        } else {
+          startSlowFallbackPoll()
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          startSlowFallbackPoll()
+        }
+      }
+    })()
+
+    return () => {
+      controller.abort()
+      if (slowPollTimer !== null) {
+        window.clearInterval(slowPollTimer)
+      }
+    }
+  }, [activeBriefId, activeBriefIsLive, isPostActiveForBrief, fetchSwarm, readSseStream])
 
   const handleCompose = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -373,7 +845,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
     }
   }
 
-  const handleApproveAndRun = async (brief: SwarmBriefView) => {
+  const handleApproveAndRun = async (brief: HydratedSwarmBrief) => {
     if (approvingBriefId || workingBriefId || cancellingBriefId) return
     setActionError(null)
     setApprovingBriefId(brief.id)
@@ -394,16 +866,54 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
       return
     }
 
-    // Flip immediately to running view, refresh /api/swarm, and trigger parallel execution.
-    setBriefs((prev) =>
-      prev.map((item) =>
-        item.id === brief.id && item.state === "proposed" ? { ...item, state: "approved" } : item,
-      ),
-    )
-    setApprovingBriefId(null)
+    // Optimistically flip brief into "running" immediately so the 2x2 grid renders with 0ms delay.
+    postActiveBriefIdsRef.current.add(brief.id)
     setWorkingBriefId(brief.id)
+    setApprovingBriefId(null)
+    setBriefs((prev) =>
+      prev.map((item) => (item.id === brief.id ? { ...item, state: "running" } : item)),
+    )
 
-    await refreshSwarm()
+    const streamController = new AbortController()
+    abortControllersRef.current.add(streamController)
+
+    let completedViaStream = false
+
+    try {
+      const streamRes = await fetch("/api/swarm/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ briefId: brief.id }),
+        signal: streamController.signal,
+      })
+      const { completed } = await readSseStream(streamRes)
+      completedViaStream = completed
+      if (completedViaStream && !streamController.signal.aborted) {
+        await fetchSwarm()
+      }
+    } catch {
+      completedViaStream = false
+    } finally {
+      abortControllersRef.current.delete(streamController)
+    }
+
+    if (streamController.signal.aborted) {
+      postActiveBriefIdsRef.current.delete(brief.id)
+      return
+    }
+
+    if (completedViaStream) {
+      postActiveBriefIdsRef.current.delete(brief.id)
+      setWorkingBriefId((current) => (current === brief.id ? null : current))
+      return
+    }
+
+    // Graceful fallback: POST /api/swarm work-brief + 2.5s fetchSwarm() polling if SSE was unavailable or dropped early.
+    await fetchSwarm()
+    const fallbackTimer = window.setInterval(() => {
+      void fetchSwarm()
+    }, 2500)
+    fallbackTimersRef.current.add(fallbackTimer)
 
     try {
       const workRes = await fetch("/api/swarm", {
@@ -418,12 +928,16 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
     } catch {
       setActionError("Connection interrupted while running specialists. Syncing latest status.")
     } finally {
-      await refreshSwarm()
+      window.clearInterval(fallbackTimer)
+      fallbackTimersRef.current.delete(fallbackTimer)
+      postActiveBriefIdsRef.current.delete(brief.id)
+      setChiefSynthesizingByBrief((prev) => ({ ...prev, [brief.id]: false }))
+      await fetchSwarm()
       setWorkingBriefId((current) => (current === brief.id ? null : current))
     }
   }
 
-  const handleDismissBrief = async (brief: SwarmBriefView) => {
+  const handleDismissBrief = async (brief: HydratedSwarmBrief) => {
     if (approvingBriefId || cancellingBriefId || workingBriefId === brief.id) return
     setActionError(null)
     setCancellingBriefId(brief.id)
@@ -440,11 +954,74 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
       setBriefs((prev) =>
         prev.map((item) => (item.id === brief.id ? { ...item, state: "cancelled" } : item)),
       )
-      await refreshSwarm()
+      await fetchSwarm()
     } catch {
       setActionError("Could not reach the server to dismiss the brief.")
     } finally {
       setCancellingBriefId(null)
+    }
+  }
+
+  const handleExecuteNextAction = async (
+    brief: HydratedSwarmBrief,
+    action: SwarmNextAction,
+  ) => {
+    const actionKey = `${brief.id}:${action.id}`
+    if (executingActionsByKey[actionKey]) return
+
+    setActionError(null)
+    setExecutingActionsByKey((prev) => ({ ...prev, [actionKey]: true }))
+
+    try {
+      const res = await fetch("/api/swarm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "execute-next-action",
+          briefId: brief.id,
+          nextAction: action,
+        }),
+      })
+      const data = (await res.json().catch(() => ({}))) as SwarmExecuteNextActionResponse
+      if (!res.ok || data.ok === false) {
+        setActionError(data.error ?? "Could not execute the selected follow-up action.")
+        return
+      }
+
+      if (action.kind === "ask_chief") {
+        const fallbackPrompt = action.payload.prompt ?? brief.goal
+        const targetUrl =
+          data.redirectUrl ?? `/assistant?prefill=${encodeURIComponent(fallbackPrompt)}`
+        router.push(targetUrl)
+        return
+      }
+
+      if (action.kind === "save_knowledge") {
+        setSavedKnowledgeByActionKey((prev) => ({
+          ...prev,
+          [actionKey]: data.docId ?? "saved",
+        }))
+        return
+      }
+
+      if (action.kind === "stage_followup_swarm") {
+        await fetchSwarm()
+        if (data.newBriefId) {
+          setSelectedBriefId(data.newBriefId)
+          const panelEl =
+            typeof document !== "undefined" ? document.getElementById("swarm-panel") : null
+          if (panelEl) {
+            const reduced =
+              typeof window !== "undefined" &&
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            panelEl.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" })
+          }
+        }
+      }
+    } catch {
+      setActionError("Could not reach the server to execute follow-up action.")
+    } finally {
+      setExecutingActionsByKey((prev) => ({ ...prev, [actionKey]: false }))
     }
   }
 
@@ -765,40 +1342,97 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
 
           {/* 2. APPROVED / RUNNING STATE */}
           {(activeBrief.state === "approved" || activeBrief.state === "running") && (() => {
-            const liveRuns: Array<{
+            type LiveCardRun = {
               key: string
               agentName: string
               agentKey: string
               status: SwarmRunView["status"]
               servedModel: string | null
+              latestTool: SwarmToolStep | null
               latestStepLabel: string
-            }> =
-              activeBrief.runs.length > 0
-                ? activeBrief.runs.map((run) => ({
-                    key: run.id,
-                    agentName: run.agentName,
-                    agentKey: run.agentKey,
-                    status: run.status,
-                    servedModel: run.servedModel,
+            }
+
+            const matchedRunIds = new Set<string>()
+            const liveRuns: LiveCardRun[] = []
+
+            if (activeBrief.assignments.length > 0) {
+              activeBrief.assignments.forEach((assignment, idx) => {
+                const matched = activeBrief.runs.find(
+                  (r) => r.agentKey === assignment.agentKey && !matchedRunIds.has(r.id),
+                )
+                if (matched) {
+                  matchedRunIds.add(matched.id)
+                  liveRuns.push({
+                    key: matched.id,
+                    agentName: matched.agentName,
+                    agentKey: matched.agentKey,
+                    status: matched.status,
+                    servedModel: matched.servedModel,
+                    latestTool: matched.latestTool,
                     latestStepLabel:
-                      run.latestTool?.label ??
-                      (run.status === "succeeded"
+                      matched.latestTool?.label ??
+                      (matched.status === "succeeded"
                         ? "Deliverable ready"
-                        : run.status === "failed"
-                          ? run.error || "Run failed"
+                        : matched.status === "failed"
+                          ? matched.error || "Run failed"
                           : "Starting run…"),
-                  }))
-                : activeBrief.assignments.map((assignment, idx) => ({
+                  })
+                } else {
+                  liveRuns.push({
                     key: `${assignment.agentKey}-${idx}`,
                     agentName: assignment.agentName,
                     agentKey: assignment.agentKey,
-                    status: "queued" as const,
+                    status: "queued",
                     servedModel: null,
+                    latestTool: null,
                     latestStepLabel: "Starting run…",
-                  }))
+                  })
+                }
+              })
+
+              for (const extra of activeBrief.runs) {
+                if (!matchedRunIds.has(extra.id)) {
+                  liveRuns.push({
+                    key: extra.id,
+                    agentName: extra.agentName,
+                    agentKey: extra.agentKey,
+                    status: extra.status,
+                    servedModel: extra.servedModel,
+                    latestTool: extra.latestTool,
+                    latestStepLabel:
+                      extra.latestTool?.label ??
+                      (extra.status === "succeeded"
+                        ? "Deliverable ready"
+                        : extra.status === "failed"
+                          ? extra.error || "Run failed"
+                          : "Starting run…"),
+                  })
+                }
+              }
+            } else {
+              for (const run of activeBrief.runs) {
+                liveRuns.push({
+                  key: run.id,
+                  agentName: run.agentName,
+                  agentKey: run.agentKey,
+                  status: run.status,
+                  servedModel: run.servedModel,
+                  latestTool: run.latestTool,
+                  latestStepLabel:
+                    run.latestTool?.label ??
+                    (run.status === "succeeded"
+                      ? "Deliverable ready"
+                      : run.status === "failed"
+                        ? run.error || "Run failed"
+                        : "Starting run…"),
+                })
+              }
+            }
 
             const totalCount = liveRuns.length || 4
             const doneCount = liveRuns.filter((r) => r.status === "succeeded").length
+            const isChiefSynthesizing = Boolean(chiefSynthesizingByBrief[activeBrief.id])
+            const chiefPreviewText = chiefSynthesisPreview[activeBrief.id]?.trim() ?? ""
 
             return (
               <>
@@ -819,7 +1453,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                       Swarm running · {doneCount}/{totalCount} specialists
                     </span>
                   </span>
-                  <span style={{ color: "var(--dock-ink-2)" }}>
+                  <span className="tabular-nums" style={{ color: "var(--dock-ink-2)" }}>
                     {formatDollars(activeBrief.spentCents)} /{" "}
                     {formatDollars(activeBrief.budgetCents)}
                   </span>
@@ -834,60 +1468,104 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                   </h2>
 
                   <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    {liveRuns.map((run) => (
-                      <div
-                        key={run.key}
-                        className="rounded-[8px] border p-3"
-                        style={{
-                          backgroundColor: "var(--dock-canvas)",
-                          borderColor: "var(--dock-line)",
-                        }}
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <RunStatusIndicator status={run.status} />
-                          <span
-                            className="min-w-0 truncate text-[13.5px] font-medium"
-                            style={{ color: "var(--dock-ink)" }}
-                          >
-                            {run.agentName}
-                          </span>
-                          <span
-                            className="ml-auto shrink-0 font-mono text-[11px]"
-                            style={{
-                              color:
-                                run.status === "failed"
-                                  ? "#f0b9b9"
-                                  : "var(--dock-ink-2)",
-                            }}
-                          >
-                            {runStatusLabel(run.status)}
-                          </span>
-                        </div>
+                    {liveRuns.map((run) => {
+                      const livePreview =
+                        run.status === "running"
+                          ? (streamingPreviews[run.key]?.trim() ?? "")
+                          : ""
 
-                        {run.servedModel && (
-                          <div className="mt-1.5">
+                      return (
+                        <div
+                          key={run.key}
+                          className="rounded-[8px] border p-3"
+                          style={{
+                            backgroundColor: "var(--dock-canvas)",
+                            borderColor: "var(--dock-line)",
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <RunStatusIndicator status={run.status} />
                             <span
-                              className="inline-block max-w-full truncate rounded-[5px] border px-1.5 py-0.5 font-mono text-[10.5px]"
+                              className="min-w-0 truncate text-[13.5px] font-medium"
+                              style={{ color: "var(--dock-ink)" }}
+                            >
+                              {run.agentName}
+                            </span>
+                            <span
+                              className="ml-auto shrink-0 font-mono text-[11px]"
                               style={{
-                                borderColor: "var(--dock-line)",
-                                color: "#6b6b73",
+                                color:
+                                  run.status === "failed"
+                                    ? "#f0b9b9"
+                                    : "var(--dock-ink-2)",
                               }}
                             >
-                              {run.servedModel}
+                              {runStatusLabel(run.status)}
                             </span>
                           </div>
-                        )}
 
-                        <p
-                          className="mt-2 truncate font-mono text-[11px] leading-[1.5]"
-                          style={{ color: "var(--dock-ink-2)" }}
-                          title={run.latestStepLabel}
-                        >
-                          {run.latestStepLabel}
-                        </p>
-                      </div>
-                    ))}
+                          {run.servedModel && (
+                            <div className="mt-1.5">
+                              <span
+                                className="inline-block max-w-full truncate rounded-[5px] border px-1.5 py-0.5 font-mono text-[10.5px]"
+                                style={{
+                                  borderColor: "var(--dock-line)",
+                                  color: "#6b6b73",
+                                }}
+                              >
+                                {run.servedModel}
+                              </span>
+                            </div>
+                          )}
+
+                          <p
+                            className="mt-2 truncate font-mono text-[11px] leading-[1.5]"
+                            style={{ color: "var(--dock-ink-2)" }}
+                            title={run.latestTool?.label ?? run.latestStepLabel}
+                          >
+                            {run.latestTool?.label ?? run.latestStepLabel}
+                          </p>
+
+                          {livePreview.length > 0 && (
+                            <p
+                              className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.45] [overflow-wrap:anywhere]"
+                              style={{ color: "var(--dock-ink-2)" }}
+                            >
+                              {livePreview}
+                            </p>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
+
+                  {isChiefSynthesizing && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mt-3 rounded-[8px] border px-3.5 py-2.5"
+                      style={{
+                        backgroundColor: "var(--dock-canvas)",
+                        borderColor: "var(--dock-line)",
+                      }}
+                    >
+                      <div
+                        className="flex items-center gap-2 font-mono text-[11px]"
+                        style={{ color: "var(--dock-ink)" }}
+                      >
+                        <SpinnerRing />
+                        <span>Chief of Staff synthesizing executive brief…</span>
+                      </div>
+                      {chiefPreviewText.length > 0 && (
+                        <p
+                          className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.45] [overflow-wrap:anywhere]"
+                          style={{ color: "var(--dock-ink-2)" }}
+                        >
+                          {chiefPreviewText}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {actionError && (
                     <p
@@ -910,6 +1588,10 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
             ).length
             const totalRuns = activeBrief.runs.length
             const isFailed = activeBrief.state === "failed"
+            const synthesis = activeBrief.synthesis ?? null
+            const synthBadge = synthesis?.headline
+              ? synthesisBadgeLabel(synthesis.synthesizedBy)
+              : null
 
             return (
               <>
@@ -964,7 +1646,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                     style={{ backgroundColor: "var(--dock-line)" }}
                   >
                     <div
-                      className="h-full transition-all"
+                      className="h-full transition-all motion-reduce:transition-none"
                       style={{
                         width: `${Math.min(100, Math.max(2, Math.round((activeBrief.spentCents / activeBrief.budgetCents) * 100)))}%`,
                         backgroundColor: isFailed ? "#f0b9b9" : "var(--dock-ready)",
@@ -1002,56 +1684,209 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                       borderColor: "var(--dock-line)",
                     }}
                   >
-                    <div
-                      className="font-mono text-[11px] uppercase tracking-[0.045em]"
-                      style={{ color: "var(--dock-ink-2)" }}
-                    >
-                      Executive synthesis
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className="font-mono text-[11px] uppercase tracking-[0.045em]"
+                        style={{ color: "var(--dock-ink-2)" }}
+                      >
+                        Executive synthesis
+                      </span>
+                      {synthBadge && (
+                        <span
+                          className="rounded-[5px] border px-1.5 py-0.5 font-mono text-[10.5px]"
+                          style={{
+                            borderColor: "var(--dock-line)",
+                            color: "#6b6b73",
+                          }}
+                        >
+                          {synthBadge}
+                        </span>
+                      )}
                     </div>
-                    {(() => {
-                      const summaryRaw = activeBrief.outputSummary?.trim() ?? ""
-                      const taggedMatches = Array.from(
-                        summaryRaw.matchAll(/\[([^\]]+)\]\s*([^[]+?)(?=(?:\s*·?\s*\[[^\]]+\])|$)/g),
-                      )
-                      if (taggedMatches.length > 0) {
-                        return (
-                          <ul className="mt-3 space-y-2.5">
-                            {taggedMatches.map((m, idx) => {
-                              const role = m[1].trim()
-                              const text = m[2].replace(/^[·•\-–\s]+|[·•\s]+$/g, "").trim()
-                              return (
+
+                    {synthesis?.headline ? (
+                      <>
+                        <p
+                          className="mt-2.5 text-[15px] font-medium leading-[1.5] [overflow-wrap:anywhere]"
+                          style={{ color: "var(--dock-ink)" }}
+                        >
+                          {synthesis.headline}
+                        </p>
+                        {synthesis.bullets.length > 0 && (
+                          <>
+                            <div
+                              className="my-3 border-t"
+                              style={{ borderColor: "var(--dock-line)" }}
+                            />
+                            <ul className="space-y-2.5">
+                              {synthesis.bullets.map((bullet, idx) => (
                                 <li
-                                  key={`${role}-${idx}`}
+                                  key={`${bullet.role}-${idx}`}
                                   className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-3"
                                 >
                                   <span
                                     className="w-28 shrink-0 font-mono text-[10.5px] uppercase tracking-[0.045em]"
                                     style={{ color: "var(--dock-ink-2)" }}
                                   >
-                                    {role}
+                                    {bullet.role}
                                   </span>
                                   <span
                                     className="min-w-0 flex-1 text-[13.5px] leading-[1.55] [overflow-wrap:anywhere]"
                                     style={{ color: "var(--dock-ink)" }}
                                   >
-                                    {text}
+                                    {bullet.takeaway}
                                   </span>
                                 </li>
-                              )
-                            })}
-                          </ul>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      (() => {
+                        const summaryRaw = activeBrief.outputSummary?.trim() ?? ""
+                        const taggedMatches = Array.from(
+                          summaryRaw.matchAll(/\[([^\]]+)\]\s*([^[]+?)(?=(?:\s*·?\s*\[[^\]]+\])|$)/g),
                         )
-                      }
-                      return (
-                        <div
-                          className="mt-2.5 whitespace-pre-wrap text-[14px] leading-[1.6] [overflow-wrap:anywhere]"
-                          style={{ color: "var(--dock-ink)" }}
-                        >
-                          {summaryRaw || "Specialist runs finished. Inspect individual deliverables below."}
-                        </div>
-                      )
-                    })()}
+                        if (taggedMatches.length > 0) {
+                          return (
+                            <ul className="mt-3 space-y-2.5">
+                              {taggedMatches.map((m, idx) => {
+                                const role = m[1].trim()
+                                const text = m[2].replace(/^[·•\-–\s]+|[·•\s]+$/g, "").trim()
+                                return (
+                                  <li
+                                    key={`${role}-${idx}`}
+                                    className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-3"
+                                  >
+                                    <span
+                                      className="w-28 shrink-0 font-mono text-[10.5px] uppercase tracking-[0.045em]"
+                                      style={{ color: "var(--dock-ink-2)" }}
+                                    >
+                                      {role}
+                                    </span>
+                                    <span
+                                      className="min-w-0 flex-1 text-[13.5px] leading-[1.55] [overflow-wrap:anywhere]"
+                                      style={{ color: "var(--dock-ink)" }}
+                                    >
+                                      {text}
+                                    </span>
+                                  </li>
+                                )
+                              })}
+                            </ul>
+                          )
+                        }
+                        return (
+                          <div
+                            className="mt-2.5 whitespace-pre-wrap text-[14px] leading-[1.6] [overflow-wrap:anywhere]"
+                            style={{ color: "var(--dock-ink)" }}
+                          >
+                            {summaryRaw || "Specialist runs finished. Inspect individual deliverables below."}
+                          </div>
+                        )
+                      })()
+                    )}
                   </div>
+
+                  {/* Actionable Next-Step Cards */}
+                  {synthesis?.nextActions && synthesis.nextActions.length > 0 && (
+                    <div className="mt-4">
+                      <div
+                        className="font-mono text-[11px] uppercase tracking-[0.045em]"
+                        style={{ color: "var(--dock-ink-2)" }}
+                      >
+                        Recommended next moves
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                        {synthesis.nextActions.map((action) => {
+                          const actionKey = `${activeBrief.id}:${action.id}`
+                          const isExecuting = Boolean(executingActionsByKey[actionKey])
+                          const savedDocId = savedKnowledgeByActionKey[actionKey]
+
+                          return (
+                            <div
+                              key={action.id}
+                              className="flex flex-col justify-between rounded-[8px] border p-3.5"
+                              style={{
+                                backgroundColor: "var(--dock-canvas)",
+                                borderColor: "var(--dock-line)",
+                              }}
+                            >
+                              <div>
+                                <div
+                                  className="font-mono text-[10.5px] uppercase tracking-[0.045em]"
+                                  style={{ color: "var(--dock-ink-2)" }}
+                                >
+                                  {nextActionKindTag(action.kind)}
+                                </div>
+                                <div
+                                  className="mt-1.5 text-[13.5px] font-medium leading-[1.35] [overflow-wrap:anywhere]"
+                                  style={{ color: "var(--dock-ink)" }}
+                                >
+                                  {action.label}
+                                </div>
+                                <p
+                                  className="mt-1.5 text-[12.5px] leading-[1.45] [overflow-wrap:anywhere]"
+                                  style={{ color: "var(--dock-ink-2)" }}
+                                >
+                                  {action.rationale}
+                                </p>
+                              </div>
+
+                              <div className="mt-3">
+                                {action.kind === "save_knowledge" && savedDocId ? (
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span
+                                      className="inline-flex min-h-[34px] items-center gap-1.5 text-[12.5px] font-medium"
+                                      style={{ color: "var(--dock-ink)" }}
+                                    >
+                                      <CheckIcon />
+                                      <span>Saved to Knowledge</span>
+                                    </span>
+                                    <Link
+                                      href="/knowledge"
+                                      className="inline-flex min-h-[34px] items-center rounded-[6px] px-1.5 font-mono text-[11px] transition-colors hover:text-[var(--dock-ink)] hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
+                                      style={{ color: "var(--dock-ink-2)" }}
+                                    >
+                                      View -&gt;
+                                    </Link>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isExecuting}
+                                    onClick={() =>
+                                      void handleExecuteNextAction(activeBrief, action)
+                                    }
+                                    className="inline-flex min-h-[34px] items-center justify-center rounded-[7px] border px-3 py-1.5 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
+                                    style={{
+                                      backgroundColor: "var(--dock-panel)",
+                                      borderColor: "var(--dock-line-2)",
+                                      color: "var(--dock-ink)",
+                                    }}
+                                  >
+                                    {action.kind === "save_knowledge"
+                                      ? isExecuting
+                                        ? "Saving…"
+                                        : "Save to Knowledge"
+                                      : action.kind === "stage_followup_swarm"
+                                        ? isExecuting
+                                          ? "Staging…"
+                                          : "Stage follow-up"
+                                        : isExecuting
+                                          ? "Opening…"
+                                          : "Open with Chief"}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Specialist deliverables accordion */}
                   {activeBrief.runs.length > 0 && (
@@ -1157,7 +1992,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                                             className="flex items-baseline gap-2 font-mono text-[11px]"
                                           >
                                             <span
-                                              className="shrink-0"
+                                              className="shrink-0 tabular-nums"
                                               style={{ color: "#6b6b73" }}
                                             >
                                               {String(stepIdx + 1).padStart(2, "0")}
