@@ -4,36 +4,50 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
-// ── Five surfaces (2026-11-24 IA consolidation) ────────────────────────────────
-// Inbox and Work are the daily surfaces; Agents, Knowledge and Settings hold the rest.
+// ── Six primary surfaces ──────────────────────────────────────────────────────
+// Inbox, Work, and Chief are the daily surfaces; Agents, Knowledge, and Settings hold the rest.
 // Legacy pages (/dashboard, /tasks, /treasury, …) stay live as redirects and deep links —
 // nothing a user bookmarked is allowed to 404.
 
 const SURFACES = [
-  { href: "/inbox", label: "Inbox", home: "/inbox" },
-  { href: "/work", label: "Work", home: "/work" },
-  { href: "/agents", label: "Agents", home: "/agents" },
-  { href: "/knowledge", label: "Knowledge", home: "/knowledge" },
-  { href: "/settings", label: "Settings", home: "/settings" },
-] as const;
-
-// Legacy pages each surface absorbed. They stay live (redirect or deep link) and count as
-// part of their surface for nav highlighting only.
-const LEGACY_PREFIXES: Record<(typeof SURFACES)[number]["href"], string[]> = {
-  "/inbox": ["/alerts", "/activity"],
-  "/work": ["/dashboard", "/tasks", "/treasury", "/projects", "/intel", "/calendar", "/company"],
-  "/agents": ["/skills", "/memory", "/schedules"],
-  "/knowledge": [],
-  "/settings": ["/costs"],
-};
-
-// Bottom nav drops Knowledge (it is reachable from Work and Settings in one click).
-const MOBILE_NAV = [
   { href: "/inbox", label: "Inbox" },
   { href: "/work", label: "Work" },
+  { href: "/assistant", label: "Chief" },
   { href: "/agents", label: "Agents" },
+  { href: "/knowledge", label: "Knowledge" },
   { href: "/settings", label: "Settings" },
 ] as const;
+
+type SurfaceHref = (typeof SURFACES)[number]["href"];
+
+// Legacy pages each surface absorbed. Checked BEFORE primary surface prefixes so
+// specific routes like /agents/skills highlight Knowledge rather than Agents.
+const LEGACY_PREFIXES: Record<SurfaceHref, string[]> = {
+  "/inbox": ["/alerts", "/activity"],
+  "/work": ["/dashboard", "/tasks", "/projects", "/calendar", "/company"],
+  "/assistant": ["/chat", "/conversations", "/messages"],
+  "/agents": [],
+  "/knowledge": ["/memory", "/skills", "/agents/skills", "/docs", "/intel"],
+  "/settings": ["/costs", "/treasury", "/schedules", "/shipwright"],
+};
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function resolveActiveSurface(pathname: string): SurfaceHref | null {
+  for (const { href } of SURFACES) {
+    if (LEGACY_PREFIXES[href].some((p) => matchesPrefix(pathname, p))) {
+      return href;
+    }
+  }
+  for (const { href } of SURFACES) {
+    if (matchesPrefix(pathname, href)) {
+      return href;
+    }
+  }
+  return null;
+}
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -48,9 +62,8 @@ export function Sidebar() {
       .catch(() => null);
   }, []);
 
-  // A surface is active on its own route and on the legacy pages it absorbed.
-  const isActive = (href: (typeof SURFACES)[number]["href"]) =>
-    pathname === href || LEGACY_PREFIXES[href].some((p) => pathname.startsWith(p));
+  const activeSurface = resolveActiveSurface(pathname);
+  const isActive = (href: SurfaceHref) => activeSurface === href;
 
   return (
     <>
@@ -62,15 +75,26 @@ export function Sidebar() {
           minHeight: "100vh",
         }}
       >
-        <Link href="/work" className="dock-wordmark mb-5 rounded-lg px-2 py-1">
-          <span aria-hidden />Dock
+        <Link
+          href="/work"
+          className="dock-wordmark mb-5 rounded-lg px-2 py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
+        >
+          <span aria-hidden="true" />
+          Dock
         </Link>
-        <Link href="/onboarding?mode=venture" className="dock-action mb-4">
-          Launch a venture
+        <Link
+          href="/onboarding?mode=venture"
+          className="mb-4 flex items-center rounded-[8px] border px-3 py-2 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
+          style={{
+            borderColor: "var(--dock-line-2)",
+            color: "var(--dock-ink)",
+          }}
+        >
+          + New venture
         </Link>
         <nav aria-label="Workspace" className="flex flex-1 flex-col gap-1">
           <p
-            className="px-2.5 pb-1.5 pt-3 text-[9.5px] uppercase tracking-[0.18em]"
+            className="px-2.5 pb-1.5 pt-3 font-mono text-[10px] uppercase tracking-[0.14em]"
             style={{ color: "var(--dock-ink-2)" }}
           >
             Surfaces
@@ -80,29 +104,32 @@ export function Sidebar() {
           ))}
         </nav>
 
-        {/* Footer: wallet + everything-else hint */}
-        <div className="mt-auto border-t pt-3" style={{ borderColor: "var(--line)" }}>
+        {/* Footer: wallet + shortcut hint */}
+        <div className="mt-auto border-t pt-3" style={{ borderColor: "var(--dock-line)" }}>
           {wallet ? (
             <div className="px-2.5">
               <p className="flex items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--dock-ink-2)" }}>
-                <span aria-hidden className="h-[5px] w-[5px] rounded-full bg-[var(--dock-ready)]" />
+                <span aria-hidden="true" className="h-[5px] w-[5px] rounded-full bg-[var(--dock-ready)]" />
                 <span className="sr-only">Wallet connected: </span>
                 {wallet.length > 12 ? `${wallet.slice(0, 5)}…${wallet.slice(-4)}` : wallet}
               </p>
             </div>
           ) : null}
           <p className="mt-2 px-2.5 font-mono text-[10px]" style={{ color: "var(--dock-ink-2)" }}>
-            ⌘K chief · ⌘P commands
+            ⌘K commands · ⌘J chief
           </p>
           <button
             type="button"
             onClick={async () => {
-              const { createBrowserClient } = await import("@supabase/ssr")
-              const supabase = createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
-              await supabase.auth.signOut()
-              window.location.href = "/login"
+              const { createBrowserClient } = await import("@supabase/ssr");
+              const supabase = createBrowserClient(
+                process.env.NEXT_PUBLIC_SUPABASE_URL!,
+                process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+              );
+              await supabase.auth.signOut();
+              window.location.href = "/login";
             }}
-            className="mt-2 w-full rounded-[8px] px-2.5 py-1.5 text-left text-[11.5px] hover:bg-white/5"
+            className="mt-2 w-full rounded-[8px] px-2.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
             style={{ color: "var(--dock-ink-2)" }}
           >
             Sign out
@@ -110,24 +137,38 @@ export function Sidebar() {
         </div>
       </aside>
 
-      {/* Mobile bottom nav */}
+      {/* Mobile bottom nav — all 6 primary surfaces in 390px with >= 44px touch targets */}
       <nav
         aria-label="Workspace"
-        className="dock-rail fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t px-2 py-2 md:hidden"
+        className="dock-rail fixed bottom-0 left-0 right-0 z-40 flex items-stretch border-t px-2 md:hidden"
         style={{
-          paddingBottom: "max(8px, env(safe-area-inset-bottom))",
+          borderColor: "var(--dock-line)",
+          paddingBottom: "env(safe-area-inset-bottom)",
         }}
       >
-        {MOBILE_NAV.map(({ href, label }) => (
-          <Link
-            key={href}
-            href={href}
-            aria-current={isActive(href) ? "location" : undefined}
-            className="flex items-center rounded-lg px-3 py-1.5 text-[var(--dock-ink-2)] transition-colors"
-          >
-            <span className="text-[11px] font-medium">{label}</span>
-          </Link>
-        ))}
+        {SURFACES.map(({ href, label }) => {
+          const active = isActive(href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              aria-current={active ? "location" : undefined}
+              className="relative flex min-h-[44px] min-w-0 flex-1 items-center justify-center px-1 text-[10.5px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
+              style={{
+                color: active ? "var(--dock-ink)" : "var(--dock-ink-2)",
+              }}
+            >
+              {active ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-1.5 top-0 h-[2px]"
+                  style={{ backgroundColor: "var(--dock-ink)" }}
+                />
+              ) : null}
+              <span>{label}</span>
+            </Link>
+          );
+        })}
       </nav>
     </>
   );
@@ -138,9 +179,22 @@ function RailItem({ href, label, active }: { href: string; label: string; active
     <Link
       href={href}
       aria-current={active ? "location" : undefined}
-      className="flex items-center rounded-lg px-2.5 py-[7px] text-[13px] text-[var(--dock-ink-2)] transition-colors hover:bg-white/5"
+      className={`flex items-center justify-between rounded-lg px-2.5 py-[7px] text-[13px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 ${
+        active ? "font-medium" : ""
+      }`}
+      style={{
+        backgroundColor: active ? "var(--dock-selection)" : undefined,
+        color: active ? "var(--dock-ink)" : "var(--dock-ink-2)",
+      }}
     >
-      <span className={active ? "font-medium" : ""}>{label}</span>
+      <span>{label}</span>
+      {active ? (
+        <span
+          aria-hidden="true"
+          className="h-[5px] w-[5px] shrink-0 rounded-full"
+          style={{ backgroundColor: "var(--dock-ready)" }}
+        />
+      ) : null}
     </Link>
   );
 }

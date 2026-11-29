@@ -48,6 +48,22 @@ interface WorkspaceAgents {
   chief: { id: string; displayName: string; role: string; runtimeAgent: string } | null
 }
 
+function agentMonogram(name: string, isChief = false): string {
+  const lower = name.trim().toLowerCase()
+  if (lower.includes("chief")) return "CS"
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0 && !["of", "the", "and"].includes(w.toLowerCase()))
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase()
+  }
+  if (words.length === 1 && words[0].length >= 2) {
+    return words[0].slice(0, 2).toUpperCase()
+  }
+  return isChief ? "CS" : (words[0]?.[0]?.toUpperCase() ?? "AG")
+}
+
 // The user's Chief of Staff comes first. It runs on its runtime key (runtimeAgent),
 // so chat, model routing (AGENT_MODEL_VIC) and conversations keep using the existing path.
 // File-based roster agents stay below it; a file agent with the same runtime key is hidden.
@@ -79,23 +95,24 @@ function useAgents(): { agents: AgentDef[]; roster: AgentRecord[] } {
     }
   }, [router])
   const roster = useMemo<AgentRecord[]>(() => {
-    if (!chief) return fileRoster
+    const sanitizedRoster = fileRoster.map((a) => ({ ...a, emoji: "" }))
+    if (!chief) return sanitizedRoster
     const head: AgentRecord = {
       id: chief.runtimeAgent,
       name: chief.displayName,
-      emoji: "🤖",
+      emoji: "",
       role: chief.role,
-      accent: "#7c3aed",
+      accent: "var(--dock-ink)",
       description: "Your Chief of Staff. Talk to them directly; they coordinate the rest of the team.",
       tags: [],
     }
-    return [head, ...fileRoster.filter((a) => a.id !== chief.runtimeAgent)]
+    return [head, ...sanitizedRoster.filter((a) => a.id !== chief.runtimeAgent)]
   }, [chief, fileRoster])
   const agents = useMemo<AgentDef[]>(
     () =>
       roster.length
-        ? roster.map((a) => ({ id: a.id, name: a.name, emoji: a.emoji, accent: a.accent, description: a.role }))
-        : AGENTS,
+        ? roster.map((a) => ({ id: a.id, name: a.name, emoji: "", accent: a.accent, description: a.role }))
+        : AGENTS.map((a) => ({ ...a, emoji: "" })),
     [roster],
   )
   return { agents, roster }
@@ -153,7 +170,8 @@ function groupByProject(
 
 // The chief of staff is the default agent. The live roster lists the chief first, so no name or id is assumed.
 function defaultAgent(agents: AgentDef[]): AgentDef {
-  return agents[0] ?? AGENTS[0]
+  const base = agents[0] ?? AGENTS[0]
+  return base.emoji ? { ...base, emoji: "" } : base
 }
 
 function HomeView({
@@ -510,7 +528,7 @@ function ThreadView({
           Team
         </p>
         <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
-          {roster.map((a) => (
+          {roster.map((a, index) => (
             <button
               key={a.id}
               type="button"
@@ -518,15 +536,30 @@ function ThreadView({
                 const match = agents.find((x) => x.id === a.id)
                 if (match) setAgent(match)
               }}
-              className="w-full rounded-[14px] p-3 text-left hover:bg-white/5"
-              style={{ border: "1px solid var(--line)" }}
+              className="w-full rounded-[10px] p-3 text-left transition-colors hover:bg-[var(--dock-selection)]"
+              style={{ border: "1px solid var(--dock-line)" }}
             >
-              <p className="text-[13px] font-medium" style={{ color: a.accent }}>
-                {a.emoji} {a.name}
-              </p>
-              <p className="mt-0.5 text-[12px]" style={dim}>
-                {a.role}
-              </p>
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] border font-mono text-[10px] font-medium"
+                  style={{
+                    backgroundColor: "var(--dock-canvas)",
+                    borderColor: "var(--dock-line-2)",
+                    color: "var(--dock-ink)",
+                  }}
+                >
+                  {agentMonogram(a.name, index === 0)}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-medium" style={{ color: "var(--dock-ink)" }}>
+                    {a.name}
+                  </p>
+                  <p className="truncate text-[12px]" style={dim}>
+                    {a.role}
+                  </p>
+                </div>
+              </div>
               {a.tags && a.tags.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1">
                   {a.tags.slice(0, 3).map((t) => (

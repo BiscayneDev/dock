@@ -79,7 +79,7 @@ export default async function Home() {
         </p>
         <div className={styles.ctas}>
           <Link href="/login" className="dock-action">
-            Sign in to Dock
+            Get started
           </Link>
           <a
             href="https://github.com/BiscayneDev/dock"
@@ -99,7 +99,7 @@ export default async function Home() {
             <span />
             <span />
           </span>
-          <span className={styles.chromeLabel}>⚓ dock — harbor crossing</span>
+          <span className={styles.chromeLabel}>dock — harbor crossing</span>
           <span className={styles.live}>
             <span className={styles.liveDot} />
             Live
@@ -126,7 +126,7 @@ export default async function Home() {
       </section>
 
       <footer className={styles.footer}>
-        <span>⚓ Dock</span>
+        <span>Dock</span>
         <span>Chart your own course.</span>
         <a href="https://github.com/BiscayneDev/dock" target="_blank" rel="noreferrer">
           BiscayneDev/dock
