@@ -1,11 +1,14 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { Suspense, useCallback, useEffect, useState } from "react"
 import Link from "next/link"
+import { useRouter, useSearchParams } from "next/navigation"
 import { DecisionCard } from "./DecisionCard"
 import type { InboxCardItem, InboxCounts, InboxResponse } from "./types"
 
-const FILTERS: Array<{ id: "all" | "needs-you" | "running" | "done"; label: string }> = [
+type InboxFilter = "all" | "needs-you" | "running" | "done"
+
+const FILTERS: Array<{ id: InboxFilter; label: string }> = [
   { id: "all", label: "All" },
   { id: "needs-you", label: "Needs you" },
   { id: "running", label: "Running" },
@@ -13,6 +16,11 @@ const FILTERS: Array<{ id: "all" | "needs-you" | "running" | "done"; label: stri
 ]
 
 const POLL_MS = 15_000
+
+function normalizeInboxFilter(raw: string | null): InboxFilter {
+  if (raw === "needs-you" || raw === "running" || raw === "done") return raw
+  return "all"
+}
 
 function relative(iso: string): string {
   const t = Date.parse(iso)
@@ -26,24 +34,43 @@ function relative(iso: string): string {
   return `${Math.floor(h / 24)}d ago`
 }
 
-function statusChip(color: string, label: string) {
+function statusChip(label: string, tone: "ready" | "error" | "muted") {
+  const dotColor =
+    tone === "ready"
+      ? "var(--dock-ready)"
+      : tone === "error"
+        ? "#f0b9b9"
+        : "#6b6b73"
   return (
     <span
-      className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-      style={{ color, background: `${color}1f`, border: `1px solid ${color}40` }}
+      className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px]"
+      style={{
+        color: tone === "error" ? "#f0b9b9" : "var(--dock-ink)",
+        borderColor: "var(--dock-line-2)",
+      }}
       role="status"
     >
+      <span
+        aria-hidden="true"
+        className="h-[5px] w-[5px] rounded-full"
+        style={{ backgroundColor: dotColor }}
+      />
       {label}
     </span>
   )
 }
 
-function AlertCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => Promise<void> | void }) {
+function AlertCard({
+  item,
+  onChanged,
+}: {
+  item: InboxCardItem
+  onChanged: () => Promise<void> | void
+}) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const id = String(item.raw?.id ?? "")
   const severity = String(item.raw?.severity ?? "info")
-  const color = severity === "critical" ? "#f87171" : severity === "warning" ? "#fbbf24" : "#60a5fa"
 
   async function setStatus(status: "acknowledged" | "resolved" | "snoozed") {
     if (busy) return
@@ -69,22 +96,62 @@ function AlertCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => 
   }
 
   return (
-    <li className="flex flex-col gap-2 rounded-[14px] p-4" style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}>
+    <li
+      className="flex flex-col gap-2.5 rounded-[10px] border p-4"
+      style={{
+        backgroundColor: "var(--dock-panel)",
+        borderColor: severity === "critical" ? "rgba(240, 185, 185, 0.28)" : "var(--dock-line)",
+      }}
+    >
       <header className="flex items-center justify-between gap-2">
-        <span className="text-[11px] uppercase tracking-[0.08em]" style={{ color }}>{severity}</span>
-        <span className="text-[12px] tabular-nums" style={{ color: "var(--ink-3)" }}>{relative(item.updatedAt)}</span>
+        <span
+          className="font-mono text-[11px] uppercase tracking-[0.045em]"
+          style={{ color: severity === "critical" ? "#f0b9b9" : "var(--dock-ink-2)" }}
+        >
+          Alert · {severity}
+        </span>
+        <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+          {relative(item.updatedAt)}
+        </span>
       </header>
-      <p className="text-[14px] font-medium" style={{ color: "var(--ink)" }}>{item.title}</p>
-      {item.summary ? <p className="text-[13px]" style={{ color: "var(--ink-2)" }}>{item.summary}</p> : null}
-      {error ? <p className="text-[12px]" style={{ color: "#f87171" }} role="alert">{error}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => setStatus("acknowledged")} disabled={busy !== null} className="min-h-[36px] rounded-[8px] px-3 text-[12px] font-medium disabled:opacity-50" style={{ background: "var(--surface-2)", color: "var(--ink)", border: "1px solid var(--line-strong, var(--line))" }}>
-          Acknowledge
-        </button>
-        <button type="button" onClick={() => setStatus("resolved")} disabled={busy !== null} className="min-h-[36px] rounded-[8px] px-3 text-[12px] font-medium disabled:opacity-50" style={{ background: "var(--surface-2)", color: "var(--ink)", border: "1px solid var(--line-strong, var(--line))" }}>
+      <p className="text-[14px] font-medium" style={{ color: "var(--dock-ink)" }}>
+        {item.title}
+      </p>
+      {item.summary ? (
+        <p className="text-[13px] leading-[1.5]" style={{ color: "var(--dock-ink-2)" }}>
+          {item.summary}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="text-[12.5px]" style={{ color: "#f0b9b9" }} role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2 pt-0.5">
+        <button
+          type="button"
+          onClick={() => void setStatus("resolved")}
+          disabled={busy !== null}
+          className="dock-action disabled:opacity-50"
+        >
           Resolve
         </button>
-        <button type="button" onClick={() => setStatus("snoozed")} disabled={busy !== null} className="min-h-[36px] rounded-[8px] px-3 text-[12px] font-medium disabled:opacity-50" style={{ background: "transparent", color: "var(--ink-2)", border: "1px solid var(--line-strong, var(--line))" }}>
+        <button
+          type="button"
+          onClick={() => void setStatus("acknowledged")}
+          disabled={busy !== null}
+          className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+          style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
+        >
+          Acknowledge
+        </button>
+        <button
+          type="button"
+          onClick={() => void setStatus("snoozed")}
+          disabled={busy !== null}
+          className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+          style={{ borderColor: "var(--dock-line)", color: "var(--dock-ink-2)" }}
+        >
           Snooze
         </button>
       </div>
@@ -92,7 +159,13 @@ function AlertCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => 
   )
 }
 
-function BriefCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => Promise<void> | void }) {
+function BriefCard({
+  item,
+  onChanged,
+}: {
+  item: InboxCardItem
+  onChanged: () => Promise<void> | void
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const id = String(item.raw?.id ?? "")
@@ -118,56 +191,111 @@ function BriefCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => 
   }
 
   return (
-    <li className="flex flex-col gap-2 rounded-[14px] p-4" style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}>
+    <li
+      className="flex flex-col gap-2.5 rounded-[10px] border p-4"
+      style={{
+        backgroundColor: "var(--dock-panel)",
+        borderColor: "var(--dock-line)",
+      }}
+    >
       <header className="flex items-center justify-between gap-2">
-        <span className="text-[11px] uppercase tracking-[0.08em]" style={{ color: "var(--dock-ink-2)" }}>Brief</span>
-        <span className="text-[12px] tabular-nums" style={{ color: "var(--ink-3)" }}>{relative(item.updatedAt)}</span>
+        <span
+          className="font-mono text-[11px] uppercase tracking-[0.045em]"
+          style={{ color: "var(--dock-ink-2)" }}
+        >
+          Brief · {item.status}
+        </span>
+        <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+          {relative(item.updatedAt)}
+        </span>
       </header>
-      <p className="text-[14px] font-medium" style={{ color: "var(--ink)" }}>{item.title}</p>
-      {item.summary ? <p className="whitespace-pre-wrap text-[13px]" style={{ color: "var(--ink-2)" }}>{item.summary}</p> : null}
-      {typeof item.raw?.budgetCents === "number" ? (
-        <p className="text-[12px] tabular-nums" style={{ color: "var(--ink-3)" }}>
-          Budget ${((item.raw.budgetCents as number) / 100).toFixed(2)} · {item.kind}
+      <p className="text-[14px] font-medium" style={{ color: "var(--dock-ink)" }}>
+        {item.title}
+      </p>
+      {item.summary ? (
+        <p className="whitespace-pre-wrap text-[13px] leading-[1.55]" style={{ color: "var(--dock-ink-2)" }}>
+          {item.summary}
         </p>
       ) : null}
-      {error ? <p className="text-[12px]" style={{ color: "#f87171" }} role="alert">{error}</p> : null}
-      {actionable && (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => act("approve")} disabled={busy} className="min-h-[36px] rounded-[8px] px-3 text-[12px] font-medium disabled:opacity-50" style={{ background: "var(--ink)", color: "var(--surface-0)" }}>
-            Approve brief
-          </button>
-          <button type="button" onClick={() => act("cancel")} disabled={busy} className="min-h-[36px] rounded-[8px] px-3 text-[12px] font-medium disabled:opacity-50" style={{ background: "transparent", color: "var(--ink-2)", border: "1px solid var(--line-strong, var(--line))" }}>
-            Cancel
-          </button>
-        </div>
-      )}
+      {typeof item.raw?.budgetCents === "number" ? (
+        <p className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+          Cap ${((item.raw.budgetCents as number) / 100).toFixed(2)} · {item.kind}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="text-[12.5px]" style={{ color: "#f0b9b9" }} role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {actionable && (
+          <>
+            <button
+              type="button"
+              onClick={() => void act("approve")}
+              disabled={busy}
+              className="dock-action disabled:opacity-50"
+            >
+              Approve brief
+            </button>
+            <button
+              type="button"
+              onClick={() => void act("cancel")}
+              disabled={busy}
+              className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+              style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink-2)" }}
+            >
+              Dismiss
+            </button>
+          </>
+        )}
+        <Link
+          href="/work"
+          className="inline-flex min-h-[34px] items-center px-2 text-[12.5px] font-medium underline-offset-4 hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+          style={{ color: "var(--dock-ink-2)" }}
+        >
+          Inspect in Work -&gt;
+        </Link>
+      </div>
     </li>
   )
 }
 
 function RunCard({ item }: { item: InboxCardItem }) {
-  const color =
+  const tone =
     item.status === "failed" || item.status === "cancelled"
-      ? "#f87171"
-      : item.status === "awaiting_approval"
-        ? "#e7c979"
-        : item.status === "succeeded"
-          ? "#22c55e"
-          : "#f59e0b"
+      ? "error"
+      : item.status === "succeeded"
+        ? "ready"
+        : "muted"
   return (
-    <li className="flex flex-col gap-2 rounded-[14px] p-4" style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}>
+    <li
+      className="flex flex-col gap-2 rounded-[10px] border p-4"
+      style={{
+        backgroundColor: "var(--dock-panel)",
+        borderColor: "var(--dock-line)",
+      }}
+    >
       <header className="flex items-center justify-between gap-2">
-        <span className="text-[11px] uppercase tracking-[0.08em]" style={{ color: "#f59e0b" }}>Run</span>
-        <span className="text-[12px] tabular-nums" style={{ color: "var(--ink-3)" }}>{relative(item.updatedAt)}</span>
+        <span className="font-mono text-[11px] uppercase tracking-[0.045em]" style={{ color: "var(--dock-ink-2)" }}>
+          Run
+        </span>
+        <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+          {relative(item.updatedAt)}
+        </span>
       </header>
-      <p className="text-[14px] font-medium" style={{ color: "var(--ink)" }}>{item.title}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        {statusChip(color, item.status)}
-        {item.runId ? (
-          <Link href={`/tasks`} className="text-[12px] hover:underline" style={{ color: "var(--ink-3)" }}>
-            Open work
-          </Link>
-        ) : null}
+      <p className="text-[14px] font-medium" style={{ color: "var(--dock-ink)" }}>
+        {item.title}
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        {statusChip(item.status, tone)}
+        <Link
+          href="/work"
+          className="text-[12.5px] underline-offset-4 hover:underline"
+          style={{ color: "var(--dock-ink-2)" }}
+        >
+          Inspect in Work -&gt;
+        </Link>
       </div>
     </li>
   )
@@ -175,27 +303,66 @@ function RunCard({ item }: { item: InboxCardItem }) {
 
 function MessageCard({ item }: { item: InboxCardItem }) {
   return (
-    <li className="flex flex-col gap-1 rounded-[14px] p-4" style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}>
+    <li
+      className="flex flex-col gap-1.5 rounded-[10px] border p-4"
+      style={{
+        backgroundColor: "var(--dock-panel)",
+        borderColor: "var(--dock-line)",
+      }}
+    >
       <header className="flex items-center justify-between gap-2">
-        <span className="text-[11px] uppercase tracking-[0.08em]" style={{ color: "var(--ink-3)" }}>{item.kind}</span>
-        <span className="text-[12px] tabular-nums" style={{ color: "var(--ink-3)" }}>{relative(item.createdAt)}</span>
+        <span className="font-mono text-[11px] uppercase tracking-[0.045em]" style={{ color: "var(--dock-ink-2)" }}>
+          {item.kind}
+        </span>
+        <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+          {relative(item.createdAt)}
+        </span>
       </header>
-      <p className="text-[13px] leading-relaxed" style={{ color: "var(--ink-2)" }}>{item.summary}</p>
+      <p className="text-[13.5px] leading-[1.55]" style={{ color: "var(--dock-ink)" }}>
+        {item.summary}
+      </p>
     </li>
   )
 }
 
-export function InboxClient() {
-  const [filter, setFilter] = useState<"all" | "needs-you" | "running" | "done">("all")
+function InboxInner() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const urlFilter = normalizeInboxFilter(searchParams.get("filter"))
+
+  const [filter, setFilter] = useState<InboxFilter>(urlFilter)
   const [search, setSearch] = useState("")
-  const [query, setQuery] = useState("")
+  const [debouncedQuery, setDebouncedQuery] = useState("")
   const [data, setData] = useState<InboxResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  useEffect(() => {
+    setFilter(urlFilter)
+  }, [urlFilter])
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(search.trim()), 180)
+    return () => clearTimeout(t)
+  }, [search])
+
+  const selectFilter = useCallback(
+    (next: InboxFilter) => {
+      setFilter(next)
+      const params = new URLSearchParams(searchParams.toString())
+      if (next === "all") params.delete("filter")
+      else params.set("filter", next)
+      const qs = params.toString()
+      router.replace(`/inbox${qs ? `?${qs}` : ""}`, { scroll: false })
+    },
+    [router, searchParams],
+  )
+
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/inbox?filter=${filter}&q=${encodeURIComponent(query)}`, { cache: "no-store" })
+      const res = await fetch(`/api/inbox?filter=${filter}&q=${encodeURIComponent(debouncedQuery)}`, {
+        cache: "no-store",
+      })
       const json = (await res.json()) as InboxResponse & { error?: string }
       if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`)
       setData(json)
@@ -205,14 +372,14 @@ export function InboxClient() {
     } finally {
       setLoading(false)
     }
-  }, [filter, query])
+  }, [filter, debouncedQuery])
 
   useEffect(() => {
-    load().catch(() => null)
+    void load()
   }, [load])
 
   useEffect(() => {
-    const timer = window.setInterval(() => load().catch(() => null), POLL_MS)
+    const timer = window.setInterval(() => void load(), POLL_MS)
     return () => window.clearInterval(timer)
   }, [load])
 
@@ -220,16 +387,29 @@ export function InboxClient() {
   const items = data?.items ?? []
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5" data-testid="inbox">
-      <header className="flex flex-col gap-1">
-        <h1 className="dock-entry-title" style={{ color: "var(--ink)" }}>Inbox</h1>
-        <p className="text-[13px]" style={{ color: "var(--ink-3)" }}>
-          Every decision waiting on you, bound to the artifact it was made against.
+    <div
+      className="mx-auto flex w-full max-w-[820px] flex-col gap-5 px-5 pb-24 pt-2 lg:px-8"
+      data-testid="inbox"
+    >
+      <header className="flex flex-col gap-1.5">
+        <h1 className="dock-entry-title" style={{ color: "var(--dock-ink)" }}>
+          Inbox
+        </h1>
+        <p className="text-[14px]" style={{ color: "var(--dock-ink-2)" }}>
+          Approvals, blockers, and completed run outcomes bound to the artifact they touch.
         </p>
       </header>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="Filter inbox" className="flex flex-wrap gap-1 rounded-lg p-1" style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}>
+        <div
+          role="tablist"
+          aria-label="Filter inbox"
+          className="flex flex-wrap gap-1 rounded-[8px] border p-1"
+          style={{
+            backgroundColor: "var(--dock-panel)",
+            borderColor: "var(--dock-line)",
+          }}
+        >
           {FILTERS.map((f) => {
             const active = filter === f.id
             return (
@@ -238,56 +418,95 @@ export function InboxClient() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setFilter(f.id)}
-                className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] transition-colors"
-                style={{ background: active ? "var(--surface-3)" : "transparent", color: active ? "var(--ink)" : "var(--ink-3)" }}
+                onClick={() => selectFilter(f.id)}
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] px-3 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                style={{
+                  backgroundColor: active ? "var(--dock-selection)" : "transparent",
+                  color: active ? "var(--dock-ink)" : "var(--dock-ink-2)",
+                  fontWeight: active ? 500 : 400,
+                }}
               >
-                {f.label}
-                <span className="tabular-nums rounded px-1 text-[10px]" style={{ background: "var(--surface-2)", color: "var(--ink-2)" }}>
-                  {counts[f.id]}
-                </span>
+                <span>{f.label}</span>
+                {!loading && (
+                  <span className="font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
+                    {counts[f.id]}
+                  </span>
+                )}
               </button>
             )
           })}
         </div>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            setQuery(search)
+
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter decisions and runs…"
+          aria-label="Search inbox"
+          className="min-h-[36px] min-w-[200px] flex-1 rounded-[8px] border px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 sm:max-w-[260px]"
+          style={{
+            backgroundColor: "var(--dock-panel)",
+            color: "var(--dock-ink)",
+            borderColor: "var(--dock-line)",
           }}
-          className="flex items-center gap-2"
-        >
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search decisions…"
-            aria-label="Search inbox"
-            className="min-h-[36px] rounded-[8px] px-3 text-[13px]"
-            style={{ background: "var(--surface-1)", color: "var(--ink)", border: "1px solid var(--line)" }}
-          />
-          <button type="submit" className="min-h-[36px] rounded-[8px] px-3 text-[12px] font-medium" style={{ background: "var(--surface-2)", color: "var(--ink)", border: "1px solid var(--line-strong, var(--line))" }}>
-            Search
-          </button>
-        </form>
+        />
       </div>
 
       {error ? (
-        <p className="rounded-xl px-4 py-3 text-[13px]" style={{ color: "#f87171", background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.25)" }} role="alert">
+        <p
+          className="rounded-[10px] border px-4 py-3 text-[13px]"
+          style={{
+            color: "#f0b9b9",
+            backgroundColor: "var(--dock-panel)",
+            borderColor: "rgba(240, 185, 185, 0.28)",
+          }}
+          role="alert"
+        >
           {error}
         </p>
       ) : null}
 
       {data?.signedIn === false ? (
-        <div className="rounded-xl px-6 py-12 text-center text-[13px]" style={{ background: "var(--surface-1)", border: "1px dashed var(--line-strong)", color: "var(--ink-3)" }}>
-          Sign in to see your decisions.
+        <div
+          className="rounded-[10px] border px-6 py-9 text-[13.5px]"
+          style={{
+            backgroundColor: "var(--dock-panel)",
+            borderColor: "var(--dock-line)",
+            color: "var(--dock-ink-2)",
+          }}
+        >
+          Sign in to inspect your decision queue.
         </div>
       ) : loading ? (
-        <div className="rounded-xl px-6 py-12 text-center text-[13px]" style={{ background: "var(--surface-1)", border: "1px dashed var(--line-strong)", color: "var(--ink-3)" }}>
-          Loading…
+        <div
+          className="flex items-center gap-2.5 rounded-[10px] border px-5 py-7 text-[13.5px]"
+          style={{
+            backgroundColor: "var(--dock-panel)",
+            borderColor: "var(--dock-line)",
+            color: "var(--dock-ink-2)",
+          }}
+          role="status"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent motion-reduce:animate-none"
+          />
+          Loading inbox…
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl px-6 py-12 text-center text-[13px]" style={{ background: "var(--surface-1)", border: "1px dashed var(--line-strong)", color: "var(--ink-3)" }}>
-          Nothing here. New approvals, questions and alerts land in this queue.
+        <div
+          className="rounded-[10px] border px-6 py-9"
+          style={{
+            backgroundColor: "var(--dock-panel)",
+            borderColor: "var(--dock-line)",
+          }}
+        >
+          <p className="text-[14px] font-medium" style={{ color: "var(--dock-ink)" }}>
+            Inbox clear
+          </p>
+          <p className="mt-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
+            Proposed swarm briefs, money-gate approvals, and completed run outcomes appear here when they need your decision.
+          </p>
         </div>
       ) : (
         <ul className="flex flex-col gap-3">
@@ -301,5 +520,22 @@ export function InboxClient() {
         </ul>
       )}
     </div>
+  )
+}
+
+export function InboxClient() {
+  return (
+    <Suspense
+      fallback={
+        <div
+          className="mx-auto max-w-[820px] px-5 pb-24 pt-8 text-[13.5px] lg:px-8"
+          style={{ color: "var(--dock-ink-2)" }}
+        >
+          Loading inbox…
+        </div>
+      }
+    >
+      <InboxInner />
+    </Suspense>
   )
 }

@@ -1,6 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
+import { useRouter, useSearchParams } from "next/navigation"
 import type {
   CurateResponse,
   CuratorProposal,
@@ -26,10 +28,12 @@ import {
   trustBadge,
   typeBadge,
 } from "./format"
-import { Badge, GhostButton, GoldButton, SectionHeader } from "./badges"
+import { Badge, GhostButton, GoldButton } from "./badges"
 import { DocViewer } from "./DocViewer"
 import { FlagsQueue } from "./FlagsQueue"
 import { ProposalQueue } from "./ProposalCard"
+
+type KnowledgeTab = "library" | "curation"
 
 const TYPE_TABS: Array<{ id: TypeFilter; label: string }> = [
   { id: "all", label: "All" },
@@ -45,6 +49,16 @@ const STATUS_TABS: Array<{ id: StatusFilter; label: string }> = [
   { id: "superseded", label: "Superseded" },
 ]
 
+function normalizeKnowledgeTab(raw: string | null): KnowledgeTab {
+  if (raw === "curation" || raw === "flags" || raw === "proposals") return "curation"
+  return "library"
+}
+
+function normalizeTypeFilter(raw: string | null): TypeFilter {
+  if (raw === "skill" || raw === "domain" || raw === "data_access") return raw
+  return "all"
+}
+
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: "no-store" })
   const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null
@@ -54,11 +68,48 @@ async function fetchJson<T>(url: string): Promise<T> {
   return data as T
 }
 
-export function KnowledgeClient() {
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all")
+function KnowledgeInner() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const activeTab = normalizeKnowledgeTab(searchParams.get("tab"))
+  const urlType = normalizeTypeFilter(searchParams.get("type"))
+
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>(urlType)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [searchInput, setSearchInput] = useState("")
-  const [query, setQuery] = useState("")
+  const [debouncedQuery, setDebouncedQuery] = useState("")
+
+  useEffect(() => {
+    setTypeFilter(urlType)
+  }, [urlType])
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(searchInput.trim()), 180)
+    return () => clearTimeout(t)
+  }, [searchInput])
+
+  const setTab = useCallback(
+    (next: KnowledgeTab) => {
+      const params = new URLSearchParams(searchParams.toString())
+      if (next === "library") params.delete("tab")
+      else params.set("tab", next)
+      const qs = params.toString()
+      router.replace(`/knowledge${qs ? `?${qs}` : ""}`, { scroll: false })
+    },
+    [router, searchParams],
+  )
+
+  const selectType = useCallback(
+    (next: TypeFilter) => {
+      setTypeFilter(next)
+      const params = new URLSearchParams(searchParams.toString())
+      if (next === "all") params.delete("type")
+      else params.set("type", next)
+      const qs = params.toString()
+      router.replace(`/knowledge${qs ? `?${qs}` : ""}`, { scroll: false })
+    },
+    [router, searchParams],
+  )
 
   const [docs, setDocs] = useState<KnowledgeDocument[]>([])
   const [docsLoading, setDocsLoading] = useState(true)
@@ -89,14 +140,15 @@ export function KnowledgeClient() {
       const params = new URLSearchParams()
       if (typeFilter !== "all") params.set("type", typeFilter)
       if (statusFilter !== "all") params.set("status", statusFilter)
-      const trimmed = query.trim()
-      if (trimmed) params.set("q", trimmed)
+      if (debouncedQuery) params.set("q", debouncedQuery)
       const qs = params.toString()
       const data = await fetchJson<DocsResponse | KnowledgeDocument[]>(
         `/api/knowledge/docs${qs ? `?${qs}` : ""}`,
       )
       const payload = data as DocsResponse | KnowledgeDocument[] | null
-      const list = Array.isArray(payload) ? payload : (payload as Partial<DocsResponse> | null)?.documents
+      const list = Array.isArray(payload)
+        ? payload
+        : (payload as Partial<DocsResponse> | null)?.documents
       setDocs(Array.isArray(list) ? list : [])
       setDocsError(null)
     } catch (e) {
@@ -104,7 +156,7 @@ export function KnowledgeClient() {
     } finally {
       setDocsLoading(false)
     }
-  }, [typeFilter, statusFilter, query])
+  }, [typeFilter, statusFilter, debouncedQuery])
 
   const loadFlags = useCallback(async () => {
     setFlagsLoading(true)
@@ -183,6 +235,7 @@ export function KnowledgeClient() {
   )
 
   const anyLoading = docsLoading || flagsLoading || proposalsLoading
+  const curationQueueCount = flags.length + pendingCount
 
   function setProposalError(id: string, message: string | null) {
     setErrorsByProposal((prev) => {
@@ -287,26 +340,25 @@ export function KnowledgeClient() {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-[1180px] flex-col gap-9 px-4 pb-24 pt-3 md:px-6"
+      className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-5 pb-24 pt-2 lg:px-8"
       data-testid="knowledge-page"
     >
       <header className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="dock-entry-title" style={{ color: "var(--ink)" }}>
+            <h1 className="dock-entry-title" style={{ color: "var(--dock-ink)" }}>
               Knowledge
             </h1>
-            <p className="mt-2 max-w-[70ch] text-[13.5px] leading-relaxed" style={{ color: "var(--ink-2)" }}>
-              Skills, domain knowledge and data-access guidance — flagged by runs, curated into proposals, written
-              only when you approve them.
+            <p className="mt-1.5 max-w-[68ch] text-[14px] leading-[1.5]" style={{ color: "var(--dock-ink-2)" }}>
+              Skills, domain research, and data-access docs — recalled automatically by agent runs and curated from run flags.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <GhostButton onClick={() => void refreshAll()} disabled={anyLoading}>
               Refresh
             </GhostButton>
             <GhostButton onClick={() => void exportBundle()} disabled={exporting}>
-              {exporting ? "Exporting…" : "Export bundle"}
+              {exporting ? "Exporting…" : "Export"}
             </GhostButton>
             <GoldButton onClick={() => void runCurator()} disabled={curating}>
               {curating ? "Curating…" : "Run curator"}
@@ -314,204 +366,269 @@ export function KnowledgeClient() {
           </div>
         </div>
 
-        <div
-          className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] uppercase tracking-[0.1em]"
-          style={{ color: "var(--ink-3)" }}
-        >
-          <span>{docs.length} documents</span>
-          <span>{flags.length} flags</span>
-          <span>{pendingCount} proposals pending</span>
-          {curateNote ? <span style={{ color: "#4ade80" }}>{curateNote}</span> : null}
-          {curateError ? (
-            <span style={{ color: "#f87171" }} role="alert">
-              {curateError}
-            </span>
-          ) : null}
-          {exportError ? (
-            <span style={{ color: "#f87171" }} role="alert">
-              {exportError}
-            </span>
-          ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div
+            role="tablist"
+            aria-label="Knowledge views"
+            className="inline-flex rounded-[8px] border p-1"
+            style={{
+              backgroundColor: "var(--dock-panel)",
+              borderColor: "var(--dock-line)",
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "library"}
+              onClick={() => setTab("library")}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] px-3 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+              style={{
+                backgroundColor: activeTab === "library" ? "var(--dock-selection)" : "transparent",
+                color: activeTab === "library" ? "var(--dock-ink)" : "var(--dock-ink-2)",
+                fontWeight: activeTab === "library" ? 500 : 400,
+              }}
+            >
+              <span>Library</span>
+              {!docsLoading && (
+                <span className="font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
+                  {docs.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "curation"}
+              onClick={() => setTab("curation")}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] px-3 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+              style={{
+                backgroundColor: activeTab === "curation" ? "var(--dock-selection)" : "transparent",
+                color: activeTab === "curation" ? "var(--dock-ink)" : "var(--dock-ink-2)",
+                fontWeight: activeTab === "curation" ? 500 : 400,
+              }}
+            >
+              <span>Curation &amp; flags</span>
+              {!flagsLoading && !proposalsLoading && (
+                <span className="font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
+                  {curationQueueCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+            {curateNote ? <span style={{ color: "var(--dock-ready)" }}>{curateNote}</span> : null}
+            {curateError ? (
+              <span style={{ color: "#f0b9b9" }} role="alert">
+                {curateError}
+              </span>
+            ) : null}
+            {exportError ? (
+              <span style={{ color: "#f0b9b9" }} role="alert">
+                {exportError}
+              </span>
+            ) : null}
+          </div>
         </div>
       </header>
 
-      <section className="flex flex-col gap-3">
-        <SectionHeader label="Library" count={docs.length} />
+      {activeTab === "library" ? (
+        <section className="flex flex-col gap-3">
+          {/* Compact single-row filter + live search toolbar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Filter by knowledge type"
+              className="flex flex-wrap gap-1 rounded-[8px] border p-1"
+              style={{
+                backgroundColor: "var(--dock-panel)",
+                borderColor: "var(--dock-line)",
+              }}
+            >
+              {TYPE_TABS.map((tab) => {
+                const active = typeFilter === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => selectType(tab.id)}
+                    className="rounded-[6px] px-2.5 py-1 text-[12.5px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
+                    style={{
+                      backgroundColor: active ? "var(--dock-selection)" : "transparent",
+                      color: active ? "var(--dock-ink)" : "var(--dock-ink-2)",
+                      fontWeight: active ? 500 : 400,
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                )
+              })}
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="tablist"
-            aria-label="Filter by knowledge type"
-            className="flex flex-wrap gap-1 rounded-lg p-1"
-            style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}
-          >
-            {TYPE_TABS.map((tab) => {
-              const active = typeFilter === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTypeFilter(tab.id)}
-                  className="rounded-md px-3 py-1.5 text-[12px] transition-colors"
-                  style={{
-                    background: active ? "var(--surface-3)" : "transparent",
-                    color: active ? "var(--ink)" : "var(--ink-3)",
-                  }}
-                >
-                  {tab.label}
-                </button>
-              )
-            })}
-          </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+              aria-label="Filter by status"
+              className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
+              style={{
+                backgroundColor: "var(--dock-panel)",
+                borderColor: "var(--dock-line)",
+                color: "var(--dock-ink)",
+              }}
+            >
+              {STATUS_TABS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
 
-          <div
-            role="tablist"
-            aria-label="Filter by status"
-            className="flex flex-wrap gap-1 rounded-lg p-1"
-            style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}
-          >
-            {STATUS_TABS.map((tab) => {
-              const active = statusFilter === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setStatusFilter(tab.id)}
-                  className="rounded-md px-3 py-1.5 text-[12px] transition-colors"
-                  style={{
-                    background: active ? "var(--surface-3)" : "transparent",
-                    color: active ? "var(--ink)" : "var(--ink-3)",
-                  }}
-                >
-                  {tab.label}
-                </button>
-              )
-            })}
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              setQuery(searchInput.trim())
-            }}
-            className="ml-auto flex items-center gap-2"
-          >
             <input
+              type="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search title, description, tags…"
+              placeholder="Filter by title, tag, or body…"
               aria-label="Search knowledge"
-              className="min-h-[36px] rounded-[8px] px-3 text-[13px] lg:w-[220px]"
-              style={{ background: "var(--surface-1)", color: "var(--ink)", border: "1px solid var(--line)" }}
+              className="min-h-[36px] min-w-[200px] flex-1 rounded-[8px] border px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 sm:ml-auto sm:max-w-[280px]"
+              style={{
+                backgroundColor: "var(--dock-panel)",
+                color: "var(--dock-ink)",
+                borderColor: "var(--dock-line)",
+              }}
             />
-            <GhostButton type="submit">Search</GhostButton>
-          </form>
-        </div>
+          </div>
 
-        {docsError ? (
-          <p
-            className="rounded-xl px-4 py-3 text-[13px]"
-            style={{
-              color: "#f87171",
-              background: "rgba(248,113,113,0.08)",
-              border: "1px solid rgba(248,113,113,0.25)",
-            }}
-            role="alert"
-          >
-            {docsError}
-          </p>
-        ) : null}
+          {docsError ? (
+            <p
+              className="rounded-[10px] border px-4 py-3 text-[13px]"
+              style={{
+                color: "#f0b9b9",
+                backgroundColor: "var(--dock-panel)",
+                borderColor: "rgba(240, 185, 185, 0.28)",
+              }}
+              role="alert"
+            >
+              {docsError}
+            </p>
+          ) : null}
 
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <div
-            className="self-start overflow-hidden rounded-[14px]"
-            style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}
-            data-testid="document-list"
-          >
-            {docsLoading ? (
-              <p className="px-4 py-6 text-[12.5px]" style={{ color: "var(--ink-3)" }} role="status">
-                Loading documents…
-              </p>
-            ) : docs.length === 0 ? (
-              <div className="px-5 py-8 text-center">
-                <p className="text-[13px] font-medium" style={{ color: "var(--ink-2)" }}>
-                  No documents in this view
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[340px_minmax(0,1fr)]">
+            <div
+              className="self-start overflow-hidden rounded-[10px] border"
+              style={{
+                backgroundColor: "var(--dock-panel)",
+                borderColor: "var(--dock-line)",
+              }}
+              data-testid="document-list"
+            >
+              {docsLoading ? (
+                <p className="px-4 py-6 text-[13px]" style={{ color: "var(--dock-ink-2)" }} role="status">
+                  Loading documents…
                 </p>
-                <p className="mt-1 text-[12px] leading-relaxed" style={{ color: "var(--ink-3)" }}>
-                  Switch the type tab, clear the search, or run the curator once knowledge starts landing.
-                </p>
-              </div>
-            ) : (
-              <ul className="flex max-h-[640px] flex-col overflow-y-auto">
-                {docs.map((doc) => {
-                  const selected = doc.id === selectedId
-                  return (
-                    <li key={doc.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(doc.id)}
-                        className="flex w-full flex-col gap-1.5 border-b px-3.5 py-3 text-left transition-colors last:border-b-0"
-                        style={{
-                          borderColor: "var(--line)",
-                          background: selected ? "var(--surface-2)" : "transparent",
-                        }}
-                        aria-pressed={selected}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <Badge style={typeBadge(doc.type)} />
-                          <span className="shrink-0 text-[10.5px] tabular-nums" style={{ color: "var(--ink-3)" }}>
-                            {relativeTime(doc.updatedAt)}
+              ) : docs.length === 0 ? (
+                <div className="p-5">
+                  <p className="text-[13.5px] font-medium" style={{ color: "var(--dock-ink)" }}>
+                    No documents in this view
+                  </p>
+                  <p className="mt-1.5 text-[12.5px] leading-[1.5]" style={{ color: "var(--dock-ink-2)" }}>
+                    Save any completed Swarm Brief to Knowledge in one click from{" "}
+                    <Link href="/work" className="underline underline-offset-4" style={{ color: "var(--dock-ink)" }}>
+                      Work
+                    </Link>
+                    , or run the curator when agents flag missing context.
+                  </p>
+                </div>
+              ) : (
+                <ul className="flex max-h-[640px] flex-col divide-y overflow-y-auto" style={{ borderColor: "var(--dock-line)" }}>
+                  {docs.map((doc) => {
+                    const selected = doc.id === selectedId
+                    return (
+                      <li key={doc.id} style={{ borderColor: "var(--dock-line)" }}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(doc.id)}
+                          className="flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors hover:bg-[var(--dock-selection)]"
+                          style={{
+                            backgroundColor: selected ? "var(--dock-selection)" : "transparent",
+                          }}
+                          aria-pressed={selected}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Badge style={typeBadge(doc.type)} />
+                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
+                              {relativeTime(doc.updatedAt)}
+                            </span>
+                          </div>
+                          <span className="text-[13.5px] font-medium leading-snug" style={{ color: "var(--dock-ink)" }}>
+                            {doc.title || "Untitled document"}
                           </span>
-                        </div>
-                        <span className="text-[13px] font-medium leading-snug" style={{ color: "var(--ink)" }}>
-                          {doc.title || "Untitled document"}
-                        </span>
-                        <div className="flex flex-wrap gap-1">
-                          <Badge style={trustBadge(doc.trustTier)} />
-                          <Badge style={freshnessBadge(doc)} />
-                          {doc.status ? <Badge style={badgeFor(DOC_STATUSES, doc.status)} /> : null}
-                        </div>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
+                          <div className="flex flex-wrap gap-1">
+                            <Badge style={trustBadge(doc.trustTier)} />
+                            <Badge style={freshnessBadge(doc)} />
+                            {doc.status ? <Badge style={badgeFor(DOC_STATUSES, doc.status)} /> : null}
+                          </div>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
 
-          <div
-            className="self-start rounded-[14px] p-4 sm:p-5"
-            style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}
-            data-testid="document-viewer"
-          >
-            <DocViewer doc={selectedDoc} />
+            <div
+              className="self-start rounded-[10px] border p-4 sm:p-5"
+              style={{
+                backgroundColor: "var(--dock-panel)",
+                borderColor: "var(--dock-line)",
+              }}
+              data-testid="document-viewer"
+            >
+              <DocViewer doc={selectedDoc} />
+            </div>
           </div>
+        </section>
+      ) : (
+        <div className="space-y-8">
+          <ProposalQueue
+            proposals={sortedProposals}
+            loading={proposalsLoading}
+            error={proposalsError}
+            busyId={busyProposalId}
+            errorsById={errorsByProposal}
+            showDecided={showDecided}
+            onToggleDecided={() => setShowDecided((v) => !v)}
+            onRetry={() => void loadProposals()}
+            onDecide={(proposal, action, reason) => void decide(proposal, action, reason)}
+          />
+
+          <FlagsQueue
+            flags={flags}
+            counts={counts}
+            loading={flagsLoading}
+            error={flagsError}
+            onRetry={() => void loadFlags()}
+          />
         </div>
-      </section>
-
-      <FlagsQueue
-        flags={flags}
-        counts={counts}
-        loading={flagsLoading}
-        error={flagsError}
-        onRetry={() => void loadFlags()}
-      />
-
-      <ProposalQueue
-        proposals={sortedProposals}
-        loading={proposalsLoading}
-        error={proposalsError}
-        busyId={busyProposalId}
-        errorsById={errorsByProposal}
-        showDecided={showDecided}
-        onToggleDecided={() => setShowDecided((v) => !v)}
-        onRetry={() => void loadProposals()}
-        onDecide={(proposal, action, reason) => void decide(proposal, action, reason)}
-      />
+      )}
     </div>
+  )
+}
+
+export function KnowledgeClient() {
+  return (
+    <Suspense
+      fallback={
+        <div
+          className="mx-auto max-w-[1120px] px-5 pb-24 pt-8 text-[13.5px] lg:px-8"
+          style={{ color: "var(--dock-ink-2)" }}
+        >
+          Loading knowledge…
+        </div>
+      }
+    >
+      <KnowledgeInner />
+    </Suspense>
   )
 }

@@ -1,11 +1,5 @@
-import type { Metadata } from "next"
-import WorkClient from "../WorkClient"
+import { redirect } from "next/navigation"
 
-export const metadata: Metadata = {
-  title: "Missions | Dock",
-}
-
-/** Missions board as a section of the Work surface. */
-export default function MissionsSection() {
-  return <WorkClient />
+export default function LegacyRedirectPage() {
+  redirect("/work?tab=board")
 }

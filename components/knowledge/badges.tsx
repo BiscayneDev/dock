@@ -6,11 +6,11 @@ import type { BadgeStyle } from "./format"
 export function Badge({ style, title }: { style: BadgeStyle; title?: string }) {
   return (
     <span
-      className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider"
+      className="inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.04em]"
       style={{
         color: style.color,
-        background: `${style.color}14`,
-        border: `1px solid ${style.color}38`,
+        backgroundColor: "transparent",
+        borderColor: "var(--dock-line-2)",
       }}
       title={title}
       role="status"
@@ -31,29 +31,44 @@ export function SectionHeader({
 }) {
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-mono text-[9.5px] uppercase tracking-[0.16em]" style={{ color: "var(--ink-3)" }}>
+      <h2
+        className="font-mono text-[11px] uppercase tracking-[0.045em] tabular-nums"
+        style={{ color: "var(--dock-ink-2)" }}
+      >
         {label}
-        {typeof count === "number" ? <span style={{ color: "var(--ink-2)" }}> · {count}</span> : null}
+        {typeof count === "number" ? (
+          <span style={{ color: "#6b6b73" }}> · {count}</span>
+        ) : null}
       </h2>
       {right}
     </div>
   )
 }
 
-export function EmptyState({ icon = "◎", title, body }: { icon?: string; title: string; body?: string }) {
+export function EmptyState({
+  title,
+  body,
+}: {
+  icon?: string
+  title: string
+  body?: string
+}) {
   return (
     <div
-      className="rounded-[15px] border border-dashed px-6 py-10 text-center"
-      style={{ borderColor: "var(--line-strong)", backgroundColor: "var(--surface-1)" }}
+      className="rounded-[10px] border px-6 py-9"
+      style={{
+        borderColor: "var(--dock-line)",
+        backgroundColor: "var(--dock-panel)",
+      }}
     >
-      <p className="text-[22px]" style={{ color: "var(--ink-3)" }}>
-        {icon}
-      </p>
-      <p className="mt-2 text-[13.5px] font-medium" style={{ color: "var(--ink-2)" }}>
+      <p className="text-[14px] font-medium" style={{ color: "var(--dock-ink)" }}>
         {title}
       </p>
       {body ? (
-        <p className="mx-auto mt-1 max-w-[52ch] text-[12px] leading-relaxed" style={{ color: "var(--ink-3)" }}>
+        <p
+          className="mt-1.5 max-w-[58ch] text-[13px] leading-[1.55]"
+          style={{ color: "var(--dock-ink-2)" }}
+        >
           {body}
         </p>
       ) : null}
@@ -64,11 +79,11 @@ export function EmptyState({ icon = "◎", title, body }: { icon?: string; title
 export function ErrorNote({ message }: { message: string }) {
   return (
     <p
-      className="rounded-xl px-4 py-3 text-[13px]"
+      className="rounded-[10px] border px-4 py-3 text-[13px]"
       style={{
-        color: "#f87171",
-        background: "rgba(248,113,113,0.08)",
-        border: "1px solid rgba(248,113,113,0.25)",
+        color: "#f0b9b9",
+        backgroundColor: "var(--dock-panel)",
+        borderColor: "rgba(240, 185, 185, 0.28)",
       }}
       role="alert"
     >
@@ -80,12 +95,19 @@ export function ErrorNote({ message }: { message: string }) {
 export function LoadingPanel({ label }: { label: string }) {
   return (
     <div
-      className="flex items-center justify-center rounded-[15px] border px-6 py-10 text-[13px]"
-      style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-1)", color: "var(--ink-3)" }}
+      className="flex items-center gap-2.5 rounded-[10px] border px-5 py-7 text-[13px]"
+      style={{
+        borderColor: "var(--dock-line)",
+        backgroundColor: "var(--dock-panel)",
+        color: "var(--dock-ink-2)",
+      }}
       role="status"
       aria-live="polite"
     >
-      <span className="mr-2 inline-block h-3 w-3 animate-spin rounded-full border border-current" />
+      <span
+        aria-hidden="true"
+        className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent motion-reduce:animate-none"
+      />
       {label}
     </div>
   )
@@ -110,11 +132,11 @@ export function GhostButton({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className="min-h-[36px] rounded-[8px] px-3 text-[12px] font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
+      className="inline-flex min-h-[36px] items-center justify-center rounded-[8px] border px-3 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
       style={{
-        background: "var(--surface-2)",
-        color: "var(--ink)",
-        border: "1px solid var(--line-strong, var(--line))",
+        backgroundColor: "transparent",
+        color: "var(--dock-ink)",
+        borderColor: "var(--dock-line-2)",
       }}
     >
       {children}
@@ -141,8 +163,7 @@ export function GoldButton({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className="min-h-[36px] rounded-[8px] px-4 text-[12px] font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
-      style={{ background: "var(--gold)", color: "#1a1508" }}
+      className="dock-action disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
     >
       {children}
     </button>

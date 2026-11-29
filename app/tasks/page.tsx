@@ -1,9 +1,5 @@
-import TasksBoard from "./TasksBoard"
+import { redirect } from "next/navigation"
 
-/**
- * /tasks — the Missions board. It keeps its own route as a Work deep link and is
- * also embedded in the Work surface.
- */
-export default function TasksRoute() {
-  return <TasksBoard />
+export default function LegacyRedirectPage() {
+  redirect("/work?tab=board")
 }
