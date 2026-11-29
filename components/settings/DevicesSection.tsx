@@ -110,7 +110,7 @@ export default function DevicesSection() {
         </p>
       </div>
 
-      <div className="rounded-xl overflow-hidden" style={{ backgroundColor: "#111118", border: "1px solid #1a1a2e" }}>
+      <div className="rounded-xl overflow-hidden" style={{ backgroundColor: "var(--dock-panel)", border: "1px solid var(--dock-line)" }}>
         {devices === null ? (
           <div className="p-6 text-center text-xs text-zinc-600">Loading...</div>
         ) : devices.length === 0 ? (
@@ -144,7 +144,7 @@ export default function DevicesSection() {
                         type="button"
                         onClick={() => setConfirmId(null)}
                         className="rounded-md px-2.5 py-1 text-xs text-zinc-400"
-                        style={{ backgroundColor: "#1a1a2e" }}
+                        style={{ backgroundColor: "var(--dock-line)" }}
                       >
                         Cancel
                       </button>
@@ -154,7 +154,7 @@ export default function DevicesSection() {
                       type="button"
                       onClick={() => setConfirmId(d.id)}
                       className="rounded-md px-2.5 py-1 text-xs text-zinc-400 hover:text-zinc-200"
-                      style={{ backgroundColor: "#1a1a2e" }}
+                      style={{ backgroundColor: "var(--dock-line)" }}
                     >
                       Revoke
                     </button>
@@ -173,14 +173,14 @@ export default function DevicesSection() {
               maxLength={80}
               aria-label="Device name"
               className="min-w-0 flex-1 rounded-md px-3 py-1.5 text-sm text-zinc-200 outline-none"
-              style={{ backgroundColor: "#0a0a0f", border: "1px solid #1a1a2e" }}
+              style={{ backgroundColor: "#0a0a0f", border: "1px solid var(--dock-line)" }}
             />
             <button
               type="button"
               onClick={startPairing}
               disabled={starting}
-              className="rounded-md px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-              style={{ backgroundColor: "#7c3aed" }}
+              className="min-h-[36px] rounded-[8px] border px-3 py-1.5 text-[13px] font-medium transition-colors hover:bg-white/10 disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+              style={{ backgroundColor: "var(--dock-selection)", borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
             >
               {starting ? "Starting..." : "Pair a device"}
             </button>
@@ -188,11 +188,11 @@ export default function DevicesSection() {
 
           {pairing && (
             // Pairing launch panel: the wave loop sits behind a dark scrim; the code card is solid so the code stays readable.
-            <div className="relative isolate overflow-hidden rounded-md" style={{ border: "1px solid #1a1a2e" }}>
+            <div className="relative isolate overflow-hidden rounded-md" style={{ border: "1px solid var(--dock-line)" }}>
               <WaveBackground contained />
               <div
                 className="relative z-10 m-3 min-w-0 space-y-2 rounded-md p-3 sm:m-4 sm:p-4"
-                style={{ backgroundColor: "var(--surface-1)", border: "1px solid #1a1a2e" }}
+                style={{ backgroundColor: "var(--surface-1)", border: "1px solid var(--dock-line)" }}
               >
                 <p className="text-xs text-zinc-300">
                   Pairing code (single use, expires in {Math.round(pairing.ttlSeconds / 60)} minutes):

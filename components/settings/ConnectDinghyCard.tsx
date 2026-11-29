@@ -95,7 +95,7 @@ export default function ConnectDinghyCard() {
         </p>
       </div>
 
-      <div className="space-y-3 rounded-xl p-4" style={{ backgroundColor: "#111118", border: "1px solid #1a1a2e" }}>
+      <div className="space-y-3 rounded-xl p-4" style={{ backgroundColor: "var(--dock-panel)", border: "1px solid var(--dock-line)" }}>
         {status === null ? (
           <p className="text-xs text-zinc-600">Loading...</p>
         ) : status.connected ? (
@@ -147,8 +147,8 @@ export default function ConnectDinghyCard() {
               type="button"
               onClick={startPairing}
               disabled={busy}
-              className="rounded-md px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-              style={{ backgroundColor: "#7c3aed" }}
+              className="min-h-[36px] rounded-[8px] border px-3 py-1.5 text-[13px] font-medium transition-colors hover:bg-white/10 disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+              style={{ backgroundColor: "var(--dock-selection)", borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
             >
               {busy ? "Starting..." : "Get a pairing code"}
             </button>
@@ -156,7 +156,7 @@ export default function ConnectDinghyCard() {
         )}
 
         {pairing && !status?.connected && (
-          <div className="space-y-3 rounded-md p-3" style={{ backgroundColor: "#0a0a0f", border: "1px solid #1a1a2e" }}>
+          <div className="space-y-3 rounded-md p-3" style={{ backgroundColor: "#0a0a0f", border: "1px solid var(--dock-line)" }}>
             <p className="text-xs text-zinc-400">
               Open this link on the phone that uses Dinghy. It asks you to allow the connection - always, once, or
               not at all.

@@ -212,7 +212,7 @@ export default function ListenersPanel() {
       {error ? <p className="text-xs text-red-400" role="alert">{error}</p> : null}
 
       {createdUrl ? (
-        <div className="space-y-2 rounded-xl p-3" style={{ backgroundColor: "#111118", border: "1px solid #2a2a1e" }}>
+        <div className="space-y-2 rounded-xl p-3" style={{ backgroundColor: "var(--dock-panel)", border: "1px solid #2a2a1e" }}>
           <p className="text-xs text-zinc-400">Copy this webhook URL now — the token is shown once and cannot be recovered.</p>
           <div className="flex flex-wrap gap-2">
             <input
@@ -235,7 +235,7 @@ export default function ListenersPanel() {
       ) : null}
 
       {showCreate ? (
-        <div className="space-y-3 rounded-xl p-4" style={{ backgroundColor: "#111118", border: "1px solid #1a1a2e" }}>
+        <div className="space-y-3 rounded-xl p-4" style={{ backgroundColor: "var(--dock-panel)", border: "1px solid var(--dock-line)" }}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs text-zinc-400">
               Name
@@ -356,7 +356,7 @@ export default function ListenersPanel() {
       ) : (
         <ul className="space-y-2">
           {listeners.map((listener) => (
-            <li key={listener.id} className="rounded-xl p-3" style={{ backgroundColor: "#111118", border: "1px solid #1a1a2e" }}>
+            <li key={listener.id} className="rounded-xl p-3" style={{ backgroundColor: "var(--dock-panel)", border: "1px solid var(--dock-line)" }}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-white">{listener.name}</p>

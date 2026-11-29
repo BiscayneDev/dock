@@ -96,7 +96,7 @@ export default function InvitesSection() {
         </p>
       </div>
 
-      <div className="rounded-xl overflow-hidden" style={{ backgroundColor: "#111118", border: "1px solid #1a1a2e" }}>
+      <div className="rounded-xl overflow-hidden" style={{ backgroundColor: "var(--dock-panel)", border: "1px solid var(--dock-line)" }}>
         <form onSubmit={createInvite} className="flex flex-wrap items-center gap-2 p-4">
           <input
             type="email"
@@ -107,13 +107,13 @@ export default function InvitesSection() {
             aria-label="Invitee email"
             placeholder="person@example.com"
             className="min-w-0 flex-1 rounded-md px-3 py-1.5 text-sm text-zinc-200 outline-none"
-            style={{ backgroundColor: "#0a0a0f", border: "1px solid #1a1a2e" }}
+            style={{ backgroundColor: "#0a0a0f", border: "1px solid var(--dock-line)" }}
           />
           <button
             type="submit"
             disabled={creating || !email.trim()}
-            className="rounded-md px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-            style={{ backgroundColor: "#7c3aed" }}
+            className="min-h-[36px] rounded-[8px] border px-3 py-1.5 text-[13px] font-medium transition-colors hover:bg-white/10 disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+            style={{ backgroundColor: "var(--dock-selection)", borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
           >
             {creating ? "Creating…" : "Create invite"}
           </button>
@@ -130,7 +130,7 @@ export default function InvitesSection() {
                 type="button"
                 onClick={copyLink}
                 className="rounded-md px-2.5 py-1 text-xs font-medium"
-                style={{ backgroundColor: "#1a1a2e", color: "#e4e4e7" }}
+                style={{ backgroundColor: "var(--dock-line)", color: "#e4e4e7" }}
               >
                 {copied ? "Copied" : "Copy link"}
               </button>
