@@ -174,10 +174,10 @@ function TaskCard({
       {...dragHandleProps}
       className="group rounded-lg p-4 space-y-3 transition-shadow"
       style={{
-        backgroundColor: "#111118",
-        borderTop: `1px solid ${isDragging ? `${accent}60` : "#1a1a2e"}`,
-        borderRight: `1px solid ${isDragging ? `${accent}60` : "#1a1a2e"}`,
-        borderBottom: `1px solid ${isDragging ? `${accent}60` : "#1a1a2e"}`,
+        backgroundColor: "var(--dock-panel)",
+        borderTop: `1px solid ${isDragging ? `${accent}60` : "var(--dock-line)"}`,
+        borderRight: `1px solid ${isDragging ? `${accent}60` : "var(--dock-line)"}`,
+        borderBottom: `1px solid ${isDragging ? `${accent}60` : "var(--dock-line)"}`,
         borderLeft: `3px solid ${PRIORITY_CONFIG[task.priority].border}`,
         boxShadow: isDragging ? `0 0 20px ${accent}20` : "none",
         ...(draggableProps as { style?: React.CSSProperties }).style,
@@ -251,7 +251,7 @@ function TaskCard({
         <div className="flex items-center gap-2">
           <span
             className="flex items-center justify-center w-6 h-6 rounded-full text-xs"
-            style={{ backgroundColor: "#1a1a2e" }}
+            style={{ backgroundColor: "var(--dock-line)" }}
             title={AGENT_LABELS[task.assignee]}
           >
             {AGENT_EMOJI[task.assignee]}
@@ -323,7 +323,7 @@ function TaskCard({
         >
           <div
             className="w-full max-w-md rounded-xl p-6 space-y-4"
-            style={{ backgroundColor: "#111118", border: "1px solid #1a1a2e" }}
+            style={{ backgroundColor: "var(--dock-panel)", border: "1px solid #1a1a2e" }}
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-sm font-bold text-white">Edit Task</h3>
@@ -369,16 +369,16 @@ function TaskCard({
                 <label className="text-xs text-zinc-500">Assignee</label>
                 <select
                   className="w-full rounded-lg px-3 py-2 text-sm text-white outline-none"
-                  style={{ backgroundColor: "#0a0a0f", border: "1px solid #1a1a2e" }}
+                  style={{ backgroundColor: "var(--dock-canvas)", border: "1px solid var(--dock-line-2)" }}
                   value={editAssignee}
                   onChange={(e) => setEditAssignee(e.target.value as Agent)}
                 >
-                  <option value={CHIEF_RUNTIME_KEY}>🧭 Chief of staff</option>
-                  <option value="scout">🔭 Scout</option>
-                  <option value="builder">⚡ Builder</option>
-                  <option value="deal-flow">🤝 Deal Flow</option>
-                  <option value="baron">🏦 Baron</option>
-                  <option value="unassigned">⚪ Unassigned</option>
+                  <option value={CHIEF_RUNTIME_KEY}>Chief of Staff</option>
+                  <option value="scout">Researcher</option>
+                  <option value="builder">Builder</option>
+                  <option value="deal-flow">Growth</option>
+                  <option value="baron">Operations</option>
+                  <option value="unassigned">Unassigned</option>
                 </select>
               </div>
             </div>
@@ -388,14 +388,14 @@ function TaskCard({
               <label className="text-xs text-zinc-500">Goal</label>
               <select
                 className="w-full rounded-lg px-3 py-2 text-sm text-white outline-none"
-                style={{ backgroundColor: "#0a0a0f", border: "1px solid #1a1a2e" }}
+                style={{ backgroundColor: "var(--dock-canvas)", border: "1px solid var(--dock-line-2)" }}
                 value={editGoalId}
                 onChange={(e) => setEditGoalId(e.target.value)}
               >
                 <option value="">— No goal —</option>
                 {goals.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.priority === "high" ? "🔴" : g.priority === "medium" ? "🟡" : "🟢"} {g.title}
+                    [{g.priority.toUpperCase()}] {g.title}
                   </option>
                 ))}
               </select>
@@ -405,15 +405,14 @@ function TaskCard({
               <button
                 onClick={saveEdit}
                 disabled={saving || !editTitle.trim()}
-                className="flex-1 py-2 rounded-lg text-sm font-medium transition-all"
-                style={{ backgroundColor: "#7c3aed", color: "white", opacity: saving || !editTitle.trim() ? 0.5 : 1 }}
+                className="dock-action flex-1 justify-center disabled:opacity-50"
               >
                 {saving ? "Saving…" : "Save"}
               </button>
               <button
                 onClick={() => setEditing(false)}
-                className="px-4 py-2 rounded-lg text-sm font-medium text-zinc-400 hover:text-white transition-colors"
-                style={{ backgroundColor: "#1a1a2e" }}
+                className="px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+                style={{ backgroundColor: "transparent", border: "1px solid var(--dock-line-2)", color: "var(--dock-ink-2)" }}
               >
                 Cancel
               </button>
@@ -428,7 +427,7 @@ function TaskCard({
             <span
               key={tag}
               className="text-xs px-2 py-0.5 rounded-full"
-              style={{ backgroundColor: "#1a1a2e", color: "#71717a" }}
+              style={{ backgroundColor: "var(--dock-line)", color: "#71717a" }}
             >
               {tag}
             </span>
@@ -1004,7 +1003,7 @@ export default function TasksPage() {
                   <div
                     className="rounded-lg p-3 space-y-2"
                     style={{
-                      backgroundColor: "#111118",
+                      backgroundColor: "var(--dock-panel)",
                       border: "1px solid #1a1a2e",
                     }}
                   >
@@ -1074,7 +1073,7 @@ export default function TasksPage() {
                           setForm(INITIAL_FORM)
                         }}
                         className="flex-1 text-xs font-medium py-1.5 rounded text-zinc-500 hover:text-zinc-300"
-                        style={{ backgroundColor: "#1a1a2e" }}
+                        style={{ backgroundColor: "var(--dock-line)" }}
                       >
                         Cancel
                       </button>
@@ -1108,7 +1107,7 @@ export default function TasksPage() {
         >
           <div
             className="w-full max-w-md rounded-xl p-6 space-y-4"
-            style={{ backgroundColor: "#111118", border: "1px solid #1a1a2e" }}
+            style={{ backgroundColor: "var(--dock-panel)", border: "1px solid #1a1a2e" }}
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-sm font-bold text-white uppercase tracking-wider" style={{ color: "#a855f7" }}>
@@ -1225,7 +1224,7 @@ export default function TasksPage() {
             <div className="flex items-center gap-3">
               <span
                 className="flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg"
-                style={{ backgroundColor: "#1a1a2e" }}
+                style={{ backgroundColor: "var(--dock-line)" }}
               >
                 <span>{AGENT_EMOJI[pendingActivation.task.assignee]}</span>
                 <span className="text-zinc-300">{AGENT_LABELS[pendingActivation.task.assignee]}</span>
@@ -1289,7 +1288,7 @@ export default function TasksPage() {
                             onClick={() => setQuoteRail(rail)}
                             className="px-2 py-1 rounded-md text-[10px] font-medium transition-colors"
                             style={{
-                              backgroundColor: quoteRail === rail ? "#a855f7" : "#1a1a2e",
+                              backgroundColor: quoteRail === rail ? "#a855f7" : "var(--dock-line)",
                               color: quoteRail === rail ? "#0a0a0f" : "#a1a1aa",
                             }}
                           >
@@ -1326,7 +1325,7 @@ export default function TasksPage() {
                     ${pendingActivation.budgetInfo.spentUsd} / ${pendingActivation.budgetInfo.budgetUsd}
                   </span>
                 </div>
-                <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: "#1a1a2e" }}>
+                <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: "var(--dock-line)" }}>
                   <div
                     className="h-full rounded-full transition-all"
                     style={{
@@ -1393,7 +1392,7 @@ export default function TasksPage() {
                 className={`${demoMode ? "flex-1" : ""} px-3 py-2.5 rounded-lg text-xs font-medium transition-colors`}
                 style={demoMode
                   ? { backgroundColor: "#f59e0b", color: "#0a0a0f", fontWeight: 600, fontSize: 14 }
-                  : { backgroundColor: "#1a1a2e", color: "#a1a1aa" }}
+                  : { backgroundColor: "var(--dock-line)", color: "#a1a1aa" }}
                 title="Move to In Progress without triggering agent"
               >
                 {demoMode ? "Move Task" : "Move Only"}
@@ -1401,7 +1400,7 @@ export default function TasksPage() {
               <button
                 onClick={cancelActivation}
                 className="px-3 py-2.5 rounded-lg text-xs font-medium text-zinc-500 hover:text-zinc-300 transition-colors"
-                style={{ backgroundColor: "#1a1a2e" }}
+                style={{ backgroundColor: "var(--dock-line)" }}
               >
                 Cancel
               </button>

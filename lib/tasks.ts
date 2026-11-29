@@ -56,26 +56,26 @@ export const COLUMNS: { id: Column; label: string }[] = [
 
 import { CHIEF_ROLE_LABEL, CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 
-const SPECIALIST_EMOJI: Record<string, string> = {
-  scout: "🔭",
-  "deal-flow": "🤝",
-  builder: "⚡",
-  baron: "🏦",
-  unassigned: "⚪",
+const SPECIALIST_BADGES: Record<string, string> = {
+  scout: "RS",
+  "deal-flow": "GR",
+  builder: "BD",
+  baron: "OP",
+  unassigned: "—",
 }
 
 const SPECIALIST_LABELS: Record<string, string> = {
-  scout: "Scout",
-  "deal-flow": "Deal Flow",
+  scout: "Researcher",
+  "deal-flow": "Growth",
   builder: "Builder",
-  baron: "Baron",
+  baron: "Operations",
   unassigned: "Unassigned",
 }
 
-/** Emoji for an agent key. The chief gets the neutral compass; unknown keys get a robot. */
+/** Monogram badge for an agent key (zero-emoji DESIGN.md compliant). */
 export function agentEmoji(key: string): string {
-  if (key === CHIEF_RUNTIME_KEY) return "🧭"
-  return SPECIALIST_EMOJI[key] ?? "🤖"
+  if (key === CHIEF_RUNTIME_KEY) return "CS"
+  return SPECIALIST_BADGES[key] ?? key.slice(0, 2).toUpperCase()
 }
 
 /** Label for an agent key. Pages with a live roster should prefer the stored display name. */
