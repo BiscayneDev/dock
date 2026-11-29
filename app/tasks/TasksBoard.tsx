@@ -15,12 +15,7 @@ import {
   AGENT_LABELS,
   PRIORITY_CONFIG,
 } from "@/lib/tasks"
-import AgentInbox from "@/components/tasks/AgentInbox"
-import RunsPanel from "@/components/tasks/RunsPanel"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
-
-type TasksView = "board" | "inbox"
-const TASKS_VIEW_STORAGE_KEY = "dock:tasks-view"
 
 const COLUMN_COLORS: Record<Column, string> = {
   backlog: "#6366f1",
@@ -43,8 +38,6 @@ const INITIAL_FORM: AddTaskFormState = {
   assignee: "unassigned",
   priority: "medium",
 }
-
-const BOARD_COLUMNS: Column[] = ["backlog", "planning", "in-progress", "in-review", "done"]
 
 interface PendingActivation {
   task: Task
@@ -289,10 +282,10 @@ function TaskCard({
               setEditAssignee(task.assignee)
               setEditGoalId(task.goalId ?? "")
             }}
-            className="opacity-0 group-hover:opacity-100 text-zinc-600 hover:text-zinc-300 transition-all text-xs leading-none px-1"
+            className="opacity-0 group-hover:opacity-100 text-zinc-600 hover:text-zinc-300 transition-all font-mono text-[11px] leading-none px-1"
             title="Edit task"
           >
-            ✎
+            Edit
           </button>
           <button
             onClick={async (e) => {
@@ -306,10 +299,10 @@ function TaskCard({
                 setDeleting(false)
               }
             }}
-            className="opacity-0 group-hover:opacity-100 text-zinc-700 hover:text-red-400 transition-all text-xs leading-none px-1"
+            className="opacity-0 group-hover:opacity-100 text-zinc-700 hover:text-red-400 transition-all font-mono text-sm leading-none px-1"
             title="Delete task"
           >
-            {deleting ? "…" : "✕"}
+            {deleting ? "…" : "×"}
           </button>
         </div>
       </div>
@@ -455,7 +448,6 @@ export default function TasksPage() {
   const [budgetError, setBudgetError] = useState<string | null>(null)
   const [quoteRail, setQuoteRail] = useState<"shipusd" | "usdc">("shipusd")
   const [demoMode, setDemoMode] = useState(false)
-  const [view, setViewState] = useState<TasksView>("board")
   const [, setTick] = useState(0)
   const tasksSnapshotRef = useRef<string>("")
 
@@ -507,24 +499,6 @@ export default function TasksPage() {
     const interval = setInterval(() => setTick((n) => n + 1), 15_000)
     return () => clearInterval(interval)
   }, [])
-
-  // Board is the default; the chosen view is remembered per browser.
-  useEffect(() => {
-    try {
-      if (window.localStorage.getItem(TASKS_VIEW_STORAGE_KEY) === "inbox") setViewState("inbox")
-    } catch {
-      // storage unavailable: stay on Board
-    }
-  }, [])
-
-  const setView = (next: TasksView) => {
-    setViewState(next)
-    try {
-      window.localStorage.setItem(TASKS_VIEW_STORAGE_KEY, next)
-    } catch {
-      // ignore
-    }
-  }
 
   const onDragEnd = async (result: DropResult) => {
     const { draggableId, destination } = result
@@ -849,80 +823,55 @@ export default function TasksPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-3xl font-bold text-white">Missions</h1>
-          <p className="text-sm text-zinc-600">
-            The chief of staff delegates. Agents execute.
-          </p>
-        </div>
-        <div className="flex items-center gap-4 pb-1">
-          <div
-            role="tablist"
-            aria-label="Missions view"
-            className="flex gap-1 rounded-lg p-1"
-            style={{ background: "#0d0d12", border: "1px solid #1c1c25" }}
-          >
-            {(["board", "inbox"] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                role="tab"
-                aria-selected={view === v}
-                onClick={() => setView(v)}
-                className="rounded-md px-3 py-1 text-xs font-medium transition-colors"
-                style={{
-                  background: view === v ? "#17171f" : "transparent",
-                  color: view === v ? "#e9eaf0" : "#62657a",
-                }}
-              >
-                {v === "board" ? "Board" : "Inbox"}
-              </button>
-            ))}
+    <div className="max-w-7xl mx-auto space-y-5">
+      <section
+        className="rounded-[10px] border p-4 space-y-3"
+        style={{ backgroundColor: "var(--dock-panel)", borderColor: "var(--dock-line)" }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="font-mono text-[10.5px] uppercase tracking-[0.045em]" style={{ color: "var(--dock-ink-2)" }}>
+              Draft task brief
+            </p>
+            <p className="mt-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
+              Drop a rough idea and your Chief of Staff turns it into an enriched Planning brief.
+            </p>
           </div>
           {lastUpdated && (
-            <p className="text-xs text-zinc-600">
+            <span className="font-mono text-[11px]" style={{ color: "#6b6b73" }}>
               Updated {timeAgo(lastUpdated)}
-            </p>
+            </span>
           )}
         </div>
-      </div>
-
-      <section className="rounded-xl border border-zinc-800 bg-[#111118] p-4 space-y-3">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.2em] text-zinc-500">Chat first</p>
-            <p className="mt-1 text-sm text-zinc-300">Drop a rough idea and the chief of staff will turn it into a Planning draft.</p>
-          </div>
-          <span className="rounded-full border border-fuchsia-500/20 bg-fuchsia-500/10 px-2 py-1 text-[10px] text-fuchsia-300">Backlog → Planning</span>
-        </div>
-        <div className="flex gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <textarea
             value={quickIdea}
             onChange={(e) => setQuickIdea(e.target.value)}
-            placeholder="e.g. add a lightweight Telegram onboarding check for each user"
+            placeholder="Describe a task idea to enrich into a plan…"
             rows={2}
-            className="flex-1 rounded-lg border border-zinc-800 bg-black/20 px-3 py-2 text-sm text-white outline-none focus:border-fuchsia-500/50"
+            className="flex-1 rounded-[8px] border px-3 py-2 text-[13.5px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
+            style={{
+              backgroundColor: "var(--dock-canvas)",
+              borderColor: "var(--dock-line-2)",
+              color: "var(--dock-ink)",
+            }}
           />
           <button
+            type="button"
             onClick={handleQuickIdea}
             disabled={draftingIdea || !quickIdea.trim()}
-            className="rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50"
-            style={{ backgroundColor: "#7c3aed", color: "white" }}
+            className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-[8px] border px-3.5 py-2 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+            style={{
+              backgroundColor: "var(--dock-selection)",
+              borderColor: "var(--dock-line-2)",
+              color: "var(--dock-ink)",
+            }}
           >
-            {draftingIdea ? "Drafting..." : "Draft with chief of staff"}
+            {draftingIdea ? "Drafting…" : "Draft with Chief"}
           </button>
         </div>
       </section>
 
-      {view === "inbox" ? (
-        <>
-          <RunsPanel />
-          <AgentInbox tasks={tasks} onRefresh={() => fetchTasks(true)} />
-        </>
-      ) : (
       <DragDropContext onDragEnd={onDragEnd}>
         <div
           className="flex gap-4 overflow-x-auto pb-4 -mx-1 px-1"
@@ -1096,7 +1045,6 @@ export default function TasksPage() {
           })}
         </div>
       </DragDropContext>
-      )}
 
       {/* ── Activation Approval Modal ────────────────────────────────── */}
       {pendingActivation && (

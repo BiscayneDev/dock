@@ -59,6 +59,7 @@ export interface SwarmBriefView {
 
 export type HydratedSwarmBrief = SwarmBriefView & {
   synthesis?: ChiefSynthesisEnvelope | null
+  sharePath?: string | null
 }
 
 export interface SwarmGetResponse {
@@ -301,6 +302,8 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
 
   const [executingActionsByKey, setExecutingActionsByKey] = useState<Record<string, boolean>>({})
   const [savedKnowledgeByActionKey, setSavedKnowledgeByActionKey] = useState<Record<string, string>>({})
+  const [sharingBriefId, setSharingBriefId] = useState<string | null>(null)
+  const [copiedShareBriefId, setCopiedShareBriefId] = useState<string | null>(null)
 
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({})
 
@@ -962,6 +965,51 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
     }
   }
 
+  const handleShareBrief = async (brief: HydratedSwarmBrief) => {
+    if (sharingBriefId === brief.id) return
+    setActionError(null)
+    setSharingBriefId(brief.id)
+
+    try {
+      let sharePath = brief.sharePath ?? null
+      if (!sharePath) {
+        const res = await fetch("/api/swarm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "share-brief", briefId: brief.id }),
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean
+          sharePath?: string | null
+          error?: string
+        }
+        if (!res.ok || !data.sharePath) {
+          setActionError(data.error ?? "Could not create a shareable receipt link.")
+          return
+        }
+        sharePath = data.sharePath
+        setBriefs((prev) =>
+          prev.map((item) => (item.id === brief.id ? { ...item, sharePath } : item)),
+        )
+      }
+
+      const fullUrl = `${window.location.origin}${sharePath}`
+      try {
+        await navigator.clipboard.writeText(fullUrl)
+      } catch {
+        // Clipboard permission unavailable; link still renders inline.
+      }
+      setCopiedShareBriefId(brief.id)
+      window.setTimeout(() => {
+        setCopiedShareBriefId((cur) => (cur === brief.id ? null : cur))
+      }, 2600)
+    } catch {
+      setActionError("Could not reach the server to share the receipt.")
+    } finally {
+      setSharingBriefId(null)
+    }
+  }
+
   const handleExecuteNextAction = async (
     brief: HydratedSwarmBrief,
     action: SwarmNextAction,
@@ -1617,6 +1665,38 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                     </span>
                   </span>
                   <span className="inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleShareBrief(activeBrief)}
+                      disabled={sharingBriefId === activeBrief.id}
+                      className="inline-flex min-h-[26px] items-center rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
+                      style={{
+                        borderColor: "var(--dock-line-2)",
+                        color:
+                          copiedShareBriefId === activeBrief.id
+                            ? "var(--dock-ready)"
+                            : "var(--dock-ink)",
+                      }}
+                    >
+                      {sharingBriefId === activeBrief.id
+                        ? "Sharing…"
+                        : copiedShareBriefId === activeBrief.id
+                          ? "Receipt link copied"
+                          : activeBrief.sharePath
+                            ? "Copy receipt link"
+                            : "Share receipt"}
+                    </button>
+                    {activeBrief.sharePath && (
+                      <a
+                        href={activeBrief.sharePath}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[26px] items-center font-mono text-[10.5px] underline-offset-4 hover:underline"
+                        style={{ color: "var(--dock-ink-2)" }}
+                      >
+                        Open -&gt;
+                      </a>
+                    )}
                     <span
                       className="inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-[11px] tabular-nums"
                       style={{

@@ -1,315 +1,122 @@
 <div align="center">
 
-<img src="https://img.shields.io/npm/v/create-shipyard-app?style=flat-square&color=22c55e&label=npm" alt="npm version" />
-<img src="https://img.shields.io/github/stars/BiscayneDev/dock?style=social" alt="GitHub stars" />
+# Dock
 
-# ⚓ Dock
+### The open-source agent harness for entrepreneurs scaling with AI crews.
 
-### The open-source operating system for AI agent teams.
+Stage a 4-specialist swarm at `$0.00`, approve the spend cap, watch live web research stream in real time, and act on your Chief of Staff's synthesized verdict in one click.
 
-Five surfaces, one brief: decisions land in the **Inbox**, the work lives in **Work**, the crew is managed in **Agents**, memory and skills live in **Knowledge**, and plumbing sits in **Settings**.
-
-[Get Started](#-quickstart) · [Surfaces](#-surfaces) · [Features](#-features) · [Roadmap](#-roadmap)
+[Live App](https://dock-harness.vercel.app) · [Design Guide](DESIGN.md) · [Quickstart](#quickstart) · [Surfaces](#six-surfaces) · [Architecture](#how-a-swarm-runs)
 
 <br>
 
-<img src="https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=nextdotjs" />
-<img src="https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square&logo=typescript&logoColor=white" />
-<img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square" />
-<img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" />
+<img src="https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=nextdotjs" alt="Next.js 16" />
+<img src="https://img.shields.io/badge/React-19-111111?style=flat-square" alt="React 19" />
+<img src="https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript strict" />
+<img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="MIT License" />
 
 </div>
 
 <br>
 
-## The Problem
+## Why Dock
 
-You're running a company with AI agents — research, engineering, deals, treasury. But right now you're juggling:
+Founders don't want 24 settings tabs or blank chat boxes — they want an executive harness where rough goals become verified deliverables under hard spend caps:
 
 | Without Dock | With Dock |
 |:---|:---|
-| Scattered agent outputs across Telegram, Slack, email | One inbox queue, all decisions, all activity |
-| No idea what your agents are working on | Kanban board that updates in real time |
-| Manually kicking off agent tasks | Drag to "In Progress" → agent activates |
-| No cost visibility until the bill arrives | Per-agent budgets with approval gates |
-| Copy-pasting context between tools | Agents share memory, goals, and workspace |
+| Blank chat prompt after onboarding | Auto-staged `$0.00` 4-specialist launch brief ready for 1-click approval |
+| Opaque background spinner for 45 seconds | Live SSE stream of every `web_search`, `webfetch`, and specialist draft |
+| Four disconnected agent wall-of-text replies | Chief of Staff executive verdict + 3 one-click follow-up actions |
+| Surprise API bills and unbounded loops | Per-brief USD caps, step limits, and metered Shipyard Inference receipts |
+| Context lost after every run | One-click **Save to Knowledge** writes human-reviewed Beacon OKF docs recalled on future runs |
 
 <br>
 
-## 🗺 Surfaces
+## Six Surfaces
 
-The IA collapsed ~24 top-level pages into five. Routes never got deleted — bookmarks and deep links keep working; only navigation changed.
+Dock consolidates the entire workspace into **six calm surfaces** on both desktop and mobile (`⌘K` opens the Command Palette, `⌘J` jumps straight to Chief):
 
-| Surface | Route | What it holds |
+| Surface | Route | Purpose |
 |:---|:---|:---|
-| **Inbox** | `/inbox` | Everything waiting on a human: approvals, questions, blockers, alerts |
-| **Work** | `/work` | Today's brief, Missions board, runs, projects health, intel, calendar, company goals |
-| **Agents** | `/agents` | Roster, skills, per-agent knowledge and budgets |
-| **Knowledge** | `/knowledge` | Memory, skills library, research docs |
-| **Settings** | `/settings` | Devices, connectors, billing, schedules, notifications |
+| **Inbox** | `/inbox` | Decisions waiting on you: proposed briefs, spend approvals, alerts, and run outcomes |
+| **Work** | `/work` | **Swarms** command deck, **Board** kanban, and **Projects** CI health + War Room |
+| **Chief** | `/assistant` | Direct executive-brief conversation with your Chief of Staff |
+| **Agents** | `/agents` | Crew roster, specialist roles, monthly caps, and knowledge scopes |
+| **Knowledge** | `/knowledge` | Beacon OKF library (`Skills`, `Domain`, `Data access`) and curator proposal queue |
+| **Settings** | `/settings` | `Connections` · `Billing & usage` · `Automation` · `Workspace & devices` |
 
-Mobile bottom nav carries four: Inbox, Work, Agents, Settings. The "Launch a venture" button stays in the rail.
+Completed swarms can also mint an opt-in, cryptographically verified **Public Swarm Receipt** (`/s/<token>`) to share deliverables, tool trails, and metered costs with partners or investors without requiring sign-in.
 
-For new or updated Dock product screens, follow the [Dock design style](DESIGN.md).
-
-Out of the nav but not deleted: `/conversations`, `/messages`, `/alerts`, `/activity`, `/costs`, `/treasury`, `/projects`, `/intel`, `/calendar`, `/docs`, `/memory`, `/schedules`, `/shipwright`, `/setup`, `/onboarding`. Every one is reachable in at most two clicks from Work or Settings, from the ⌘P command palette, or by its old URL.
-
-<br>
-
-## ✨ Features
-
-### 🗂 Missions Board
-Drag a task to "In Progress" and your agent picks it up. When it's done, the task moves to "Done" automatically. Budget checks and approval gates built in.
-
-### 🤖 Agent Team Management
-A named Chief of Staff plus specialist agents (research, engineering, partnerships, treasury). Add your own with custom roles, skills, and accent colors. The Chief of Staff's display name is resolved from the workspace roster — no name is assumed in code.
-
-### 📊 Work Brief
-One glance: agent status, task summary, project health, intel, calendar, and the decisions waiting on you.
-
-### 💰 Budget Enforcement
-Set monthly spend limits per agent. Dock checks budgets before activation and warns you when agents approach their limits. No surprise bills.
-
-### 🏦 Treasury & Billing
-Wallets across Solana, Ethereum, Base, and Polygon, with Paybox x402 connect for non-custodial signing. Token usage and spend live under Costs.
-
-### ◈ GitHub Projects
-CI status, open PRs, and deploy health for your pinned repos. Color-coded badges update automatically.
-
-### 🔭 Intel Feed
-Market intelligence reports from your Scout agent. Deploy research runs from the command palette.
-
-### 📅 Calendar
-Google Calendar events surfaced on the Work brief and on their own feed.
-
-### 🧠 Knowledge
-Memory files, daily notes, installed Agent Skills, and research docs — one surface, transparent.
-
-### 💬 Conversations
-Persistent threads per task, with run traces underneath. Sessions swap; conversations do not.
-
-### 📱 Mobile Ready
-Responsive design with a four-item bottom nav. Manage your agent team from your phone.
+All legacy deep links (`/tasks`, `/projects`, `/alerts`, `/activity`, `/memory`, `/skills`, `/costs`, `/schedules`, etc.) respond with `307` redirects to their canonical surface and tab so existing bookmarks never 404.
 
 <br>
 
-## 🚀 Quickstart
+## How a Swarm Runs
+
+```
+Goal / Venture Brief
+        │
+        ▼
+┌───────────────────────────────────────────────────────────┐
+│ 1. Proposed Swarm Brief ($0.00 spent · $0.40–$2.00 cap)   │
+│    Researcher · Builder · Growth · Ops                    │
+└───────────────────────────┬───────────────────────────────┘
+                            │  Owner clicks "Approve & run"
+                            ▼
+┌───────────────────────────────────────────────────────────┐
+│ 2. Parallel Bounded Tool Loop (POST /api/swarm/stream)    │
+│    Live SSE: run_status → tool_step (web_search/webfetch) │
+│    Metered via Shipyard Inference (model: "auto" / Jev)   │
+└───────────────────────────┬───────────────────────────────┘
+                            │
+                            ▼
+┌───────────────────────────────────────────────────────────┐
+│ 3. Chief of Staff Synthesis + Executable Next Moves       │
+│    • Save to Knowledge (Beacon OKF human-reviewed doc)    │
+│    • Stage follow-up swarm ($0 proposed brief)            │
+│    • Open with Chief (/assistant?prefill=...)             │
+│    • Share receipt (/s/<38-char verified token>)          │
+└───────────────────────────────────────────────────────────┘
+```
+
+<br>
+
+## Quickstart
+
+Requires **Node 25+** (or Node 20.9+) and a Supabase project (`db/migrations/`).
 
 ```bash
 git clone https://github.com/BiscayneDev/dock.git
 cd dock
+cp .env.example .env.local
 npm install
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000) — the setup wizard walks you through connecting your agents.
+Open [http://localhost:3000](http://localhost:3000) to sign in, complete the 60-second venture onboarding, and launch your first 4-agent swarm on `/work`.
 
-A scaffolder CLI (`create-shipyard-app`) is also shipped in [`cli/`](./cli) for spawning a project directory from a template; `npx create-shipyard-app` only works once that package is published to npm.
-
-### With Ollama (local models):
+### Verification & Build Gate
 
 ```bash
-git clone https://github.com/BiscayneDev/dock.git
-cd dock
-npm install
-npm run dev
-```
-
-In the setup wizard, choose **"Ollama / Local Models"** and point it at your running Ollama instance. Works with LM Studio and llama.cpp too — anything that speaks the Ollama API.
-
-### Demo mode
-
-Don't have agents set up yet? Click **"Skip — explore without agents"** in the setup wizard to get a feel for the surfaces with sample data.
-
-### Deploying
-
-This repo deploys itself: **push to `main` → Vercel builds and ships to production automatically** (CI runs `npm run build` on every push and PR first). No deploy commands, no manual steps — if the build passes, it's live.
-
-To deploy your own instance: import the repo into Vercel, add the env vars from [`.env.example`](./.env.example), and connect a Vercel KV store for durable tasks/conversations in production. Serverless-safe routes gracefully degrade when local CLIs (OpenClaw, gh, gog) aren't available.
-
-<br>
-
-## 🏗 How It Works
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                       DOCK                             │
-│                                                         │
-│  ┌──────────┐    ┌──────────┐    ┌──────────┐          │
-│  │ Backlog  │───▶│In Progress│───▶│   Done   │          │
-│  │          │    │          │    │          │          │
-│  │ • Research│    │ 🔭 Scout │    │ ✅ Report │          │
-│  │ • Build  │    │  running  │    │  ready   │          │
-│  │ • Deploy │    │          │    │          │          │
-│  └──────────┘    └────┬─────┘    └──────────┘          │
-│                       │                                  │
-│              ┌────────▼────────┐                        │
-│              │  Budget Check   │                        │
-│              │  Approval Gate  │                        │
-│              └────────┬────────┘                        │
-│                       │                                  │
-│              ┌────────▼────────┐                        │
-│              │  Agent Runtime  │                        │
-│              │ OpenClaw/Ollama │                        │
-│              └─────────────────┘                        │
-└─────────────────────────────────────────────────────────┘
-```
-
-1. **You drag a task** to "In Progress"
-2. **Budget check** runs — does this agent have spend remaining?
-3. **Approval gate** shows you the cost estimate — confirm or cancel
-4. **Agent activates** via the runtime
-5. **Task auto-moves** to "Done" when the agent finishes
-6. **Toast notification** fires — activity logged to the feed
-
-No polling. No manual follow-up. The board is the source of truth.
-
-<br>
-
-## 🧱 Stack
-
-| Layer | Technology |
-|:------|:-----------|
-| Framework | Next.js (App Router) |
-| Language | TypeScript (strict mode) |
-| Styling | Tailwind CSS 4 |
-| Drag & Drop | @hello-pangea/dnd |
-| Agent Runtime | OpenClaw, Ollama, Shipyard Inference, or custom |
-| Storage | Postgres/Supabase + RLS (prod), local JSON (dev) |
-| AI SDK | Vercel AI SDK + Anthropic |
-| Icons | Lucide React |
-| Deploy | Vercel |
-
-<br>
-
-## 🤖 Agents
-
-Agents come from team templates chosen at setup (`lib/agent-templates.ts`), then live in the workspace roster. Each has an emoji, role, accent color, budget, and optional skill set.
-
-| Role | Typical agent |
-|:------|:-----|
-| Chief of Staff | Orchestrates the team, delegates tasks; the display name is whatever the user chose at setup |
-| Research | Market intelligence, signals, web research |
-| Engineering | Shipping code, CI/CD, automation |
-| Business Development | Partnerships, opportunities, outreach |
-| Finance | Treasury, wallet ops, financial tracking |
-
-Agents are fully customizable — change names, roles, skills, and colors from the Agents page. Nothing in the codebase hardcodes a default chief's name.
-
-<br>
-
-## 📁 Project Structure
-
-```
-dock/
-├── app/
-│   ├── work/            # Work surface — brief, board, rails, feeds
-│   ├── inbox/           # Inbox surface (approvals, decisions)
-│   ├── knowledge/       # Knowledge surface (memory, skills, docs)
-│   ├── tasks/           # Missions board (also embedded in Work)
-│   ├── dashboard/       # → redirects to /work
-│   ├── treasury/        # Wallets, balances, Paybox
-│   ├── projects/        # GitHub repos + CI status
-│   ├── intel/           # Scout research reports
-│   ├── calendar/        # Google Calendar integration
-│   ├── agents/          # Agent team management
-│   ├── settings/        # Config, billing, connections
-│   ├── setup/           # First-run onboarding wizard
-│   └── api/             # Route handlers
-├── components/
-│   ├── Sidebar.tsx      # Five-surface desktop rail + mobile bottom nav
-│   └── CommandPalette.tsx
-├── lib/                 # Pure modules + data access
-├── db/migrations/       # Supabase schema
-└── data/                # Local JSON stores (dev)
+node --test test/*.test.mjs         # Pure-module unit tests
+npx tsc -p tsconfig.json --noEmit   # Strict TypeScript check
+npm run build                       # Next.js production build
 ```
 
 <br>
 
-## 🗺 Roadmap
+## Stack & Ecosystem
 
-- [x] Kanban drag-to-activate with budget gates
-- [x] Agent team management (CRUD)
-- [x] Setup wizard with demo mode
-- [x] Post-setup health checks
-- [x] Budget enforcement + approval modals
-- [x] Gmail inbox integration
-- [x] Google Calendar integration
-- [x] **Agent runtime abstraction** — plug in OpenClaw, Ollama, or custom runtimes
-- [x] **Five-surface IA** — Inbox, Work, Agents, Knowledge, Settings
-- [ ] **Knowledge loop** — flag → curator → approved, portable markdown
-- [ ] **Event listeners** — condition triggers instead of cron-only wakes
-- [ ] **Per-run scoped credentials** — deny-by-default, task-scoped tokens
-- [ ] **Run economics** — cache-hit rate, coordination tax, liveness expiry
-- [ ] **Agent marketplace** — share and install agent identities
-- [ ] **Docker image** — `docker run -p 3000:3000 dock`
-- [ ] **Native mobile app**
+Dock is part of the [Open Shipyard](https://openshipyard.xyz) family alongside [Dinghy](https://getdinghy.sh) (iMessage personal agent), [Shipyard Inference](https://shipyard-inference.vercel.app) (zero-markup OpenAI-compatible router with Jev auto-tiering and x402 USDC channels), and [Buoy](https://openshipyard.xyz/buoy) (x402 API proxy & marketplace).
 
-See [docs/plans/2026-11-24-dock-agent-platform-transformation.md](./docs/plans/2026-11-24-dock-agent-platform-transformation.md) for the full plan.
+- **Framework:** Next.js 16 (App Router), React 19, TypeScript strict, Tailwind CSS 4
+- **AI SDK:** Vercel AI SDK v6 (`streamText` / `generateText` bounded tool loops)
+- **Persistence:** Supabase Postgres with RLS + Beacon OKF v0.3 markdown knowledge documents
+- **Payments & Credentials:** PayBox, MoonPay Commerce, and x402 USDC (Solana & Base)
 
 <br>
 
-## 🤝 Contributing
+## License
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-```bash
-git clone https://github.com/BiscayneDev/dock.git
-cd dock
-npm install
-npm run dev
-```
-
-<br>
-
-## ❓ FAQ
-
-<details>
-<summary><strong>Do I need OpenClaw to use this?</strong></summary>
-<br>
-No! Dock supports multiple runtimes: OpenClaw for full agent orchestration, Ollama/LM Studio/llama.cpp for local models, Shipyard Inference for cost-routed provider failover, or demo mode to explore without any runtime.
-</details>
-
-<details>
-<summary><strong>Is this just a dashboard?</strong></summary>
-<br>
-No — it's an operating system. When you drag a task to "In Progress", it actually fires an agent. Budget gates prevent runaway costs. The board reflects what your agents are doing in real time.
-</details>
-
-<details>
-<summary><strong>Can I use my own agents instead of the defaults?</strong></summary>
-<br>
-Yes. Pick a team template at setup, then add, edit, or delete agents from the Agents page. Roles, skills, budgets, and personalities are all customizable.
-</details>
-
-<details>
-<summary><strong>What about costs?</strong></summary>
-<br>
-Dock tracks token usage and enforces monthly per-agent budgets. Activation is blocked when a limit is reached. No surprise bills.
-</details>
-
-<details>
-<summary><strong>Can I self-host this?</strong></summary>
-<br>
-Yes. It's a standard Next.js app. Run it locally, deploy to Vercel, or host anywhere that supports Node.js. The schema is plain Postgres with row-level security.
-</details>
-
-<br>
-
-## 📄 License
-
-[MIT](LICENSE) — use it, fork it, ship it.
-
-<br>
-
-## Built by
-
-[Halsey Huth](https://twitter.com/halseyh) — building in public.
-
-<br>
-
-<div align="center">
-
-**If Dock helps you run your agent team, [give it a ⭐](https://github.com/BiscayneDev/dock)**
-
-</div>
+[MIT](LICENSE)

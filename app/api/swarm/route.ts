@@ -56,6 +56,11 @@ import {
   runAndPersistChiefSynthesis,
   type FallbackSynthesisInput,
 } from "@/lib/swarm-synthesis-server"
+import {
+  extractSharePathFromEvents,
+  mintOrReuseBriefShareToken,
+  revokeBriefShareToken,
+} from "@/lib/swarm-share-server"
 import { processRun } from "@/lib/worker"
 
 export const dynamic = "force-dynamic"
@@ -99,6 +104,7 @@ export interface SwarmBriefView extends Omit<Brief, "assignments"> {
   spentCents: number
   runs: SwarmRunView[]
   synthesis: ChiefSynthesisEnvelope | null
+  sharePath: string | null
 }
 
 export interface SwarmGetResponse {
@@ -314,6 +320,12 @@ async function hydrateBriefs(
 
   return briefs.map((brief) => {
     const runs = orderedRunsByBrief.get(brief.id) ?? []
+    const briefEvents: RunEvent[] = []
+    for (const r of runs) {
+      const evs = eventsByRun.get(r.id)
+      if (evs) briefEvents.push(...evs)
+    }
+    const sharePath = extractSharePathFromEvents(briefEvents, brief.id)
     const spentCents = runs.reduce((sum, r) => sum + r.spentCents, 0)
     const assignments: SwarmAssignmentView[] = brief.assignments.map((a) => {
       const key = a.agentKey ?? brief.agentKey
@@ -333,6 +345,7 @@ async function hydrateBriefs(
       spentCents,
       runs,
       synthesis: synthesisMap.get(brief.id) ?? null,
+      sharePath,
     }
   })
 }
@@ -699,6 +712,33 @@ export async function POST(request: Request) {
         action: nextAction,
       })
       return NextResponse.json(result)
+    }
+
+    if (action === "share-brief" || action === "unshare-brief") {
+      const briefId = typeof body?.briefId === "string" ? body.briefId.trim() : ""
+      if (!briefId || !isUuid(briefId)) {
+        return NextResponse.json({ error: "Valid briefId is required" }, { status: 400 })
+      }
+      const brief = await getBrief(supabase, briefId)
+      if (!brief || brief.workspaceId !== workspaceId) {
+        return NextResponse.json({ error: "Brief not found" }, { status: 404 })
+      }
+      if (action === "unshare-brief") {
+        await revokeBriefShareToken({ admin: adminClient(), workspaceId, briefId })
+        return NextResponse.json({ ok: true, sharePath: null })
+      }
+      if (brief.state !== "succeeded" && brief.state !== "failed") {
+        return NextResponse.json(
+          { error: "Complete the swarm run before sharing a receipt." },
+          { status: 409 },
+        )
+      }
+      const shared = await mintOrReuseBriefShareToken({
+        admin: adminClient(),
+        workspaceId,
+        briefId,
+      })
+      return NextResponse.json({ ok: true, sharePath: shared.path, token: shared.token })
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 })

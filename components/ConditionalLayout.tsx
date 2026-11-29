@@ -9,8 +9,9 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const isSetup = pathname.startsWith("/setup")
   const isLanding = pathname === "/"
   const isOnboarding = pathname === "/onboarding"
+  const isPublicReceipt = pathname.startsWith("/s/")
 
-  if (isSetup || isLanding || isOnboarding || pathname === "/login") {
+  if (isSetup || isLanding || isOnboarding || isPublicReceipt || pathname === "/login") {
     return <>{children}</>
   }
 

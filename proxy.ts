@@ -33,8 +33,13 @@ const CONNECTOR_BEARER_PATTERNS = [
   /^\/api\/connector\/approvals\/[^/]+\/decision$/,
 ]
 
+// Public read-only swarm receipts (/s/<38-char-base64url-token>). Anchored exact pattern only;
+// validated server-side against an explicit swarm_share event + 96-bit secret nonce.
+const PUBLIC_RECEIPT_PATTERNS = [/^\/s\/[A-Za-z0-9_-]{38}$/]
+
 function isPublic(pathname: string): boolean {
   if (PUBLIC_EXACT_PATHS.includes(pathname)) return true
+  if (PUBLIC_RECEIPT_PATTERNS.some((re) => re.test(pathname))) return true
   if (DEVICE_BEARER_PATTERNS.some((re) => re.test(pathname))) return true
   if (CONNECTOR_BEARER_PATTERNS.some((re) => re.test(pathname))) return true
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
