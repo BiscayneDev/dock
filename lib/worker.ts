@@ -48,6 +48,15 @@ import { PLAN_GRAPH_INSTRUCTION } from "@/lib/plan-graph"
 import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
+import {
+  buildRepeatedFailureFlagPayload,
+  checkMidRunBudget,
+  classifyRunFailure,
+  evaluateHomeNodeLiveness,
+  retryBackoffMs,
+  shouldAutoRetryFailure,
+  type DeviceHeartbeatSample,
+} from "@/lib/run-economics"
 
 export const MAX_WORKER_STEPS = 3
 
@@ -155,6 +164,7 @@ function cleanStreamingPreview(raw: string): string {
 
 export interface TickSummary {
   claimed: number
+  expiredHomeRuns?: number
   outcomes: Array<{ runId: string; outcome: string }>
 }
 
@@ -384,6 +394,11 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
 
   const deliverables: Array<{ title: string; markdown: string }> = []
   let stepIndex = 0
+  let completedStepCount = 0
+  let budgetStoppedMidRun = false
+  const midRunBudgetAbort = new AbortController()
+  const perStepEstimateCents = Math.max(1, Math.ceil(estimate / MAX_WORKER_STEPS))
+
   const tools = buildWorkerTools({
     admin,
     workspaceId: run.workspaceId,
@@ -403,6 +418,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   const handleStepFinish = async (step: {
     toolCalls?: ReadonlyArray<{ toolName: string }>
   }) => {
+    completedStepCount += 1
     await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
     for (const tc of step.toolCalls ?? []) {
       const tcRecord = tc as unknown as Record<string, unknown>
@@ -424,6 +440,33 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         label,
         step: currentStep,
       }).catch(() => null)
+    }
+
+    // Hard mid-run budget stop: check accrued call spend before letting another tool round start.
+    if ((step.toolCalls?.length ?? 0) > 0 && completedStepCount < MAX_WORKER_STEPS) {
+      const measuredUsdCalls = capture.calls
+        .map((c) => c.costUsd)
+        .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0)
+      const accruedUsd =
+        measuredUsdCalls.length > 0
+          ? measuredUsdCalls.reduce((a, b) => a + b, 0)
+          : null
+      const budgetVerdict = checkMidRunBudget({
+        spentCentsSoFar: run.spentCents,
+        accruedCallCostUsd: accruedUsd,
+        completedSteps: completedStepCount,
+        stepEstimateCents: perStepEstimateCents,
+        budgetCents: run.budgetCents,
+      })
+      if (!budgetVerdict.allowed) {
+        budgetStoppedMidRun = true
+        await addEvent(admin, run.id, "budget_stop", {
+          completedSteps: completedStepCount,
+          projectedSpentCents: budgetVerdict.projectedSpentCents,
+          budgetCents: run.budgetCents,
+        }).catch(() => null)
+        midRunBudgetAbort.abort("mid_run_budget_stop")
+      }
     }
   }
 
@@ -457,29 +500,34 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       toolResults?: ReadonlyArray<{ toolName: string }>
     }
 
-    let primarySteps: StepWithToolResults[]
-    let primaryText: string
-
-    if (opts.onStreamEvent) {
-      const streamResult = streamText({
-        model: model.model,
-        prompt: effectivePrompt,
-        maxOutputTokens: 1200,
-        headers: { "x-dock-run": "worker" },
-        ...(finalSystem ? { system: finalSystem } : {}),
-        ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
-        onStepFinish: (step) => handleStepFinish(step),
-        abortSignal: AbortSignal.timeout(Math.min(remaining, 150_000)),
-      })
-      const streamedRolling = await consumeTextStreamThrottled(streamResult.textStream)
-      const [resolvedSteps, resolvedText] = await Promise.all([
-        streamResult.steps,
-        streamResult.text,
-        streamResult.response,
+    const runOnce = async () => {
+      const runSignal = AbortSignal.any([
+        AbortSignal.timeout(Math.min(remaining, 150_000)),
+        midRunBudgetAbort.signal,
       ])
-      primarySteps = [...resolvedSteps] as StepWithToolResults[]
-      primaryText = resolvedText || streamedRolling
-    } else {
+      if (opts.onStreamEvent) {
+        const streamResult = streamText({
+          model: model.model,
+          prompt: effectivePrompt,
+          maxOutputTokens: 1200,
+          headers: { "x-dock-run": "worker" },
+          ...(finalSystem ? { system: finalSystem } : {}),
+          ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
+          onStepFinish: (step) => handleStepFinish(step),
+          abortSignal: runSignal,
+        })
+        const streamedRolling = await consumeTextStreamThrottled(streamResult.textStream)
+        const [resolvedSteps, resolvedText] = await Promise.all([
+          streamResult.steps,
+          streamResult.text,
+          streamResult.response,
+        ])
+        return {
+          steps: [...resolvedSteps] as StepWithToolResults[],
+          text: resolvedText || streamedRolling,
+        }
+      }
+
       const result = await generateText({
         model: model.model,
         prompt: effectivePrompt,
@@ -488,10 +536,43 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         ...(finalSystem ? { system: finalSystem } : {}),
         ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
         onStepFinish: (step) => handleStepFinish(step),
-        abortSignal: AbortSignal.timeout(Math.min(remaining, 150_000)),
+        abortSignal: runSignal,
       })
-      primarySteps = [...result.steps] as StepWithToolResults[]
-      primaryText = result.text ?? ""
+      return {
+        steps: [...result.steps] as StepWithToolResults[],
+        text: result.text ?? "",
+      }
+    }
+
+    let primarySteps: StepWithToolResults[]
+    let primaryText: string
+    try {
+      const firstTry = await runOnce()
+      primarySteps = firstTry.steps
+      primaryText = firstTry.text
+    } catch (firstErr) {
+      // Inline transient infra retry for live streamed runs when time budget allows.
+      const errMsg = firstErr instanceof Error ? firstErr.message : "model call failed"
+      const lastHttp = capture.calls[capture.calls.length - 1]?.httpStatus ?? null
+      const cls = classifyRunFailure(errMsg, lastHttp)
+      if (
+        !budgetStoppedMidRun &&
+        cls.failureClass === "infra" &&
+        cls.retryable &&
+        opts.deadlineMs - Date.now() > 35_000
+      ) {
+        const delayMs = retryBackoffMs(1, 1_200, 4_000)
+        await addEvent(admin, run.id, "retry_inline", {
+          code: cls.code,
+          delayMs,
+        }).catch(() => null)
+        await new Promise((r) => setTimeout(r, delayMs))
+        const retryTry = await runOnce()
+        primarySteps = retryTry.steps
+        primaryText = retryTry.text
+      } else {
+        throw firstErr
+      }
     }
 
     let allSteps: TelemetrySteps = [...primarySteps]
@@ -555,18 +636,26 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     }
 
     const telemetry = collectRunTelemetry(allSteps, capture)
-    // The model the gateway actually served (x-shipyard-model header, read by the capture). Null if not Shipyard.
+    // The model the gateway actually served (x_shipyard frame or header, read by capture).
     const served = capture.calls[capture.calls.length - 1]
     const effectiveServedModel = served?.model ?? model.label ?? null
     const reportedCents = centsFromUsd(telemetry?.costUsd)
     // Unknown cost (e.g. BYO-key providers report none) is charged the estimate, so the cap still bites.
-    const costCents = reportedCents ?? estimate
+    // Clamp metered charge to remaining run budget so mid-run stops never exceed cap.
+    const rawCostCents = reportedCents ?? estimate
+    const costCents = Math.min(rawCostCents, Math.max(0, run.budgetCents - run.spentCents))
     await addEvent(admin, run.id, EVENT.modelCall, {
+      role: "execution",
       model: model.label,
       servedModel: served?.model ?? null,
       servedProvider: served?.provider ?? null,
+      routingTier: served?.routingTier ?? null,
       inputTokens: telemetry?.inputTokens ?? null,
       outputTokens: telemetry?.outputTokens ?? null,
+      cachedInputTokens: telemetry?.cachedInputTokens ?? null,
+      routingTokens: telemetry?.routingTokens ?? null,
+      failoverCount: telemetry?.failoverCount ?? 0,
+      costUsd: telemetry?.costUsd ?? null,
       costCents,
       estimated: reportedCents === null,
     })
@@ -604,29 +693,195 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       { emit: emitStream, servedModel: effectiveServedModel },
     )
   } catch (error) {
-    const message = error instanceof Error ? error.message : "model call failed"
+    const rawMessage = budgetStoppedMidRun
+      ? "mid_run_budget_stop: halted before exceeding run spend cap"
+      : error instanceof Error
+        ? error.message
+        : "model call failed"
     const lastServed = capture.calls[capture.calls.length - 1]
-    // Checkpoint on the failure path too: a retried run resumes from this event. The failed
-    // call carries no partial output we can rely on, so store an empty-output snapshot with
-    // the run's spend so the retry at least resumes the ledger state (fromStep > 0).
+    const classification = classifyRunFailure(rawMessage, lastServed?.httpStatus ?? null)
+
+    await addEvent(admin, run.id, "failure_classified", {
+      failureClass: classification.failureClass,
+      code: classification.code,
+      retryable: classification.retryable,
+    }).catch(() => null)
+
+    // Meter any partial spend accrued before failure so caps remain accurate.
+    const partialUsd = capture.calls
+      .map((c) => c.costUsd)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0)
+    const partialCents =
+      partialUsd.length > 0
+        ? Math.min(
+            Math.max(0, run.budgetCents - run.spentCents),
+            centsFromUsd(partialUsd.reduce((a, b) => a + b, 0)) ?? 0,
+          )
+        : 0
+    if (partialCents > 0) {
+      await addSpend(admin, run, workerId, partialCents).catch(() => null)
+    }
+
+    const updatedSpent = run.spentCents + partialCents
     await addEvent(admin, run.id, EVENT.checkpoint, {
       step: 1,
-      snapshot: checkpointData("", run.spentCents),
-    })
+      snapshot: checkpointData("", updatedSpent),
+    }).catch(() => null)
+
+    // Transient infra failure: re-queue for retry on next tick when attempts < maxAttempts and not in interactive SSE.
+    if (
+      !opts.onStreamEvent &&
+      shouldAutoRetryFailure({
+        classification,
+        attempts: run.attempts,
+        maxAttempts: run.maxAttempts,
+      })
+    ) {
+      const backoffMs = retryBackoffMs(run.attempts)
+      await admin
+        .from("task_runs")
+        .update({
+          status: "queued",
+          lease_owner: null,
+          lease_until: null,
+          error: `[infra:${classification.code}] retrying (attempt ${run.attempts}/${run.maxAttempts})`,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", run.id)
+        .eq("lease_owner", workerId)
+      await addEvent(admin, run.id, "retry_scheduled", {
+        attempt: run.attempts,
+        maxAttempts: run.maxAttempts,
+        code: classification.code,
+        backoffMs,
+      }).catch(() => null)
+      return `requeued:${classification.code}`
+    }
+
+    // Terminal agent failure: never auto-retry; bridge repeated agent errors into Beacon knowledge flags.
+    if (classification.failureClass === "agent") {
+      try {
+        const { data: recentFailed } = await admin
+          .from("task_runs")
+          .select("error")
+          .eq("workspace_id", run.workspaceId)
+          .eq("agent_key", run.agentKey)
+          .eq("status", "failed")
+          .order("created_at", { ascending: false })
+          .limit(4)
+        const prevErrors = ((recentFailed ?? []) as Array<Record<string, unknown>>)
+          .map((r) => (typeof r.error === "string" ? r.error : ""))
+          .filter(Boolean)
+        const flagPayload = buildRepeatedFailureFlagPayload({
+          agentKey: run.agentKey,
+          code: classification.code,
+          recentErrors: [rawMessage, ...prevErrors],
+        })
+        if (flagPayload) {
+          await callFlagKnowledgeTool(admin, {
+            workspaceId: run.workspaceId,
+            ownerId: run.ownerId,
+            runId: run.id,
+            payload: flagPayload,
+          }).catch(() => null)
+        }
+      } catch {
+        // Never block run completion on knowledge flag bridge.
+      }
+    }
+
+    const taggedError = `[${classification.failureClass}:${classification.code}] ${rawMessage}`.slice(0, 1000)
     return finish(
       admin,
-      run,
+      { ...run, spentCents: updatedSpent },
       workerId,
       "failed",
-      { error: message.slice(0, 1000) },
+      { error: taggedError },
       { emit: emitStream, servedModel: lastServed?.model ?? model.label ?? null },
     )
   }
 }
 
+/**
+ * Expires queued `home_node` runs whose workspace has no live heartbeating device,
+ * while never expiring runs by wall-clock age when a paired device is online (WS6).
+ */
+export async function expireOfflineHomeNodeRuns(admin: SupabaseClient): Promise<number> {
+  const { data: queuedHome, error } = await admin
+    .from("task_runs")
+    .select("id, workspace_id, created_at")
+    .eq("target", "home_node")
+    .eq("status", "queued")
+    .order("created_at", { ascending: true })
+    .limit(25)
+
+  if (error || !queuedHome || queuedHome.length === 0) return 0
+  const rows = queuedHome as Array<Record<string, unknown>>
+  const wsIds = Array.from(new Set(rows.map((r) => String(r.workspace_id))))
+
+  const { data: deviceRows } = await admin
+    .from("devices")
+    .select("workspace_id, token_hash, revoked_at, last_seen_at")
+    .in("workspace_id", wsIds)
+
+  const devicesByWs = new Map<string, DeviceHeartbeatSample[]>()
+  for (const d of (deviceRows ?? []) as Array<Record<string, unknown>>) {
+    const wsId = String(d.workspace_id)
+    const sample: DeviceHeartbeatSample = {
+      paired: Boolean(d.token_hash),
+      revokedAt: (d.revoked_at as string | null) ?? null,
+      lastSeenAt: (d.last_seen_at as string | null) ?? null,
+    }
+    const list = devicesByWs.get(wsId)
+    if (list) list.push(sample)
+    else devicesByWs.set(wsId, [sample])
+  }
+
+  let expiredCount = 0
+  const nowIso = new Date().toISOString()
+  const nowMs = Date.parse(nowIso)
+
+  for (const r of rows) {
+    const runId = String(r.id)
+    const wsId = String(r.workspace_id)
+    const createdAt = String(r.created_at)
+    const verdict = evaluateHomeNodeLiveness({
+      runCreatedAt: createdAt,
+      nowMs,
+      devices: devicesByWs.get(wsId) ?? [],
+    })
+    if (!verdict.expired) continue
+
+    const errTag =
+      verdict.reason === "no_paired_device"
+        ? "[agent:no_paired_device] No paired home-node device is configured in Settings -> Workspace."
+        : "[infra:all_devices_offline] All paired home-node devices have stopped heartbeating."
+
+    const { data: updated } = await admin
+      .from("task_runs")
+      .update({
+        status: "failed",
+        error: errTag,
+        finished_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq("id", runId)
+      .eq("status", "queued")
+      .select("id")
+
+    if ((updated ?? []).length === 1) {
+      expiredCount += 1
+      await addEvent(admin, runId, "liveness_expired", { reason: verdict.reason }).catch(() => null)
+    }
+  }
+
+  return expiredCount
+}
+
 /** Claims and works runs until the batch is full, the queue is empty, or the deadline passes. */
 export async function runTick(admin: SupabaseClient, opts: TickOptions): Promise<TickSummary> {
-  const summary: TickSummary = { claimed: 0, outcomes: [] }
+  const expiredHomeRuns = await expireOfflineHomeNodeRuns(admin).catch(() => 0)
+  const summary: TickSummary = { claimed: 0, expiredHomeRuns, outcomes: [] }
   while (summary.claimed < opts.maxRuns && Date.now() < opts.deadlineMs - 20_000) {
     const run = await claimNext(admin, opts.workerId, DEFAULT_LEASE_SECONDS)
     if (!run) break

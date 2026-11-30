@@ -61,6 +61,11 @@ import {
   mintOrReuseBriefShareToken,
   revokeBriefShareToken,
 } from "@/lib/swarm-share-server"
+import {
+  aggregateEconomicsRollups,
+  rollupRunEventsEconomics,
+  type EventEconomicsRollup,
+} from "@/lib/run-economics"
 import { processRun } from "@/lib/worker"
 
 export const dynamic = "force-dynamic"
@@ -105,12 +110,14 @@ export interface SwarmBriefView extends Omit<Brief, "assignments"> {
   runs: SwarmRunView[]
   synthesis: ChiefSynthesisEnvelope | null
   sharePath: string | null
+  economics: EventEconomicsRollup
 }
 
 export interface SwarmGetResponse {
   workspaceId: string
   chiefName: string | null
   briefs: SwarmBriefView[]
+  workspaceEconomics: EventEconomicsRollup
 }
 
 type RawRow = Record<string, unknown>
@@ -326,6 +333,7 @@ async function hydrateBriefs(
       if (evs) briefEvents.push(...evs)
     }
     const sharePath = extractSharePathFromEvents(briefEvents, brief.id)
+    const economics = rollupRunEventsEconomics(briefEvents)
     const spentCents = runs.reduce((sum, r) => sum + r.spentCents, 0)
     const assignments: SwarmAssignmentView[] = brief.assignments.map((a) => {
       const key = a.agentKey ?? brief.agentKey
@@ -346,6 +354,7 @@ async function hydrateBriefs(
       runs,
       synthesis: synthesisMap.get(brief.id) ?? null,
       sharePath,
+      economics,
     }
   })
 }
@@ -469,6 +478,7 @@ export async function GET(request: Request) {
       workspaceId,
       chiefName: state.chief?.displayName ?? null,
       briefs: hydrated,
+      workspaceEconomics: aggregateEconomicsRollups(hydrated.map((b) => b.economics)),
     }
     return NextResponse.json(payload)
   } catch (error) {

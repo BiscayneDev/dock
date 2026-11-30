@@ -46,6 +46,16 @@ interface SwarmBriefSpendItem {
   budgetCents?: number
 }
 
+interface WorkspaceEconomicsView {
+  totalTokens: number | null
+  cacheReadShare: number | null
+  coordinationShare: number | null
+  failoverCount: number
+  infraRetries: number
+  agentFailures: number
+  budgetStops: number
+}
+
 interface ScheduleItem {
   id: string
   name?: string
@@ -64,6 +74,7 @@ function BillingAndUsageTab() {
   const [wallet, setWallet] = useState<string | null>(null)
   const [agents, setAgents] = useState<AgentItem[]>([])
   const [briefs, setBriefs] = useState<SwarmBriefSpendItem[]>([])
+  const [economics, setEconomics] = useState<WorkspaceEconomicsView | null>(null)
   const [shipyardSpendUsd, setShipyardSpendUsd] = useState<number | null>(null)
 
   useEffect(() => {
@@ -83,8 +94,11 @@ function BillingAndUsageTab() {
         setAgents(agentsRes.value as AgentItem[])
       }
       if (swarmRes.status === "fulfilled" && swarmRes.value && typeof swarmRes.value === "object") {
-        const list = (swarmRes.value as { briefs?: unknown }).briefs
-        if (Array.isArray(list)) setBriefs(list as SwarmBriefSpendItem[])
+        const swarmObj = swarmRes.value as { briefs?: unknown; workspaceEconomics?: unknown }
+        if (Array.isArray(swarmObj.briefs)) setBriefs(swarmObj.briefs as SwarmBriefSpendItem[])
+        if (swarmObj.workspaceEconomics && typeof swarmObj.workspaceEconomics === "object") {
+          setEconomics(swarmObj.workspaceEconomics as WorkspaceEconomicsView)
+        }
       }
       if (syCostRes.status === "fulfilled" && syCostRes.value && typeof syCostRes.value === "object") {
         const raw =
@@ -176,6 +190,102 @@ function BillingAndUsageTab() {
             </div>
             <div className="mt-1 text-[12px] tabular-nums" style={{ color: "var(--dock-ink-2)" }}>
               Across {specialists.length} specialist{specialists.length === 1 ? "" : "s"}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Run economics & liveness (Phase 4 / WS6) */}
+      <section
+        className="rounded-[10px] border p-5"
+        style={{
+          backgroundColor: "var(--dock-panel)",
+          borderColor: "var(--dock-line)",
+        }}
+      >
+        <div>
+          <h2 className="text-[15px] font-medium" style={{ color: "var(--dock-ink)" }}>
+            Run economics &amp; fleet reliability
+          </h2>
+          <p className="mt-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
+            Measured token breakdown, Jev coordination overhead, cache-read share, and infra-vs-agent failure classification.
+          </p>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <div
+            className="rounded-[8px] border p-3.5"
+            style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+          >
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em]" style={{ color: "#6b6b73" }}>
+              Measured tokens
+            </div>
+            <div className="mt-1.5 font-mono text-[18px] font-medium tabular-nums" style={{ color: "var(--dock-ink)" }}>
+              {loading
+                ? "—"
+                : economics?.totalTokens !== null && economics?.totalTokens !== undefined
+                  ? economics.totalTokens.toLocaleString()
+                  : "0"}
+            </div>
+            <div className="mt-1 text-[11.5px]" style={{ color: "var(--dock-ink-2)" }}>
+              Recent swarm calls
+            </div>
+          </div>
+
+          <div
+            className="rounded-[8px] border p-3.5"
+            style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+          >
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em]" style={{ color: "#6b6b73" }}>
+              Cache-read share
+            </div>
+            <div className="mt-1.5 font-mono text-[18px] font-medium tabular-nums" style={{ color: "var(--dock-ink)" }}>
+              {loading
+                ? "—"
+                : economics?.cacheReadShare !== null && economics?.cacheReadShare !== undefined
+                  ? `${Math.round(economics.cacheReadShare * 100)}%`
+                  : "—"}
+            </div>
+            <div className="mt-1 text-[11.5px]" style={{ color: "var(--dock-ink-2)" }}>
+              {economics?.cacheReadShare !== null && economics?.cacheReadShare !== undefined
+                ? "Cached prompt reads"
+                : "Reported on cache hits"}
+            </div>
+          </div>
+
+          <div
+            className="rounded-[8px] border p-3.5"
+            style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+          >
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em]" style={{ color: "#6b6b73" }}>
+              Coordination tax
+            </div>
+            <div className="mt-1.5 font-mono text-[18px] font-medium tabular-nums" style={{ color: "var(--dock-ink)" }}>
+              {loading
+                ? "—"
+                : economics?.coordinationShare !== null && economics?.coordinationShare !== undefined
+                  ? `${Math.round(economics.coordinationShare * 100)}%`
+                  : "—"}
+            </div>
+            <div className="mt-1 text-[11.5px]" style={{ color: "var(--dock-ink-2)" }}>
+              Jev routing + Chief synthesis
+            </div>
+          </div>
+
+          <div
+            className="rounded-[8px] border p-3.5"
+            style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+          >
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em]" style={{ color: "#6b6b73" }}>
+              Retry &amp; cap hygiene
+            </div>
+            <div className="mt-1.5 font-mono text-[18px] font-medium tabular-nums" style={{ color: "var(--dock-ink)" }}>
+              {loading
+                ? "—"
+                : `${(economics?.infraRetries ?? 0) + (economics?.failoverCount ?? 0)} / ${economics?.agentFailures ?? 0}`}
+            </div>
+            <div className="mt-1 text-[11.5px]" style={{ color: "var(--dock-ink-2)" }}>
+              Infra heals / agent halts
             </div>
           </div>
         </div>

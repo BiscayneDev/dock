@@ -36,6 +36,10 @@ export interface RunModelCall {
   endedAt: string | null
   inputTokens: number | null
   outputTokens: number | null
+  cachedInputTokens?: number | null
+  routingTier?: string | null
+  routingTokens?: number | null
+  failover?: boolean
   /** USD from the Shipyard gateway. Null = not reported (e.g. BYO-key providers). */
   costUsd: number | null
 }
@@ -45,6 +49,9 @@ export interface RunTelemetry {
   /** Sums over calls; null when any call is unknown. */
   inputTokens: number | null
   outputTokens: number | null
+  cachedInputTokens?: number | null
+  routingTokens?: number | null
+  failoverCount?: number
   costUsd: number | null
 }
 

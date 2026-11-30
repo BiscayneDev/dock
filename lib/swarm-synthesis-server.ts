@@ -368,11 +368,36 @@ export async function runAndPersistChiefSynthesis(
         if (!fullText.trim()) {
           envelope = buildFallbackSynthesisEnvelope(fallbackInput, nowIso)
         } else {
-          const servedModel = capture.calls[capture.calls.length - 1]?.model ?? null
+          const lastCall = capture.calls[capture.calls.length - 1] ?? null
+          const servedModel = lastCall?.model ?? null
           envelope = parseChiefSynthesisJson(fullText, fallbackInput, {
             synthesizedBy: servedModel ?? model.label,
             nowIso,
           })
+          if (lastCall && (lastCall.inputTokens !== null || lastCall.outputTokens !== null || lastCall.costUsd !== null)) {
+            await params.admin
+              .from("task_run_events")
+              .insert({
+                run_id: leadRunId,
+                kind: "model_call",
+                data: {
+                  role: "coordination",
+                  model: model.label,
+                  servedModel: lastCall.model,
+                  servedProvider: lastCall.provider,
+                  inputTokens: lastCall.inputTokens,
+                  outputTokens: lastCall.outputTokens,
+                  cachedInputTokens: lastCall.cachedInputTokens,
+                  routingTier: lastCall.routingTier,
+                  routingTokens: lastCall.routingTokens,
+                  failover: lastCall.failover,
+                  costUsd: lastCall.costUsd,
+                  costCents: typeof lastCall.costUsd === "number" ? Math.ceil(lastCall.costUsd * 100) : 0,
+                  estimated: lastCall.costUsd === null,
+                },
+              })
+              .then(() => null, () => null)
+          }
         }
       }
     } catch {

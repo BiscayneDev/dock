@@ -124,21 +124,40 @@ export function collectRunTelemetry(
   if (steps.length === 0) return null
   const calls: RunModelCall[] = steps.map((step, index) => {
     const http = capture?.calls[index] ?? null
+    const sdkIn = typeof step.usage?.inputTokens === "number" ? step.usage.inputTokens : null
+    const sdkOut = typeof step.usage?.outputTokens === "number" ? step.usage.outputTokens : null
     return {
       index,
       model: http?.model ?? step.response?.modelId ?? null,
       provider: http?.provider ?? null,
       startedAt: http?.startedAt ?? null,
       endedAt: http?.endedAt ?? null,
-      inputTokens: typeof step.usage?.inputTokens === "number" ? step.usage.inputTokens : null,
-      outputTokens: typeof step.usage?.outputTokens === "number" ? step.usage.outputTokens : null,
+      inputTokens: sdkIn ?? http?.inputTokens ?? null,
+      outputTokens: sdkOut ?? http?.outputTokens ?? null,
+      cachedInputTokens: http?.cachedInputTokens ?? null,
+      routingTier: http?.routingTier ?? null,
+      routingTokens: http?.routingTokens ?? null,
+      failover: http?.failover ?? false,
       costUsd: http?.costUsd ?? null,
     }
   })
+
+  const measuredCached = calls
+    .map((c) => c.cachedInputTokens ?? null)
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+  const measuredRouting = calls
+    .map((c) => c.routingTokens ?? null)
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v))
+
   return {
     calls,
     inputTokens: sumOrNull(calls.map((c) => c.inputTokens)),
     outputTokens: sumOrNull(calls.map((c) => c.outputTokens)),
+    cachedInputTokens:
+      measuredCached.length > 0 ? measuredCached.reduce((a, b) => a + b, 0) : null,
+    routingTokens:
+      measuredRouting.length > 0 ? measuredRouting.reduce((a, b) => a + b, 0) : null,
+    failoverCount: calls.filter((c) => c.failover === true).length,
     costUsd: sumOrNull(calls.map((c) => c.costUsd)),
   }
 }

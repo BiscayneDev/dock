@@ -9,6 +9,10 @@ import {
 import type { ChiefSynthesisEnvelope } from "@/lib/swarm-types"
 import type { RunStatus } from "@/lib/task-runs"
 import {
+  rollupRunEventsEconomics,
+  type EventEconomicsRollup,
+} from "@/lib/run-economics"
+import {
   decodeShareToken,
   encodeShareToken,
   mintShareNonceHex,
@@ -43,6 +47,7 @@ export interface PublicSwarmReceipt {
   synthesis: ChiefSynthesisEnvelope | null
   outputSummary: string | null
   specialists: PublicReceiptSpecialist[]
+  economics: EventEconomicsRollup
 }
 
 type RawRunRow = Record<string, unknown>
@@ -257,5 +262,6 @@ export async function loadPublicSwarmReceipt(
     synthesis: syntheses.get(brief.id) ?? null,
     outputSummary: brief.outputSummary ?? null,
     specialists,
+    economics: rollupRunEventsEconomics(allEvents),
   }
 }

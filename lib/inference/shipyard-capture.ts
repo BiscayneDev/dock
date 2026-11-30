@@ -4,11 +4,15 @@
  * The AI SDK's OpenAI client ignores unknown fields, so the gateway's
  * `x_shipyard` stream frame and `x-shipyard-*` response headers never reach
  * the SDK result. This module wraps the fetch passed to the Shipyard provider:
- * it passes the response bytes through unchanged and scans SSE `data:` lines
- * for `x_shipyard`, recording costUsd/model/provider/billed/outcome per HTTP
- * call. Every failure here is swallowed: telemetry must never break a reply.
+ * - Injects `stream_options: { include_usage: true }` on streamed chat requests
+ *   so the gateway emits OpenAI-format `usage` chunks.
+ * - Passes response bytes through unchanged while scanning SSE `data:` lines
+ *   (and non-stream JSON bodies) for `usage` and `x_shipyard` frames, capturing
+ *   costUsd, model, provider, Jev routing tier/tokens, cached input tokens, and
+ *   failover status per HTTP call.
+ * - Every failure here is swallowed: telemetry must never break a reply.
  *
- * Only numbers and model/provider names are recorded. Prompts, completions
+ * Only numbers and model/provider/tier names are recorded. Prompts, completions
  * and keys never enter this structure.
  */
 
@@ -21,6 +25,13 @@ export interface ShipyardCallRecord {
   costUsd: number | null
   billed: boolean | null
   outcome: string | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cachedInputTokens: number | null
+  routingTier: string | null
+  routingDecidedBy: string | null
+  routingTokens: number | null
+  failover: boolean
 }
 
 export interface ShipyardCapture {
@@ -42,31 +53,66 @@ function headerCost(res: Response): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-function applyFrame(record: ShipyardCallRecord, frame: unknown): void {
+export function applyFrame(record: ShipyardCallRecord, frame: unknown): void {
   if (!frame || typeof frame !== "object") return
-  const xs = (frame as { x_shipyard?: unknown }).x_shipyard
+  const obj = frame as Record<string, unknown>
+
+  // 1. OpenAI / Anthropic usage block (present on non-stream JSON and SSE usage chunk).
+  if (obj.usage && typeof obj.usage === "object") {
+    const u = obj.usage as Record<string, unknown>
+    const promptTok = finiteOrNull(u.prompt_tokens) ?? finiteOrNull(u.input_tokens)
+    const compTok = finiteOrNull(u.completion_tokens) ?? finiteOrNull(u.output_tokens)
+    if (promptTok !== null) record.inputTokens = promptTok
+    if (compTok !== null) record.outputTokens = compTok
+
+    let cachedTok = finiteOrNull(u.cache_read_input_tokens) ?? finiteOrNull(u.cached_tokens)
+    if (cachedTok === null && u.prompt_tokens_details && typeof u.prompt_tokens_details === "object") {
+      cachedTok = finiteOrNull((u.prompt_tokens_details as Record<string, unknown>).cached_tokens)
+    }
+    if (cachedTok !== null) {
+      record.cachedInputTokens = cachedTok
+    }
+  }
+
+  // 2. Shipyard gateway trailing telemetry frame (`x_shipyard`).
+  const xs = obj.x_shipyard
   if (!xs || typeof xs !== "object") return
   const fields = xs as Record<string, unknown>
-  // Last frame seen wins; only overwrite fields the frame actually carries.
   if ("costUsd" in fields) record.costUsd = finiteOrNull(fields.costUsd)
-  if (typeof fields.model === "string") record.model = fields.model
-  if (typeof fields.provider === "string") record.provider = fields.provider
+  if (typeof fields.model === "string" && fields.model.trim()) record.model = fields.model.trim()
+  if (typeof fields.provider === "string" && fields.provider.trim()) record.provider = fields.provider.trim()
   if (typeof fields.billed === "boolean") record.billed = fields.billed
   if (typeof fields.outcome === "string") record.outcome = fields.outcome
+  if (fields.failover === true || (fields.failover && typeof fields.failover === "object")) {
+    record.failover = true
+  }
+
+  if (fields.routing && typeof fields.routing === "object") {
+    const r = fields.routing as Record<string, unknown>
+    if (typeof r.tier === "string" && r.tier.trim()) record.routingTier = r.tier.trim()
+    if (typeof r.decidedBy === "string" && r.decidedBy.trim()) record.routingDecidedBy = r.decidedBy.trim()
+    if (r.usage && typeof r.usage === "object") {
+      const ru = r.usage as Record<string, unknown>
+      const rIn = finiteOrNull(ru.inputTokens) ?? 0
+      const rOut = finiteOrNull(ru.outputTokens) ?? 0
+      if (rIn + rOut > 0) record.routingTokens = rIn + rOut
+    }
+  }
 }
 
 /**
  * Pass-through tap. Enqueues every chunk untouched before inspecting it.
- * When `scanSse` is set, complete `data:` lines containing `x_shipyard` are
- * parsed. On flush (end of body) the call is stamped with endedAt.
+ * For SSE streams, scans complete `data:` lines containing `"x_shipyard"` or `"usage"`.
+ * For non-SSE JSON responses, parses the buffered JSON once on flush.
  */
 function tap(record: ShipyardCallRecord, scanSse: boolean): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder()
   let buffer = ""
 
-  const scanLine = (raw: string) => {
+  const scanSseLine = (raw: string) => {
     const line = raw.trim()
-    if (!line.startsWith("data:") || !line.includes("x_shipyard")) return
+    if (!line.startsWith("data:") || line === "data: [DONE]") return
+    if (!line.includes("x_shipyard") && !line.includes("usage")) return
     try {
       applyFrame(record, JSON.parse(line.slice(5)))
     } catch {
@@ -77,14 +123,17 @@ function tap(record: ShipyardCallRecord, scanSse: boolean): TransformStream<Uint
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       controller.enqueue(chunk)
-      if (!scanSse) return
       try {
-        buffer += decoder.decode(chunk, { stream: true })
-        let newline = buffer.indexOf("\n")
-        while (newline !== -1) {
-          scanLine(buffer.slice(0, newline))
-          buffer = buffer.slice(newline + 1)
-          newline = buffer.indexOf("\n")
+        if (scanSse) {
+          buffer += decoder.decode(chunk, { stream: true })
+          let newline = buffer.indexOf("\n")
+          while (newline !== -1) {
+            scanSseLine(buffer.slice(0, newline))
+            buffer = buffer.slice(newline + 1)
+            newline = buffer.indexOf("\n")
+          }
+        } else if (buffer.length < 256_000) {
+          buffer += decoder.decode(chunk, { stream: true })
         }
       } catch {
         buffer = ""
@@ -92,10 +141,13 @@ function tap(record: ShipyardCallRecord, scanSse: boolean): TransformStream<Uint
     },
     flush() {
       record.endedAt = new Date().toISOString()
-      if (!scanSse) return
       try {
         buffer += decoder.decode()
-        if (buffer) scanLine(buffer)
+        if (scanSse) {
+          if (buffer) scanSseLine(buffer)
+        } else if (buffer.trim().startsWith("{")) {
+          applyFrame(record, JSON.parse(buffer))
+        }
       } catch {
         // ignore
       }
@@ -125,6 +177,13 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
       costUsd: null,
       billed: null,
       outcome: null,
+      inputTokens: null,
+      outputTokens: null,
+      cachedInputTokens: null,
+      routingTier: null,
+      routingDecidedBy: null,
+      routingTokens: null,
+      failover: false,
     }
     capture.calls.push(record)
 
@@ -132,27 +191,47 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
     if (init && typeof init.body === "string" && (init.method ?? "POST").toUpperCase() === "POST") {
       try {
         const bodyObj = JSON.parse(init.body) as Record<string, unknown>
-        if (bodyObj && typeof bodyObj === "object" && bodyObj.model === "auto" && !("shipyard" in bodyObj)) {
-          const rawProviders = (process.env.DOCK_SHIPYARD_PROVIDERS ?? "").trim()
-          const reqHeaders = new Headers(init.headers)
-          const isWorkerRun = reqHeaders.get("x-dock-run") === "worker"
-          const hasTools = Array.isArray(bodyObj.tools) && bodyObj.tools.length > 0
-          const providers = rawProviders
-            ? rawProviders.split(",").map((s) => s.trim()).filter(Boolean)
-            : hasTools || isWorkerRun
-              ? ["hopscotch", "anthropic", "openai", "nous", "openrouter"]
-              : undefined
-          const rawMaxTier = (process.env.DOCK_MAX_TIER ?? "").trim().toLowerCase()
-          const max_tier =
-            rawMaxTier === "economy" || rawMaxTier === "standard" || rawMaxTier === "frontier"
-              ? rawMaxTier
-              : undefined
-          bodyObj.shipyard = {
-            attempt_timeout_ms: 40_000,
-            ...(providers && providers.length > 0 ? { providers } : {}),
-            ...(max_tier ? { max_tier } : {}),
+        if (bodyObj && typeof bodyObj === "object") {
+          let mutated = false
+
+          // Request OpenAI-format usage chunks on streamed completions so prompt/completion/cached tokens arrive.
+          if (bodyObj.stream === true) {
+            const existingStreamOpts =
+              bodyObj.stream_options && typeof bodyObj.stream_options === "object"
+                ? (bodyObj.stream_options as Record<string, unknown>)
+                : {}
+            if (existingStreamOpts.include_usage !== true) {
+              bodyObj.stream_options = { ...existingStreamOpts, include_usage: true }
+              mutated = true
+            }
           }
-          nextInit = { ...init, body: JSON.stringify(bodyObj) }
+
+          if (bodyObj.model === "auto" && !("shipyard" in bodyObj)) {
+            const rawProviders = (process.env.DOCK_SHIPYARD_PROVIDERS ?? "").trim()
+            const reqHeaders = new Headers(init.headers)
+            const isWorkerRun = reqHeaders.get("x-dock-run") === "worker"
+            const hasTools = Array.isArray(bodyObj.tools) && bodyObj.tools.length > 0
+            const providers = rawProviders
+              ? rawProviders.split(",").map((s) => s.trim()).filter(Boolean)
+              : hasTools || isWorkerRun
+                ? ["hopscotch", "anthropic", "openai", "nous", "openrouter"]
+                : undefined
+            const rawMaxTier = (process.env.DOCK_MAX_TIER ?? "").trim().toLowerCase()
+            const max_tier =
+              rawMaxTier === "economy" || rawMaxTier === "standard" || rawMaxTier === "frontier"
+                ? rawMaxTier
+                : undefined
+            bodyObj.shipyard = {
+              attempt_timeout_ms: 40_000,
+              ...(providers && providers.length > 0 ? { providers } : {}),
+              ...(max_tier ? { max_tier } : {}),
+            }
+            mutated = true
+          }
+
+          if (mutated) {
+            nextInit = { ...init, body: JSON.stringify(bodyObj) }
+          }
         }
       } catch {
         // Non-JSON body: pass through unchanged.
@@ -174,7 +253,14 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
       return res
     }
 
-    const isSse = (res.headers.get("content-type") ?? "").includes("text/event-stream")
+    const contentType = res.headers.get("content-type") ?? ""
+    const isSse = contentType.includes("text/event-stream")
+    const isJson = contentType.includes("application/json")
+    if (!isSse && !isJson) {
+      record.endedAt = new Date().toISOString()
+      return res
+    }
+
     try {
       const body = res.body.pipeThrough(tap(record, isSse))
       return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })

@@ -57,9 +57,21 @@ export interface SwarmBriefView {
   runs: SwarmRunView[]
 }
 
+export interface SwarmEconomicsView {
+  measuredCalls: number
+  totalTokens: number | null
+  cacheReadShare: number | null
+  coordinationShare: number | null
+  failoverCount: number
+  infraRetries: number
+  agentFailures: number
+  budgetStops: number
+}
+
 export type HydratedSwarmBrief = SwarmBriefView & {
   synthesis?: ChiefSynthesisEnvelope | null
   sharePath?: string | null
+  economics?: SwarmEconomicsView | null
 }
 
 export interface SwarmGetResponse {
@@ -1742,6 +1754,37 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                   >
                     {activeBrief.goal}
                   </h2>
+
+                  {activeBrief.economics && activeBrief.economics.totalTokens !== null && (
+                    <div
+                      className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums"
+                      style={{ color: "#6b6b73" }}
+                    >
+                      <span>{activeBrief.economics.totalTokens.toLocaleString()} tokens</span>
+                      {activeBrief.economics.coordinationShare !== null && (
+                        <span>
+                          · {Math.round(activeBrief.economics.coordinationShare * 100)}% coordination
+                        </span>
+                      )}
+                      {activeBrief.economics.cacheReadShare !== null && (
+                        <span>
+                          · {Math.round(activeBrief.economics.cacheReadShare * 100)}% cache read
+                        </span>
+                      )}
+                      {activeBrief.economics.failoverCount > 0 && (
+                        <span>
+                          · {activeBrief.economics.failoverCount} gateway failover
+                          {activeBrief.economics.failoverCount === 1 ? "" : "s"}
+                        </span>
+                      )}
+                      {activeBrief.economics.infraRetries > 0 && (
+                        <span>
+                          · {activeBrief.economics.infraRetries} transient retr
+                          {activeBrief.economics.infraRetries === 1 ? "y" : "ies"}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {activeBrief.error && (
                     <p

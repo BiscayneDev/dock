@@ -151,6 +151,31 @@ export default async function PublicSwarmReceiptPage({
               {receipt.goal}
             </h1>
 
+            {receipt.economics.totalTokens !== null && (
+              <div
+                className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums"
+                style={{ color: "#6b6b73" }}
+              >
+                <span>{receipt.economics.totalTokens.toLocaleString()} tokens</span>
+                {receipt.economics.coordinationShare !== null && (
+                  <span>
+                    · {Math.round(receipt.economics.coordinationShare * 100)}% coordination
+                  </span>
+                )}
+                {receipt.economics.cacheReadShare !== null && (
+                  <span>
+                    · {Math.round(receipt.economics.cacheReadShare * 100)}% cache read
+                  </span>
+                )}
+                {receipt.economics.failoverCount > 0 && (
+                  <span>
+                    · {receipt.economics.failoverCount} gateway failover
+                    {receipt.economics.failoverCount === 1 ? "" : "s"}
+                  </span>
+                )}
+              </div>
+            )}
+
             {/* Chief Synthesis */}
             {(receipt.synthesis?.headline || receipt.outputSummary) && (
               <div
