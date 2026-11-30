@@ -104,6 +104,8 @@ export interface WorkerToolsContext {
   buoyMaxSpendCents?: number
   githubEnabled?: boolean
   githubToken?: string | null
+  allowGithubEnvFallback?: boolean
+  defaultGithubRepo?: string | null
 }
 
 async function readResponseBounded(res: Response, maxBytes = MAX_FETCH_BYTES): Promise<string> {
@@ -563,7 +565,15 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
     }),
   }
 
-  const ghToken = (ctx.githubToken ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "").trim()
+  const allowGhEnv = ctx.allowGithubEnvFallback ?? ctx.githubToken === undefined
+  const ghToken = (
+    typeof ctx.githubToken === "string" && ctx.githubToken.trim()
+      ? ctx.githubToken
+      : allowGhEnv
+        ? (process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "")
+        : ""
+  ).trim()
+  const fallbackRepo = typeof ctx.defaultGithubRepo === "string" && ctx.defaultGithubRepo.trim() ? ctx.defaultGithubRepo.trim() : ""
 
   async function ghApiGet<T>(apiPath: string): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
     const headers: Record<string, string> = {
@@ -655,7 +665,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         if (!isToolAllowed("github_list_files")) {
           return { ok: false, error: "Tool github_list_files is not permitted in this run mode." }
         }
-        const repoCheck = validateRepoSlug(repo)
+        const repoCheck = validateRepoSlug(repo || fallbackRepo)
         if (!repoCheck.ok) return { ok: false, error: repoCheck.error }
 
         try {
@@ -717,7 +727,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         if (!isToolAllowed("github_read_file")) {
           return { ok: false, error: "Tool github_read_file is not permitted in this run mode." }
         }
-        const repoCheck = validateRepoSlug(repo)
+        const repoCheck = validateRepoSlug(repo || fallbackRepo)
         if (!repoCheck.ok) return { ok: false, error: repoCheck.error }
         const pathCheck = validateRepoFilePath(path)
         if (!pathCheck.ok) return { ok: false, error: pathCheck.error }
@@ -862,7 +872,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         if (!isToolAllowed("propose_github_pr")) {
           return { staged: false, error: "Tool propose_github_pr is not permitted in this run mode." }
         }
-        const repoCheck = validateRepoSlug(input?.repo)
+        const repoCheck = validateRepoSlug(input?.repo || fallbackRepo)
         if (!repoCheck.ok) return { staged: false, error: repoCheck.error }
         if (!Array.isArray(input.files) || input.files.length === 0 || input.files.length > 8) {
           return { staged: false, error: "files must contain 1 to 8 proposed file entries" }

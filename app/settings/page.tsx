@@ -7,6 +7,7 @@ import DevicesSection from "@/components/settings/DevicesSection"
 import InvitesSection from "@/components/settings/InvitesSection"
 import ConnectDinghyCard from "@/components/settings/ConnectDinghyCard"
 import ShipyardConnectCard from "@/components/settings/ShipyardConnectCard"
+import GitHubConnectCard from "@/components/settings/GitHubConnectCard"
 import ListenersPanel from "@/components/settings/ListenersPanel"
 
 type SettingsTab = "connections" | "billing" | "automation" | "workspace"
@@ -521,6 +522,7 @@ function SettingsInner() {
         <div className="space-y-8 pt-1">
           <ShipyardConnectCard />
           <ConnectDinghyCard />
+          <GitHubConnectCard />
         </div>
       )}
 

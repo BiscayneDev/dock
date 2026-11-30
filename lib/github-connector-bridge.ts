@@ -102,6 +102,7 @@ export interface BridgeWebhookConfig {
   webhookFetchImpl?: typeof fetch
   githubFetchImpl?: typeof fetch
   githubToken?: string | null
+  allowGithubEnvFallback?: boolean
   now?: () => number
 }
 
@@ -277,6 +278,7 @@ export async function decideGithubConnectorApproval(
   try {
     executed = await executeApprovedGithubProposal(found.proposal, {
       token: cfg.githubToken,
+      allowEnvFallback: cfg.allowGithubEnvFallback,
       fetchImpl: cfg.githubFetchImpl,
     })
   } catch (err) {

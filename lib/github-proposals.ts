@@ -405,12 +405,19 @@ async function ghJson<T>(
 
 export async function executeApprovedGithubProposal(
   proposal: GithubProposal,
-  opts: { token?: string | null; fetchImpl?: typeof fetch } = {},
+  opts: { token?: string | null; allowEnvFallback?: boolean; fetchImpl?: typeof fetch } = {},
 ): Promise<ExecutedGithubArtifact> {
-  const token = (opts.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "").trim()
+  const allowEnv = opts.allowEnvFallback ?? opts.token === undefined
+  const rawToken =
+    typeof opts.token === "string" && opts.token.trim()
+      ? opts.token
+      : allowEnv
+        ? (process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "")
+        : ""
+  const token = rawToken.trim()
   if (!token) {
     throw new Error(
-      "GITHUB_TOKEN is not configured on this workspace. Add a repo-scoped GitHub token to execute approved GitHub actions.",
+      "GitHub is not connected on this workspace. Connect a repo-scoped GitHub token in Settings -> Connections to execute approved GitHub actions.",
     )
   }
   const fetchFn = opts.fetchImpl ?? fetch

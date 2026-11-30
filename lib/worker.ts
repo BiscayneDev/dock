@@ -49,6 +49,7 @@ import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
 import { stageGithubProposalDecision } from "@/lib/github-proposals-server"
+import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
 import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
 import { CHIEF_EXECUTIVE_TOOLS_PROMPT } from "@/lib/chief-chat-tools-pure"
 import type { RunStatus, RunTarget } from "@/lib/task-runs"
@@ -395,11 +396,18 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   }
   // Plan mode also asks for a machine-readable plan graph the review card can parse.
   const graphInstruction = isPlan ? PLAN_GRAPH_INSTRUCTION : null
+  const ghRuntime = await resolveWorkspaceGithubRuntimeConfig(admin, {
+    workspaceId: run.workspaceId,
+    ownerId: run.ownerId,
+  })
   const systemParts = [
     system,
     isChiefRun ? CHIEF_EXECUTIVE_TOOLS_PROMPT : null,
     modeInstruction,
     graphInstruction,
+    ghRuntime.defaultRepo
+      ? `WORKSPACE DEFAULT GITHUB REPOSITORY: ${ghRuntime.defaultRepo} (use github_list_files / github_read_file on this repo when inspecting code unless another repo is named).`
+      : null,
   ]
   if (skillBlock) systemParts.push(`SKILLS RELEVANT TO THIS RUN (descriptions only):\n${skillBlock}`)
 
@@ -418,6 +426,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     agentKey: run.agentKey,
     mode,
     githubEnabled: true,
+    githubToken: ghRuntime.token,
+    allowGithubEnvFallback: false,
+    defaultGithubRepo: ghRuntime.defaultRepo,
     buoyEnabled: true,
     buoyMaxSpendCents: Math.max(0, (run.budgetCents ?? 25) - (run.spentCents ?? 0)),
     onDeliverable: (d) => {

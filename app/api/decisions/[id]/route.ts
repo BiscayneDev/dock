@@ -20,6 +20,7 @@ import {
   rollbackDecisionRowToPending,
   type ExecutedGithubArtifact,
 } from "@/lib/github-proposals-server"
+import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
 import { getDecision, insertVerdict, updateDecision } from "../store"
 
 export const dynamic = "force-dynamic"
@@ -166,7 +167,15 @@ export async function PATCH(request: Request, context: Context) {
         )
       }
       try {
-        executedGithub = await executeApprovedGithubProposal(githubFound.proposal)
+        const ghCfg = await resolveWorkspaceGithubRuntimeConfig(adminClient(), {
+          workspaceId: decision.workspaceId,
+          ownerId: decision.ownerId,
+          isOwnerHint: Boolean(ctx.isOwner),
+        })
+        executedGithub = await executeApprovedGithubProposal(githubFound.proposal, {
+          token: ghCfg.token,
+          allowEnvFallback: false,
+        })
         await recordExecutedGithubArtifact({
           admin: adminClient(),
           runId,

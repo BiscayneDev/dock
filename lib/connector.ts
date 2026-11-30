@@ -11,6 +11,7 @@ import { adminClient, DEFAULT_CHIEF_NAME } from "@/lib/tenancy"
 import { parseGithubConnectorAction } from "@/lib/github-proposals"
 import { decideGithubConnectorApproval } from "@/lib/github-connector-bridge"
 import { supabaseGithubConnectorAdapter } from "@/lib/github-proposals-server"
+import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
 import {
   CONNECTOR_PAIRING_TTL_MS,
   approvalDetailsHash,
@@ -329,22 +330,33 @@ export async function decideConnectorApproval(
 
   // Staged GitHub Issue/PR proposals bridged from `public.decisions`
   if (parseGithubConnectorAction(a.action)) {
-    const out = await decideGithubConnectorApproval(supabaseGithubConnectorAdapter(admin), {
-      approval: {
-        id: a.id,
-        workspaceId: a.workspace_id,
-        ownerId: a.owner_id,
-        connectionId: a.connection_id,
-        runId: a.run_id,
-        action: a.action,
-        label: a.label,
-        detailsHash: a.details_hash,
-        status: a.status,
-        expiresAt: a.expires_at,
-      },
-      decision,
-      expectedDetailsHash: expected,
+    const ghCfg = await resolveWorkspaceGithubRuntimeConfig(admin, {
+      workspaceId: a.workspace_id,
+      ownerId: a.owner_id,
     })
+    const out = await decideGithubConnectorApproval(
+      supabaseGithubConnectorAdapter(admin),
+      {
+        approval: {
+          id: a.id,
+          workspaceId: a.workspace_id,
+          ownerId: a.owner_id,
+          connectionId: a.connection_id,
+          runId: a.run_id,
+          action: a.action,
+          label: a.label,
+          detailsHash: a.details_hash,
+          status: a.status,
+          expiresAt: a.expires_at,
+        },
+        decision,
+        expectedDetailsHash: expected,
+      },
+      {
+        githubToken: ghCfg.token,
+        allowGithubEnvFallback: false,
+      },
+    )
     return { status: out.status, body: out.body, resumedRunId: null }
   }
 
