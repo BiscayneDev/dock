@@ -35,7 +35,7 @@ export async function GET(request: Request) {
   // Non-owner workspaces read strictly their own Supabase workspace & chief metadata, never owner data/setup.json.
   if (ctx && !ctx.isOwner) {
     const [{ data: ws }, { data: chief }] = await Promise.all([
-      ctx.supabase.from("workspaces").select("name").eq("id", ctx.workspaceId).maybeSingle(),
+      ctx.supabase.from("workspaces").select("building").eq("id", ctx.workspaceId).maybeSingle(),
       ctx.supabase
         .from("agents")
         .select("display_name")
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
         .limit(1)
         .maybeSingle(),
     ])
-    const companyName = typeof ws?.name === "string" && ws.name.trim() ? ws.name.trim() : undefined
+    const companyName = typeof ws?.building === "string" && ws.building.trim() ? ws.building.trim() : undefined
     const assistantName =
       typeof chief?.display_name === "string" && chief.display_name.trim()
         ? chief.display_name.trim()

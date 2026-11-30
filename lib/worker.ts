@@ -3,7 +3,7 @@ import { createOpenAI } from "@ai-sdk/openai"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildModel, collectRunTelemetry, resolveModel, type ResolvedModel } from "@/lib/inference"
 import { createCapturingFetch, createShipyardCapture } from "@/lib/inference/shipyard-capture"
-import { chiefKey, recordRunOutcome } from "@/lib/briefs-store"
+import { chiefKey, createBriefs, loadRoster, recordRunOutcome } from "@/lib/briefs-store"
 import { captureApprovalPreview } from "@/lib/approval-preview"
 import {
   approvalRouteFields,
@@ -49,6 +49,9 @@ import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
 import { stageGithubProposalDecision } from "@/lib/github-proposals-server"
+import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
+import { CHIEF_EXECUTIVE_TOOLS_PROMPT } from "@/lib/chief-chat-tools-pure"
+import type { RunStatus, RunTarget } from "@/lib/task-runs"
 import {
   buildRepeatedFailureFlagPayload,
   checkMidRunBudget,
@@ -369,7 +372,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   }
   const effectivePrompt = snapshot ? continuationPrompt(prompt, snapshot) : prompt
 
-  const system = run.agentKey === (await chiefKey(admin, run.workspaceId)) ? await chiefPromptFor(admin, run) : null
+  const resolvedChiefKey = await chiefKey(admin, run.workspaceId)
+  const isChiefRun = run.agentKey === resolvedChiefKey
+  const system = isChiefRun ? await chiefPromptFor(admin, run) : null
 
   // Kanban state gates permissions: plan mode forbids file/command tools in the system prompt and
   // marks the output as a plan (enrichment), never a finished deliverable. Explore mode is
@@ -390,7 +395,12 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   }
   // Plan mode also asks for a machine-readable plan graph the review card can parse.
   const graphInstruction = isPlan ? PLAN_GRAPH_INSTRUCTION : null
-  const systemParts = [system, modeInstruction, graphInstruction]
+  const systemParts = [
+    system,
+    isChiefRun ? CHIEF_EXECUTIVE_TOOLS_PROMPT : null,
+    modeInstruction,
+    graphInstruction,
+  ]
   if (skillBlock) systemParts.push(`SKILLS RELEVANT TO THIS RUN (descriptions only):\n${skillBlock}`)
 
   const deliverables: Array<{ title: string; markdown: string }> = []
@@ -412,6 +422,64 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     },
     callFlagKnowledge: callFlagKnowledgeTool,
     stageGithubProposal: stageGithubProposalDecision,
+    ...(isChiefRun
+      ? {
+          inspectWorkspace: async ({ admin: db, workspaceId }) => {
+            const [{ data: briefRows }, { count: pendingApprovals }] = await Promise.all([
+              db
+                .from("project_briefs")
+                .select("id, goal, state, budget_cents, output_summary, updated_at")
+                .eq("workspace_id", workspaceId)
+                .order("updated_at", { ascending: false })
+                .limit(8),
+              db
+                .from("decisions")
+                .select("id", { count: "exact", head: true })
+                .eq("workspace_id", workspaceId)
+                .eq("status", "pending"),
+            ])
+            return {
+              ok: true,
+              pendingInboxApprovals: pendingApprovals ?? 0,
+              recentBriefs: ((briefRows ?? []) as Array<Record<string, unknown>>).map((b) => ({
+                id: String(b.id ?? ""),
+                goal: String(b.goal ?? ""),
+                state: String(b.state ?? ""),
+                budgetCents: Number(b.budget_cents ?? 0),
+                outputSummary: String(b.output_summary ?? "").slice(0, 220),
+              })),
+            }
+          },
+          stageSwarmBrief: async ({ admin: db, workspaceId, ownerId, goal, context, budgetCents }) => {
+            const roster = await loadRoster(db, workspaceId).catch(() => [])
+            const proposal = composeLaunchSwarmBrief({
+              goal,
+              story: context,
+              budgetCents,
+              roster: roster.map((r) => ({ key: r.key, displayName: r.displayName, isChief: r.isChief })),
+            })
+            if (!proposal) throw new Error("Could not compose swarm brief")
+            const created = await createBriefs(
+              db,
+              { workspaceId, ownerId },
+              {
+                projectId: run.projectId,
+                conversationId: null,
+                proposals: [proposal],
+                defaultAgentKey: resolvedChiefKey,
+              },
+            )
+            const brief = created[0]
+            if (!brief) throw new Error("Could not persist swarm brief")
+            return {
+              briefId: brief.id,
+              goal: brief.goal,
+              budgetCents: brief.budgetCents,
+              specialists: proposal.assignments.map((a) => a.agentKey),
+            }
+          },
+        }
+      : {}),
     recordEvent: (kind, data) => addEvent(admin, run.id, kind, data),
   })
   const hasTools = Object.keys(tools).length > 0
@@ -899,4 +967,90 @@ export async function runTick(admin: SupabaseClient, opts: TickOptions): Promise
     }
   }
   return summary
+}
+
+/**
+ * Atomically claims and executes one specific queued cloud run by ID (used by Dinghy connector
+ * `after()` dispatch so iMessage `@Chief` turns complete immediately and fire their webhook
+ * without waiting for the periodic worker cron).
+ */
+export async function executeQueuedRunById(admin: SupabaseClient, runId: string): Promise<string> {
+  const { data: existing, error: findErr } = await admin
+    .from("task_runs")
+    .select("id, attempts, started_at, target, status")
+    .eq("id", runId)
+    .maybeSingle()
+  if (findErr || !existing) return "not_found"
+  const candidate = existing as Record<string, unknown>
+  if (candidate.status !== "queued" || candidate.target !== "cloud") {
+    return "not_queued_cloud"
+  }
+
+  const workerId = `connector-${process.env.VERCEL_DEPLOYMENT_ID ?? "local"}-${process.pid}-${Date.now()}`.slice(
+    0,
+    200,
+  )
+  const nowIso = new Date().toISOString()
+  const leaseUntilIso = new Date(Date.now() + DEFAULT_LEASE_SECONDS * 1000).toISOString()
+  const prevAttempts = typeof candidate.attempts === "number" ? candidate.attempts : 0
+  const prevStartedAt = (candidate.started_at as string | null) ?? null
+
+  const { data: leased, error: leaseErr } = await admin
+    .from("task_runs")
+    .update({
+      status: "leased",
+      lease_owner: workerId,
+      lease_until: leaseUntilIso,
+      attempts: prevAttempts + 1,
+      started_at: prevStartedAt ?? nowIso,
+      updated_at: nowIso,
+    })
+    .eq("id", runId)
+    .eq("status", "queued")
+    .eq("target", "cloud")
+    .select("*")
+    .maybeSingle()
+
+  if (leaseErr || !leased) return "already_claimed"
+  const r = leased as Record<string, unknown>
+  const run: TaskRun = {
+    id: r.id as string,
+    workspaceId: r.workspace_id as string,
+    ownerId: r.owner_id as string,
+    projectId: (r.project_id as string | null) ?? null,
+    agentId: (r.agent_id as string | null) ?? null,
+    agentKey: r.agent_key as string,
+    target: r.target as RunTarget,
+    status: r.status as RunStatus,
+    payload: (r.payload as Record<string, unknown>) ?? {},
+    model: (r.model as string | null) ?? null,
+    budgetCents: r.budget_cents as number,
+    spentCents: r.spent_cents as number,
+    leaseOwner: (r.lease_owner as string | null) ?? null,
+    leaseUntil: (r.lease_until as string | null) ?? null,
+    attempts: r.attempts as number,
+    maxAttempts: r.max_attempts as number,
+    output: (r.output as string | null) ?? null,
+    error: (r.error as string | null) ?? null,
+    createdAt: r.created_at as string,
+    updatedAt: r.updated_at as string,
+    startedAt: (r.started_at as string | null) ?? null,
+    finishedAt: (r.finished_at as string | null) ?? null,
+    actorKind: (r.actor_kind as TaskRun["actorKind"]) ?? "connector",
+    actingAs: (r.acting_as as string | null) ?? null,
+    actorRef: (r.actor_ref as string | null) ?? null,
+  }
+
+  await addEvent(admin, run.id, "leased", { worker: workerId, attempt: run.attempts }).catch(() => null)
+  try {
+    return await processRun(admin, run, {
+      workerId,
+      maxRuns: 1,
+      deadlineMs: Date.now() + 240_000,
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "worker error"
+    await complete(admin, run.id, workerId, { status: "failed", error: msg.slice(0, 1000) }).catch(() => null)
+    return `error:${msg.slice(0, 200)}`
+  }
 }

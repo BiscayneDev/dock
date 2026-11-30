@@ -43,14 +43,15 @@ export function formatAmount(cents: number | null): string | null {
 
 /** Named chief for the chief runtime key; other agents use their key. Used as the agent_name Dinghy shows. */
 async function agentDisplayName(admin: SupabaseClient, workspaceId: string, agentKey: string): Promise<string> {
-  if (agentKey !== CHIEF_RUNTIME_KEY) return agentKey
   const { data } = await admin
     .from("agents")
-    .select("display_name")
+    .select("display_name, runtime_agent")
     .eq("workspace_id", workspaceId)
     .eq("kind", "chief_of_staff")
     .maybeSingle()
-  return ((data as { display_name?: string } | null)?.display_name ?? DEFAULT_CHIEF_NAME).slice(0, 40)
+  const row = data as { display_name?: string; runtime_agent?: string } | null
+  if (agentKey !== CHIEF_RUNTIME_KEY && agentKey !== row?.runtime_agent) return agentKey
+  return (row?.display_name ?? DEFAULT_CHIEF_NAME).slice(0, 40)
 }
 
 /**

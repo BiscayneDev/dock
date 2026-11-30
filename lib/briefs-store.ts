@@ -375,6 +375,7 @@ export async function approveBrief(
           model,
           budgetCents: share,
           briefId: current.id,
+          mode: "build",
           explore: await resolveAgentExplore(agentKey),
         }),
       )

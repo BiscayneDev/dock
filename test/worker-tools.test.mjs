@@ -435,3 +435,40 @@ test("flag_knowledge and write_deliverable persist structured artifacts in build
   assert.equal(recordedEvents[0].kind, EVENT.deliverable)
   assert.equal(recordedEvents[0].data.title, "Competitive Brief")
 })
+
+test("Chief worker run exposes stage_swarm_brief and inspect_workspace in build mode ($0.00 proposed invariant)", async () => {
+  let stagedParams = null
+  const chiefTools = buildWorkerTools({
+    admin: fakeAdmin,
+    workspaceId: "ws-chief",
+    ownerId: "user-chief",
+    runId: "run-chief",
+    agentKey: "chief",
+    mode: "build",
+    inspectWorkspace: async () => ({ ok: true, pendingInboxApprovals: 2, recentBriefs: [] }),
+    stageSwarmBrief: async (params) => {
+      stagedParams = params
+      return {
+        briefId: "brief-123",
+        goal: params.goal,
+        budgetCents: params.budgetCents,
+        specialists: ["scout", "builder", "deal-flow", "baron"],
+      }
+    },
+  })
+  assert.ok("inspect_workspace" in chiefTools)
+  assert.ok("stage_swarm_brief" in chiefTools)
+
+  const inspectRes = await chiefTools.inspect_workspace.execute({}, /** @type {any} */ ({}))
+  assert.equal(inspectRes.pendingInboxApprovals, 2)
+
+  const stageRes = await chiefTools.stage_swarm_brief.execute(
+    { goal: "Research Solana USDC x402 channels from Dinghy iMessage", budgetCents: 40 },
+    /** @type {any} */ ({}),
+  )
+  assert.equal(stageRes.ok, true)
+  assert.equal(stageRes.state, "proposed")
+  assert.equal(stageRes.spentCents, 0)
+  assert.equal(stageRes.briefId, "brief-123")
+  assert.equal(stagedParams.budgetCents, 40)
+})

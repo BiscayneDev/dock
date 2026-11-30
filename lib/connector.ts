@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { decideApproval, enqueueRun } from "@/lib/queue"
+import { chiefKey } from "@/lib/briefs-store"
 import { resolveModelRef } from "@/lib/inference"
+import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
+import { routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
 import { EVENT } from "@/lib/task-runs"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 import { resolveAgentExplore } from "@/lib/agent-flags"
@@ -33,10 +36,35 @@ const DEDUPE_CONSTRAINT = "task_runs_connector_dedupe"
 export interface ApiResult {
   status: number
   body: Record<string, unknown>
+  resumedRunId?: string | null
 }
 
 function fail(status: number, error: string): ApiResult {
   return { status, body: { error } }
+}
+
+/**
+ * Resolves the model reference for a connector run: explicit `AGENT_MODEL*` env first, then
+ * `SHIPYARD_AUTO_MODEL` (`shipyard/auto`) whenever Shipyard Inference is configured globally or
+ * via the workspace's Shipyard Connect key.
+ */
+export async function resolveConnectorModelRef(
+  admin: SupabaseClient,
+  workspaceId: string,
+  agentKey: string,
+): Promise<string | null> {
+  const configured = resolveModelRef(agentKey)
+  const isTinyLocalDev = Boolean(configured && /^ollama\/.*:3b/i.test(configured))
+  if (configured && !isTinyLocalDev) return configured
+
+  if (process.env.SHIPYARD_INFERENCE_URL?.trim() || process.env.SHIPYARD_INFERENCE_API_KEY?.trim()) {
+    return SHIPYARD_AUTO_MODEL
+  }
+  const rk = await routeKeyForWorkspace(admin, workspaceId).catch(() => null)
+  if (rk && "key" in rk && typeof rk.key === "string" && rk.key.trim()) {
+    return SHIPYARD_AUTO_MODEL
+  }
+  return configured ?? null
 }
 
 /** Owner setup view: is a connection live for this workspace. Token material is never returned. */
@@ -132,7 +160,6 @@ export async function redeemConnectorPairing(
   })
   if (error) throw new Error(`pair: ${error.message}`)
   const rows = (data ?? []) as { connection_id: string; workspace_id: string; owner_id: string }[]
-  // Lost a race with a concurrent redeem: the RPC consumed nothing, so report the code as used.
   if (rows.length === 0) return { ok: false, kind: "used" }
   const row = rows[0]
 
@@ -177,13 +204,14 @@ export async function submitConnectorRun(
   if (!message || message.length > MAX_MESSAGE) return fail(400, `message is required (max ${MAX_MESSAGE} chars)`)
   const clientMessageId = typeof body.client_message_id === "string" ? body.client_message_id.trim() : ""
   if (!clientMessageId || clientMessageId.length > 120) return fail(400, "client_message_id is required (max 120 chars)")
-  const agentKey = typeof body.agent === "string" && body.agent.trim() ? body.agent.trim() : CHIEF_RUNTIME_KEY
+  const defaultChief = (await chiefKey(admin, auth.workspaceId).catch(() => null)) ?? CHIEF_RUNTIME_KEY
+  const agentKey = typeof body.agent === "string" && body.agent.trim() ? body.agent.trim() : defaultChief
   if (!AGENT_KEY.test(agentKey)) return fail(400, "Invalid agent")
 
   const existing = await findConnectorRun(admin, auth.connectionId, clientMessageId)
-  if (existing) return { status: 200, body: { run_id: existing.id, agent_name: await agentName(admin, auth, agentKey) } }
+  if (existing) return { status: 200, body: { run_id: existing.id, agent_name: await agentName(admin, auth, agentKey, defaultChief) } }
 
-  const model = resolveModelRef(agentKey)
+  const model = await resolveConnectorModelRef(admin, auth.workspaceId, agentKey)
   if (!model) return fail(400, "No model configured for this agent")
 
   try {
@@ -198,14 +226,14 @@ export async function submitConnectorRun(
       model,
       budgetCents: DEFAULT_BUDGET_CENTS,
       connector: { connectionId: auth.connectionId, clientMessageId },
+      mode: "build",
       explore: await resolveAgentExplore(agentKey),
     })
-    return { status: 201, body: { run_id: run.id, agent_name: await agentName(admin, auth, agentKey) } }
+    return { status: 201, body: { run_id: run.id, agent_name: await agentName(admin, auth, agentKey, defaultChief) } }
   } catch (err) {
-    // A concurrent send with the same client_message_id won the dedupe index. Return that run.
     if (err instanceof Error && err.message.includes(DEDUPE_CONSTRAINT)) {
       const won = await findConnectorRun(admin, auth.connectionId, clientMessageId)
-      if (won) return { status: 200, body: { run_id: won.id, agent_name: await agentName(admin, auth, agentKey) } }
+      if (won) return { status: 200, body: { run_id: won.id, agent_name: await agentName(admin, auth, agentKey, defaultChief) } }
     }
     throw err
   }
@@ -222,8 +250,13 @@ async function findConnectorRun(admin: SupabaseClient, connectionId: string, cli
   return (data as { id: string } | null) ?? null
 }
 
-async function agentName(admin: SupabaseClient, auth: { workspaceId: string }, agentKey: string): Promise<string> {
-  if (agentKey !== CHIEF_RUNTIME_KEY) return agentKey
+async function agentName(
+  admin: SupabaseClient,
+  auth: { workspaceId: string },
+  agentKey: string,
+  resolvedChiefKey = CHIEF_RUNTIME_KEY,
+): Promise<string> {
+  if (agentKey !== CHIEF_RUNTIME_KEY && agentKey !== resolvedChiefKey) return agentKey
   const { data } = await admin
     .from("agents")
     .select("display_name")
@@ -307,5 +340,9 @@ export async function decideConnectorApproval(
     .update({ status, decided_at: new Date().toISOString() })
     .eq("id", a.id)
     .eq("status", "pending")
-  return { status: 200, body: { status } }
+  return {
+    status: 200,
+    body: { status },
+    resumedRunId: decision === "approve" ? a.run_id : null,
+  }
 }

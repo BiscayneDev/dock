@@ -1,8 +1,10 @@
-import { NextResponse } from "next/server"
+import { after, NextResponse } from "next/server"
 import { adminClient } from "@/lib/tenancy"
 import { authenticateConnector, decideConnectorApproval } from "@/lib/connector"
+import { executeQueuedRunById } from "@/lib/worker"
 
 export const dynamic = "force-dynamic"
+export const maxDuration = 300
 
 interface Context {
   params: Promise<{ id: string }>
@@ -24,6 +26,14 @@ export async function POST(request: Request, context: Context) {
   }
   try {
     const out = await decideConnectorApproval(adminClient(), auth, id.toLowerCase(), body)
+    if (out.status === 200 && out.resumedRunId) {
+      const runId = out.resumedRunId
+      try {
+        after(() => executeQueuedRunById(adminClient(), runId).catch(() => null))
+      } catch {
+        void executeQueuedRunById(adminClient(), runId).catch(() => null)
+      }
+    }
     return NextResponse.json(out.body, { status: out.status })
   } catch {
     return NextResponse.json({ error: "Decision failed" }, { status: 500 })

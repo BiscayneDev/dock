@@ -17,15 +17,17 @@ const TOOLS = [
   "write_deliverable",
   "propose_github_issue",
   "propose_github_pr",
+  "inspect_workspace",
+  "stage_swarm_brief",
 ];
 
 test("plan mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("plan").map(p => [p.tool, p]));
   assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
-  for (const t of ["read", "grep", "glob", "webfetch", "web_search"]) {
+  for (const t of ["read", "grep", "glob", "webfetch", "web_search", "inspect_workspace"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
-  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr"]) {
+  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "stage_swarm_brief"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
@@ -45,7 +47,7 @@ test("explore mode permissions", () => {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
-  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr"]) {
+  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "inspect_workspace", "stage_swarm_brief"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false }, t);
   }
 });

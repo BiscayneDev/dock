@@ -24,6 +24,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     write_deliverable: [false, false],
     propose_github_issue: [false, false],
     propose_github_pr: [false, false],
+    inspect_workspace: [true, false],
+    stage_swarm_brief: [false, false],
   },
   build: {
     read: [true, false],
@@ -45,6 +47,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     // never touch GitHub until a human approves the exact hash on /inbox.
     propose_github_issue: [true, false],
     propose_github_pr: [true, false],
+    inspect_workspace: [true, false],
+    stage_swarm_brief: [true, false],
   },
   explore: {
     read: [true, false],
@@ -61,6 +65,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     write_deliverable: [false, false],
     propose_github_issue: [false, false],
     propose_github_pr: [false, false],
+    inspect_workspace: [false, false],
+    stage_swarm_brief: [false, false],
   },
 };
 

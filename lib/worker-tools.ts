@@ -14,6 +14,10 @@ import {
   validateGithubPrProposal,
   type GithubProposal,
 } from "./github-proposals.ts"
+import {
+  clampChiefSwarmBudgetCents,
+  normalizeChiefSwarmGoal,
+} from "./chief-chat-tools-pure.ts"
 
 const DUCKDUCKGO_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 const WORKER_USER_AGENT = "Mozilla/5.0 (compatible; DockBot/1.0)"
@@ -42,6 +46,20 @@ export type StageGithubProposalCaller = (params: {
   proposal: GithubProposal
 }) => Promise<{ decisionId: string; artifactRef: string; artifactHash: string }>
 
+export type StageSwarmBriefCaller = (params: {
+  admin: SupabaseClient
+  workspaceId: string
+  ownerId: string
+  goal: string
+  context: string | null
+  budgetCents: number
+}) => Promise<{ briefId: string; goal: string; budgetCents: number; specialists: string[] }>
+
+export type InspectWorkspaceCaller = (params: {
+  admin: SupabaseClient
+  workspaceId: string
+}) => Promise<Record<string, unknown>>
+
 export interface WorkerToolsContext {
   admin: SupabaseClient
   workspaceId: string
@@ -52,6 +70,8 @@ export interface WorkerToolsContext {
   onDeliverable?: (d: DeliverableRecord) => void
   callFlagKnowledge?: FlagKnowledgeCaller
   stageGithubProposal?: StageGithubProposalCaller
+  stageSwarmBrief?: StageSwarmBriefCaller
+  inspectWorkspace?: InspectWorkspaceCaller
   deny?: readonly string[]
   ask?: readonly string[]
   allow?: readonly string[]
@@ -631,6 +651,73 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
           }
         } catch (err) {
           return { staged: false, error: err instanceof Error ? err.message : "stage_failed" }
+        }
+      },
+    })
+  }
+
+  // Executive Chief tools when Chief runs via connector/worker (`worker.ts` supplies these only for the workspace Chief).
+  if (ctx.inspectWorkspace) {
+    const inspectFn = ctx.inspectWorkspace
+    candidates.inspect_workspace = tool({
+      description:
+        "Inspect the workspace's active/recent Swarm Briefs, pending Inbox approvals, and specialist crew status.",
+      inputSchema: jsonSchema<Record<string, never>>({
+        type: "object",
+        properties: {},
+      }),
+      execute: async () => {
+        if (!isToolAllowed("inspect_workspace")) {
+          return { ok: false, error: "Tool inspect_workspace is not permitted in this run mode." }
+        }
+        try {
+          return await inspectFn({ admin: ctx.admin, workspaceId: ctx.workspaceId })
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : "inspect_failed" }
+        }
+      },
+    })
+  }
+
+  if (ctx.stageSwarmBrief) {
+    const stageBriefFn = ctx.stageSwarmBrief
+    candidates.stage_swarm_brief = tool({
+      description:
+        "Stage a $0.00 proposed 4-specialist Swarm Brief (Researcher, Builder, Growth, Operations) onto Dock /work so the owner can approve & stream it. Never spends money until approved.",
+      inputSchema: jsonSchema<{ goal: string; context?: string; budgetCents?: number }>({
+        type: "object",
+        properties: {
+          goal: { type: "string", description: "Concrete objective for the 4-specialist swarm (8-280 chars)" },
+          context: { type: "string", description: "Optional background constraints or target customer details" },
+          budgetCents: { type: "number", description: "Optional hard cap in cents across all 4 specialists (default 40 = $0.40)" },
+        },
+        required: ["goal"],
+        additionalProperties: false,
+      }),
+      execute: async ({ goal, context, budgetCents }) => {
+        if (!isToolAllowed("stage_swarm_brief")) {
+          return { ok: false, error: "Tool stage_swarm_brief is not permitted in this run mode." }
+        }
+        const goalCheck = normalizeChiefSwarmGoal(goal)
+        if (!goalCheck.ok) return { ok: false, error: goalCheck.error }
+        const capped = clampChiefSwarmBudgetCents(budgetCents)
+        try {
+          const staged = await stageBriefFn({
+            admin: ctx.admin,
+            workspaceId: ctx.workspaceId,
+            ownerId: ctx.ownerId,
+            goal: goalCheck.goal,
+            context: typeof context === "string" && context.trim() ? context.trim() : null,
+            budgetCents: capped,
+          })
+          return {
+            ok: true,
+            state: "proposed",
+            spentCents: 0,
+            ...staged,
+          }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : "stage_brief_failed" }
         }
       },
     })

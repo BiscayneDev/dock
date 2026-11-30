@@ -148,6 +148,8 @@ export interface EnqueueInput {
   conversationId?: string | null
   /** Why this model was used: chosen in the composer, or the agent's default. Shown on the approval card. */
   modelReason?: string | null
+  /** Explicit run mode ("plan" | "build" | "explore"). Overridden to "explore" when `explore: true`. */
+  mode?: "plan" | "build" | "explore"
   /** Resolved from the agent's explore flag by the caller. Forces payload.mode to "explore" (read-only). */
   explore?: boolean
   /** Set when the run came from a Dinghy connector. Used for run dedupe and for the webhook back to Dinghy. */
@@ -178,6 +180,7 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   // Single source of truth for mode at runtime: payload.mode. Explore agents are
   // forced read-only here at enqueue time (overrides any later column mapping).
   if (input.explore) payload.mode = resolveRunMode({ explore: true })
+  else if (input.mode) payload.mode = resolveRunMode({ mode: input.mode })
   if (input.connector) {
     payload.connector = { connection_id: input.connector.connectionId, client_message_id: input.connector.clientMessageId }
   }
