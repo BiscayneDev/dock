@@ -65,7 +65,7 @@ import {
 export const MAX_WORKER_STEPS = 3
 
 const TOOL_DISCIPLINE_INSTRUCTION =
-  "TOOL BUDGET: Run at most 1-2 targeted tool rounds (web_search, webfetch, recall_knowledge) to gather real facts, " +
+  "TOOL BUDGET: Run at most 1-2 targeted tool rounds (web_search, webfetch, memory, buoy_discover, buoy_call) to gather real facts or verified x402 API data, " +
   "then write your complete structured markdown deliverable in your final response (or via write_deliverable). " +
   "Do not spend your final step issuing more searches."
 
@@ -417,6 +417,8 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     runId: run.id,
     agentKey: run.agentKey,
     mode,
+    buoyEnabled: true,
+    buoyMaxSpendCents: Math.max(0, (run.budgetCents ?? 25) - (run.spentCents ?? 0)),
     onDeliverable: (d) => {
       deliverables.push(d)
     },

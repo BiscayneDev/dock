@@ -356,6 +356,23 @@ export function summarizeToolCallLabel(toolName: string, args: unknown): string 
             : "Staging draft PR for Inbox approval",
       )
     }
+    case "buoy_discover": {
+      const slug = typeof record.slug === "string" ? record.slug.trim() : ""
+      const query = typeof record.query === "string" ? record.query.trim() : ""
+      return clipLabel(
+        slug
+          ? `Inspecting Buoy x402 API: ${slug}`
+          : query
+            ? `Searching Buoy x402 catalog: ${query}`
+            : "Searching Buoy x402 catalog",
+      )
+    }
+    case "buoy_call": {
+      const slug = typeof record.slug === "string" ? record.slug.trim() : "api"
+      const method = typeof record.method === "string" ? record.method.trim().toUpperCase() : "GET"
+      const path = typeof record.path === "string" ? record.path.trim() : "/"
+      return clipLabel(`Calling Buoy x402 (${slug}): ${method} ${path}`)
+    }
     default: {
       const safeName = typeof toolName === "string" && toolName.trim() ? toolName.trim() : "tool"
       return clipLabel(`Running ${safeName}`)

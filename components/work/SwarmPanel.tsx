@@ -2126,6 +2126,17 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                                             >
                                               {step.tool}
                                             </span>
+                                            {step.tool.startsWith("buoy_") && (
+                                              <span
+                                                className="shrink-0 rounded border px-1 text-[9.5px] uppercase"
+                                                style={{
+                                                  borderColor: "var(--dock-line-2)",
+                                                  color: "var(--dock-ink)",
+                                                }}
+                                              >
+                                                x402
+                                              </span>
+                                            )}
                                             <span
                                               className="min-w-0 flex-1 truncate"
                                               style={{ color: "#6b6b73" }}

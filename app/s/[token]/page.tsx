@@ -341,7 +341,18 @@ export default async function PublicSwarmReceiptPage({
                             <span style={{ color: "#6b6b73" }}>
                               {String(sIdx + 1).padStart(2, "0")}{" "}
                             </span>
-                            <span style={{ color: "var(--dock-ink, #f4f4f6)" }}>{step.tool}</span>{" "}
+                            <span style={{ color: "var(--dock-ink, #f4f4f6)" }}>{step.tool}</span>
+                            {step.tool.startsWith("buoy_") && (
+                              <span
+                                className="ml-1.5 inline-block rounded border px-1 py-0 text-[9.5px] uppercase"
+                                style={{
+                                  borderColor: "var(--dock-line-2, rgba(255,255,255,0.14))",
+                                  color: "var(--dock-ink, #f4f4f6)",
+                                }}
+                              >
+                                x402
+                              </span>
+                            )}{" "}
                             <span>{step.label}</span>
                           </li>
                         ))}

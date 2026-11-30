@@ -26,6 +26,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     propose_github_pr: [false, false],
     inspect_workspace: [true, false],
     stage_swarm_brief: [false, false],
+    buoy_discover: [true, false],
+    buoy_call: [false, false],
   },
   build: {
     read: [true, false],
@@ -49,6 +51,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     propose_github_pr: [true, false],
     inspect_workspace: [true, false],
     stage_swarm_brief: [true, false],
+    buoy_discover: [true, false],
+    buoy_call: [true, false],
   },
   explore: {
     read: [true, false],
@@ -67,6 +71,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     propose_github_pr: [false, false],
     inspect_workspace: [false, false],
     stage_swarm_brief: [false, false],
+    buoy_discover: [true, false],
+    buoy_call: [false, false],
   },
 };
 
@@ -115,9 +121,9 @@ export interface ToolPolicyInput {
  * in one place. Build mode has no default denies: it is the executing mode.
  */
 export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
-  plan: ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr"],
+  plan: ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "buoy_call"],
   build: [],
-  explore: ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr"],
+  explore: ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "buoy_call"],
 };
 
 function knownTool(mode: RunMode, tool: string): boolean {

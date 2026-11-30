@@ -19,15 +19,17 @@ const TOOLS = [
   "propose_github_pr",
   "inspect_workspace",
   "stage_swarm_brief",
+  "buoy_discover",
+  "buoy_call",
 ];
 
 test("plan mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("plan").map(p => [p.tool, p]));
   assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
-  for (const t of ["read", "grep", "glob", "webfetch", "web_search", "inspect_workspace"]) {
+  for (const t of ["read", "grep", "glob", "webfetch", "web_search", "inspect_workspace", "buoy_discover"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
-  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "stage_swarm_brief"]) {
+  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "stage_swarm_brief", "buoy_call"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
@@ -43,11 +45,11 @@ test("build mode permissions", () => {
 test("explore mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("explore").map(p => [p.tool, p]));
   assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
-  for (const t of ["read", "grep", "glob", "web_search"]) {
+  for (const t of ["read", "grep", "glob", "web_search", "buoy_discover"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
-  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "inspect_workspace", "stage_swarm_brief"]) {
+  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "inspect_workspace", "stage_swarm_brief", "buoy_call"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false }, t);
   }
 });

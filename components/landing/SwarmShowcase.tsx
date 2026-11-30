@@ -44,8 +44,8 @@ const SCENARIOS: Scenario[] = [
         summary: "Benchmarked 9 AI dev-tool pricing pages; hybrid base + credit pack retains 91% of solo seats.",
         cost: "$0.008",
         trace: [
+          "buoy_discover(\"saas pricing company benchmarks\") -> 21 x402 APIs indexed",
           "web_search(\"cursor linear vercel usage pricing seat hybrid\") -> 6 primary pricing docs",
-          "write_deliverable(\"market-benchmarks.md\") -> anchored $20 base + $10 metered pack",
         ],
       },
       {

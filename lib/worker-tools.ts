@@ -18,6 +18,17 @@ import {
   clampChiefSwarmBudgetCents,
   normalizeChiefSwarmGoal,
 } from "./chief-chat-tools-pure.ts"
+import {
+  DEFAULT_BUOY_CATALOG_ORIGIN,
+  decodeX402Challenge,
+  evaluateBuoyCallBudget,
+  filterAndRankBuoyCatalog,
+  normalizeBuoySlug,
+  parseEndpointPriceUsdc,
+  resolveBuoyTargetUrl,
+  type BuoyRegistryEntry,
+} from "./buoy-tools-pure.ts"
+import { buoyConfigured, discoverServices } from "./buoy.ts"
 
 const DUCKDUCKGO_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 const WORKER_USER_AGENT = "Mozilla/5.0 (compatible; DockBot/1.0)"
@@ -78,6 +89,9 @@ export interface WorkerToolsContext {
   recordEvent?: (kind: string, data: Record<string, unknown>) => Promise<void>
   fetchImpl?: typeof fetch
   knowledgeRepo?: Pick<KnowledgeRepo, "listDocs">
+  buoyEnabled?: boolean
+  buoyCatalogOrigin?: string
+  buoyMaxSpendCents?: number
 }
 
 async function readResponseBounded(res: Response, maxBytes = MAX_FETCH_BYTES): Promise<string> {
@@ -718,6 +732,303 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
           }
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : "stage_brief_failed" }
+        }
+      },
+    })
+  }
+
+  if (ctx.buoyEnabled) {
+    const catalogOrigin = (
+      ctx.buoyCatalogOrigin ??
+      process.env.BUOY_MARKETPLACE_URL ??
+      DEFAULT_BUOY_CATALOG_ORIGIN
+    ).replace(/\/+$/, "")
+    const initialBudgetCents =
+      typeof ctx.buoyMaxSpendCents === "number" && Number.isFinite(ctx.buoyMaxSpendCents)
+        ? Math.max(0, Math.floor(ctx.buoyMaxSpendCents))
+        : 25
+    let remainingBuoyCents = initialBudgetCents
+
+    candidates.buoy_discover = tool({
+      description:
+        "Discover x402-payable APIs and endpoint schemas in the OpenShipyard Buoy catalog (e.g. Nansen, Arkham, AgentMail, company/people intelligence). Pass query to search the 21+ APIs, or pass slug to inspect one API's exact endpoints and USDC prices.",
+      inputSchema: jsonSchema<{ query?: string; slug?: string; limit?: number }>({
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Keywords or capability to search (e.g. 'crypto analytics', 'email', 'company')" },
+          slug: { type: "string", description: "Optional exact listing slug from buoy_discover to inspect endpoints" },
+          limit: { type: "number", description: "Max listings to return (1-10, default 5)" },
+        },
+        additionalProperties: false,
+      }),
+      execute: async ({ query, slug, limit }) => {
+        if (!isToolAllowed("buoy_discover")) {
+          return { ok: false, error: "Tool buoy_discover is not permitted in this run mode." }
+        }
+        const cleanSlug = normalizeBuoySlug(slug)
+        if (cleanSlug) {
+          const listingUrl = `${catalogOrigin}/api/v1/listings/${encodeURIComponent(cleanSlug)}`
+          const urlCheck = validatePublicFetchUrl(listingUrl)
+          if (!urlCheck.ok) return { ok: false, error: urlCheck.reason }
+          try {
+            const res = await fetchFn(urlCheck.url, {
+              method: "GET",
+              headers: { Accept: "application/json", "User-Agent": WORKER_USER_AGENT },
+              signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+            })
+            if (!res.ok) return { ok: false, error: `listing_http_${res.status}` }
+            const parsed = (await res.json()) as {
+              success?: boolean
+              data?: {
+                slug?: string
+                name?: string
+                description?: string
+                base_url?: string
+                proxy_enabled?: boolean
+                cost_per_call?: number | null
+                default_price_usdc?: number | null
+                free_tier_calls?: number | null
+                endpoints?: Array<{
+                  method?: string
+                  path?: string
+                  summary?: string | null
+                  description?: string | null
+                }>
+              }
+            }
+            const d = parsed.data
+            if (!d?.slug) return { ok: false, error: "listing_not_found" }
+            const fallbackPrice = d.cost_per_call ?? d.default_price_usdc ?? 0
+            return {
+              ok: true,
+              listing: {
+                slug: d.slug,
+                name: d.name ?? d.slug,
+                description: (d.description ?? "").slice(0, 320),
+                baseUrl: d.base_url ?? "",
+                proxyEnabled: Boolean(d.proxy_enabled),
+                defaultPriceUsdc: fallbackPrice,
+                freeTierCalls: d.free_tier_calls ?? null,
+                endpoints: (d.endpoints ?? []).slice(0, 20).map((ep) => ({
+                  method: ep.method ?? "GET",
+                  path: ep.path ?? "/",
+                  summary: ep.summary ?? "",
+                  priceUsdc: parseEndpointPriceUsdc(ep.description, fallbackPrice),
+                  details: (ep.description ?? "").slice(0, 180),
+                })),
+              },
+            }
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : "discover_listing_failed" }
+          }
+        }
+
+        const regUrl = `${catalogOrigin}/api/v1/registry`
+        const urlCheck = validatePublicFetchUrl(regUrl)
+        if (!urlCheck.ok) return { ok: false, error: urlCheck.reason }
+
+        try {
+          const [regRes, platformServices] = await Promise.all([
+            fetchFn(urlCheck.url, {
+              method: "GET",
+              headers: { Accept: "application/json", "User-Agent": WORKER_USER_AGENT },
+              signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+            }),
+            buoyConfigured() && typeof query === "string" && query.trim()
+              ? discoverServices(query.trim(), 3).catch(() => [])
+              : Promise.resolve([]),
+          ])
+
+          if (!regRes.ok) return { ok: false, error: `registry_http_${regRes.status}` }
+          const regJson = (await regRes.json()) as {
+            data?: { count?: number; apis?: BuoyRegistryEntry[] }
+          }
+          const apis = regJson.data?.apis ?? []
+          const ranked = filterAndRankBuoyCatalog(apis, typeof query === "string" ? query : "", limit ?? 5)
+          return {
+            ok: true,
+            catalogCount: regJson.data?.count ?? apis.length,
+            remainingRunBudgetCents: remainingBuoyCents,
+            apis: ranked,
+            ...(platformServices.length > 0 ? { shipCreditsServices: platformServices } : {}),
+          }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : "discover_failed" }
+        }
+      },
+    })
+
+    candidates.buoy_call = tool({
+      description:
+        "Invoke or probe an endpoint from a verified Buoy x402 API listing within this specialist's approved brief budget. Returns live 200 data (free tier / test mode / public) or decodes the verified live 402 x402 USDC challenge.",
+      inputSchema: jsonSchema<{
+        slug: string
+        method?: "GET" | "POST"
+        path: string
+        queryParams?: Record<string, string | number | boolean>
+        body?: Record<string, unknown>
+      }>({
+        type: "object",
+        properties: {
+          slug: { type: "string", description: "Verified Buoy listing slug (from buoy_discover)" },
+          method: { type: "string", enum: ["GET", "POST"], description: "HTTP method (default GET)" },
+          path: { type: "string", description: "Endpoint path starting with '/', e.g. '/api/v1/agent/fast'" },
+          queryParams: {
+            type: "object",
+            additionalProperties: { type: ["string", "number", "boolean"] },
+            description: "Optional URL query parameters",
+          },
+          body: {
+            type: "object",
+            description: "Optional JSON body for POST endpoints",
+          },
+        },
+        required: ["slug", "path"],
+        additionalProperties: false,
+      }),
+      execute: async ({ slug, method = "GET", path, queryParams, body }) => {
+        if (!isToolAllowed("buoy_call")) {
+          return { ok: false, error: "Tool buoy_call is not permitted in this run mode." }
+        }
+        const cleanSlug = normalizeBuoySlug(slug)
+        if (!cleanSlug) return { ok: false, error: "invalid_slug" }
+
+        const listingCheck = validatePublicFetchUrl(
+          `${catalogOrigin}/api/v1/listings/${encodeURIComponent(cleanSlug)}`,
+        )
+        if (!listingCheck.ok) return { ok: false, error: listingCheck.reason }
+
+        try {
+          const listingRes = await fetchFn(listingCheck.url, {
+            method: "GET",
+            headers: { Accept: "application/json", "User-Agent": WORKER_USER_AGENT },
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          })
+          if (!listingRes.ok) {
+            return { ok: false, error: `listing_lookup_${listingRes.status}` }
+          }
+          const listingJson = (await listingRes.json()) as {
+            data?: {
+              slug?: string
+              name?: string
+              base_url?: string
+              proxy_enabled?: boolean
+              cost_per_call?: number | null
+              default_price_usdc?: number | null
+              endpoints?: Array<{ method?: string; path?: string; description?: string | null }>
+            }
+          }
+          const listing = listingJson.data
+          if (!listing?.base_url) return { ok: false, error: "listing_missing_base_url" }
+
+          const upperMethod = method === "POST" ? "POST" : "GET"
+          const matchedEp = (listing.endpoints ?? []).find(
+            (ep) =>
+              (ep.method ?? "GET").toUpperCase() === upperMethod &&
+              ep.path === path.trim(),
+          )
+          const priceUsdc = parseEndpointPriceUsdc(
+            matchedEp?.description,
+            listing.cost_per_call ?? listing.default_price_usdc ?? 0,
+          )
+
+          const budgetCheck = evaluateBuoyCallBudget({
+            priceUsdc,
+            remainingBudgetCents: remainingBuoyCents,
+          })
+          if (!budgetCheck.allowed) {
+            return {
+              ok: false,
+              status: "budget_exceeded",
+              slug: cleanSlug,
+              endpoint: `${upperMethod} ${path}`,
+              priceUsdc,
+              remainingBudgetUsd: Number((remainingBuoyCents / 100).toFixed(2)),
+              error: budgetCheck.reason,
+            }
+          }
+
+          const target = resolveBuoyTargetUrl({
+            catalogOrigin,
+            slug: cleanSlug,
+            baseUrl: listing.base_url,
+            proxyEnabled: Boolean(listing.proxy_enabled),
+            path,
+            queryParams,
+          })
+          if (!target.ok) return { ok: false, error: target.error }
+
+          const ssrf = validatePublicFetchUrl(target.url)
+          if (!ssrf.ok) return { ok: false, error: `ssrf_blocked:${ssrf.reason}` }
+
+          const headers: Record<string, string> = {
+            Accept: "application/json, text/plain;q=0.9, */*;q=0.5",
+            "User-Agent": WORKER_USER_AGENT,
+          }
+          const payerAddress = (process.env.BUOY_PAYER_ADDRESS ?? "").trim()
+          if (payerAddress) headers["X-Payer-Address"] = payerAddress
+          let reqBody: string | undefined
+          if (upperMethod === "POST" && body && typeof body === "object") {
+            headers["Content-Type"] = "application/json"
+            reqBody = JSON.stringify(body).slice(0, 16_384)
+          }
+
+          const callRes = await fetchFn(ssrf.url, {
+            method: upperMethod,
+            headers,
+            body: reqBody,
+            redirect: "manual",
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          })
+          const rawText = await readResponseBounded(callRes, MAX_FETCH_BYTES)
+
+          if (callRes.status === 402) {
+            const challenge = decodeX402Challenge({
+              paymentRequiredHeader: callRes.headers.get("payment-required"),
+              bodyText: rawText,
+            })
+            return {
+              ok: true,
+              status: 402,
+              paymentRequired: true,
+              slug: cleanSlug,
+              listing: listing.name ?? cleanSlug,
+              endpoint: `${upperMethod} ${path}`,
+              listedPriceUsdc: priceUsdc,
+              challenge,
+              note: "Live x402 endpoint verified. Connect a PayBox x402 signer or approve a Buoy SHIPusd quote to settle paid calls.",
+            }
+          }
+
+          if (!callRes.ok) {
+            return {
+              ok: false,
+              status: callRes.status,
+              slug: cleanSlug,
+              endpoint: `${upperMethod} ${path}`,
+              error: `endpoint_http_${callRes.status}`,
+              preview: rawText.slice(0, 300),
+            }
+          }
+
+          // Deduct budget only when a non-test paid call succeeded
+          const testMode = callRes.headers.get("x-shipyard-test-mode") === "true"
+          if (!testMode && budgetCheck.priceCents > 0) {
+            remainingBuoyCents = Math.max(0, remainingBuoyCents - budgetCheck.priceCents)
+          }
+
+          return {
+            ok: true,
+            status: callRes.status,
+            slug: cleanSlug,
+            listing: listing.name ?? cleanSlug,
+            endpoint: `${upperMethod} ${path}`,
+            viaProxy: target.viaProxy,
+            testMode,
+            data: htmlToReadableText(rawText, MAX_READABLE_CHARS),
+          }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : "buoy_call_failed" }
         }
       },
     })
