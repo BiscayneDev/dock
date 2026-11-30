@@ -1,0 +1,466 @@
+import { createHash } from "node:crypto"
+
+// Pure validation, canonical hashing, and preview formatting for approval-gated
+// GitHub write proposals (Option C). Zero repo imports so `node --test` loads it directly.
+
+export const GITHUB_PROPOSAL_EVENT = "github_proposal" as const
+export const GITHUB_EXECUTED_EVENT = "github_executed" as const
+
+const REPO_SLUG_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/
+const SAFE_BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{1,80}$/
+
+export interface GithubProposedFile {
+  path: string
+  content: string
+}
+
+export interface GithubIssueProposal {
+  kind: "issue"
+  repo: string
+  title: string
+  body: string
+  labels: string[]
+}
+
+export interface GithubPrProposal {
+  kind: "pr"
+  repo: string
+  title: string
+  body: string
+  branchName: string
+  baseBranch: string | null
+  files: GithubProposedFile[]
+}
+
+export type GithubProposal = GithubIssueProposal | GithubPrProposal
+
+export function validateRepoSlug(raw: unknown): { ok: true; repo: string } | { ok: false; error: string } {
+  if (typeof raw !== "string") return { ok: false, error: "repo must be 'owner/name'" }
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, "")
+    .replace(/\.git$/i, "")
+    .replace(/^\/+|\/+$/g, "")
+  if (!REPO_SLUG_RE.test(cleaned) || cleaned.includes("..")) {
+    return { ok: false, error: "repo must be a valid 'owner/name' GitHub slug" }
+  }
+  const [owner, name] = cleaned.split("/")
+  if (owner === "." || name === ".") {
+    return { ok: false, error: "repo must be a valid 'owner/name' GitHub slug" }
+  }
+  return { ok: true, repo: `${owner}/${name}` }
+}
+
+export function validateBranchName(raw: unknown): { ok: true; branchName: string } | { ok: false; error: string } {
+  if (typeof raw !== "string") return { ok: false, error: "branchName is required" }
+  const b = raw.trim().replace(/^refs\/heads\//, "")
+  if (
+    !SAFE_BRANCH_RE.test(b) ||
+    b.includes("..") ||
+    b.includes("//") ||
+    b.endsWith("/") ||
+    b.endsWith(".lock") ||
+    b === "main" ||
+    b === "master"
+  ) {
+    return {
+      ok: false,
+      error: "branchName must be a non-default feature branch (e.g. 'dock/fix-readme')",
+    }
+  }
+  return { ok: true, branchName: b }
+}
+
+export function validateRepoFilePath(raw: unknown): { ok: true; path: string } | { ok: false; error: string } {
+  if (typeof raw !== "string") return { ok: false, error: "file path must be a string" }
+  const p = raw.trim().replace(/^\.\//, "")
+  if (!p || p.length > 240 || p.startsWith("/") || p.endsWith("/") || p.includes("\\") || p.includes("\0")) {
+    return { ok: false, error: "file path must be a relative repo path" }
+  }
+  const segments = p.split("/")
+  if (segments.some((s) => !s || s === "." || s === ".." || s === ".git")) {
+    return { ok: false, error: "file path cannot traverse '..' or '.git'" }
+  }
+  return { ok: true, path: p }
+}
+
+export function validateGithubIssueProposal(
+  raw: unknown,
+): { ok: true; value: GithubIssueProposal } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Issue proposal must be an object" }
+  }
+  const obj = raw as Record<string, unknown>
+  const repoCheck = validateRepoSlug(obj.repo)
+  if (!repoCheck.ok) return repoCheck
+
+  const title = typeof obj.title === "string" ? obj.title.trim() : ""
+  if (title.length < 3 || title.length > 200) {
+    return { ok: false, error: "title must be between 3 and 200 characters" }
+  }
+
+  const body = typeof obj.body === "string" ? obj.body.trim() : ""
+  if (body.length < 10 || body.length > 12_000) {
+    return { ok: false, error: "body must be between 10 and 12,000 characters" }
+  }
+
+  const labels = Array.isArray(obj.labels)
+    ? obj.labels
+        .filter((l): l is string => typeof l === "string" && l.trim().length > 0)
+        .map((l) => l.trim().slice(0, 50))
+        .slice(0, 8)
+    : []
+
+  return {
+    ok: true,
+    value: {
+      kind: "issue",
+      repo: repoCheck.repo,
+      title,
+      body,
+      labels,
+    },
+  }
+}
+
+export function validateGithubPrProposal(
+  raw: unknown,
+): { ok: true; value: GithubPrProposal } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "PR proposal must be an object" }
+  }
+  const obj = raw as Record<string, unknown>
+  const repoCheck = validateRepoSlug(obj.repo)
+  if (!repoCheck.ok) return repoCheck
+
+  const branchCheck = validateBranchName(obj.branchName)
+  if (!branchCheck.ok) return branchCheck
+
+  const title = typeof obj.title === "string" ? obj.title.trim() : ""
+  if (title.length < 3 || title.length > 200) {
+    return { ok: false, error: "title must be between 3 and 200 characters" }
+  }
+
+  const body = typeof obj.body === "string" ? obj.body.trim() : ""
+  if (body.length < 10 || body.length > 12_000) {
+    return { ok: false, error: "body must be between 10 and 12,000 characters" }
+  }
+
+  const baseBranch =
+    typeof obj.baseBranch === "string" && obj.baseBranch.trim()
+      ? obj.baseBranch.trim().slice(0, 80)
+      : null
+
+  if (!Array.isArray(obj.files) || obj.files.length === 0 || obj.files.length > 8) {
+    return { ok: false, error: "files must contain 1 to 8 proposed file entries" }
+  }
+
+  const seenPaths = new Set<string>()
+  const files: GithubProposedFile[] = []
+  for (const item of obj.files) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return { ok: false, error: "each file entry must be { path, content }" }
+    }
+    const fObj = item as Record<string, unknown>
+    const pathCheck = validateRepoFilePath(fObj.path)
+    if (!pathCheck.ok) return pathCheck
+    if (seenPaths.has(pathCheck.path)) {
+      return { ok: false, error: `duplicate file path '${pathCheck.path}'` }
+    }
+    if (typeof fObj.content !== "string" || fObj.content.length === 0 || fObj.content.length > 32_000) {
+      return { ok: false, error: `content for '${pathCheck.path}' must be 1 to 32,000 characters` }
+    }
+    seenPaths.add(pathCheck.path)
+    files.push({ path: pathCheck.path, content: fObj.content })
+  }
+
+  files.sort((a, b) => a.path.localeCompare(b.path))
+
+  return {
+    ok: true,
+    value: {
+      kind: "pr",
+      repo: repoCheck.repo,
+      title,
+      body,
+      branchName: branchCheck.branchName,
+      baseBranch,
+      files,
+    },
+  }
+}
+
+export function computeGithubProposalHash(proposal: GithubProposal): string {
+  const canonical =
+    proposal.kind === "issue"
+      ? {
+          kind: "issue",
+          repo: proposal.repo.toLowerCase(),
+          title: proposal.title,
+          body: proposal.body,
+          labels: [...proposal.labels],
+        }
+      : {
+          kind: "pr",
+          repo: proposal.repo.toLowerCase(),
+          title: proposal.title,
+          body: proposal.body,
+          branchName: proposal.branchName,
+          baseBranch: proposal.baseBranch ?? null,
+          files: proposal.files.map((f) => ({ path: f.path, content: f.content })),
+        }
+  return createHash("sha256").update(JSON.stringify(canonical), "utf8").digest("hex")
+}
+
+export function formatGithubArtifactRef(proposal: GithubProposal): string {
+  if (proposal.kind === "issue") {
+    return `github:issue:${proposal.repo}`.slice(0, 500)
+  }
+  return `github:pr:${proposal.repo}#${proposal.branchName}`.slice(0, 500)
+}
+
+export function isGithubProposalArtifactRef(ref: string | null | undefined): boolean {
+  if (typeof ref !== "string") return false
+  return ref.startsWith("github:issue:") || ref.startsWith("github:pr:")
+}
+
+export function formatGithubDecisionTitle(proposal: GithubProposal): string {
+  const prefix =
+    proposal.kind === "issue"
+      ? `Open GitHub issue in ${proposal.repo}: `
+      : `Open draft PR in ${proposal.repo}: `
+  return `${prefix}${proposal.title}`.slice(0, 260)
+}
+
+export function formatGithubDecisionSummary(proposal: GithubProposal): string {
+  if (proposal.kind === "issue") {
+    const labelLine = proposal.labels.length > 0 ? `Labels: ${proposal.labels.join(", ")}\n\n` : ""
+    return `${labelLine}${proposal.body}`.slice(0, 1900)
+  }
+
+  const fileList = proposal.files
+    .map((f) => `  • ${f.path} (${f.content.split("\n").length} lines)`)
+    .join("\n")
+
+  const snippetBlocks = proposal.files
+    .slice(0, 2)
+    .map((f) => {
+      const previewLines = f.content
+        .split("\n")
+        .slice(0, 14)
+        .map((line) => `+ ${line}`)
+        .join("\n")
+      return `+++ b/${f.path}\n${previewLines}`
+    })
+    .join("\n\n")
+
+  const combined =
+    `Branch: ${proposal.branchName}${proposal.baseBranch ? ` -> ${proposal.baseBranch}` : ""}\n` +
+    `Files (${proposal.files.length}):\n${fileList}\n\n` +
+    `${proposal.body.slice(0, 650)}\n\n` +
+    `${snippetBlocks}`
+
+  return combined.slice(0, 1900)
+}
+
+const GITHUB_API_BASE = "https://api.github.com"
+const GITHUB_TIMEOUT_MS = 15_000
+const GITHUB_USER_AGENT = "Dock-Agent-Harness/1.0"
+
+export interface ExecutedGithubArtifact {
+  kind: "issue" | "pr"
+  repo: string
+  number: number
+  url: string
+  branch?: string
+}
+
+async function ghJson<T>(
+  fetchFn: typeof fetch,
+  token: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; error: string }> {
+  const res = await fetchFn(`${GITHUB_API_BASE}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": GITHUB_USER_AGENT,
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.headers ?? {}),
+    },
+    signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+  })
+
+  const rawText = await res.text()
+  let parsed: unknown = null
+  try {
+    parsed = rawText ? JSON.parse(rawText) : null
+  } catch {
+    parsed = null
+  }
+
+  if (!res.ok) {
+    const apiMsg =
+      parsed && typeof parsed === "object" && typeof (parsed as { message?: unknown }).message === "string"
+        ? (parsed as { message: string }).message
+        : rawText.slice(0, 200) || `HTTP ${res.status}`
+    return { ok: false, status: res.status, error: `GitHub API (${res.status}): ${apiMsg}` }
+  }
+
+  return { ok: true, status: res.status, data: parsed as T }
+}
+
+export async function executeApprovedGithubProposal(
+  proposal: GithubProposal,
+  opts: { token?: string | null; fetchImpl?: typeof fetch } = {},
+): Promise<ExecutedGithubArtifact> {
+  const token = (opts.token ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "").trim()
+  if (!token) {
+    throw new Error(
+      "GITHUB_TOKEN is not configured on this workspace. Add a repo-scoped GitHub token to execute approved GitHub actions.",
+    )
+  }
+  const fetchFn = opts.fetchImpl ?? fetch
+
+  if (proposal.kind === "issue") {
+    const created = await ghJson<{ number: number; html_url: string }>(
+      fetchFn,
+      token,
+      `/repos/${proposal.repo}/issues`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: proposal.title,
+          body: proposal.body,
+          ...(proposal.labels.length > 0 ? { labels: proposal.labels } : {}),
+        }),
+      },
+    )
+    if (!created.ok) throw new Error(created.error)
+    return {
+      kind: "issue",
+      repo: proposal.repo,
+      number: created.data.number,
+      url: created.data.html_url,
+    }
+  }
+
+  const repoInfo = await ghJson<{ default_branch?: string }>(
+    fetchFn,
+    token,
+    `/repos/${proposal.repo}`,
+  )
+  if (!repoInfo.ok) throw new Error(repoInfo.error)
+  const baseBranch = proposal.baseBranch || repoInfo.data.default_branch || "main"
+
+  const baseRef = await ghJson<{ object: { sha: string } }>(
+    fetchFn,
+    token,
+    `/repos/${proposal.repo}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
+  )
+  if (!baseRef.ok) throw new Error(baseRef.error)
+  const baseCommitSha = baseRef.data.object.sha
+
+  const baseCommit = await ghJson<{ tree: { sha: string } }>(
+    fetchFn,
+    token,
+    `/repos/${proposal.repo}/git/commits/${baseCommitSha}`,
+  )
+  if (!baseCommit.ok) throw new Error(baseCommit.error)
+
+  const newTree = await ghJson<{ sha: string }>(
+    fetchFn,
+    token,
+    `/repos/${proposal.repo}/git/trees`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        base_tree: baseCommit.data.tree.sha,
+        tree: proposal.files.map((f) => ({
+          path: f.path,
+          mode: "100644",
+          type: "blob",
+          content: f.content,
+        })),
+      }),
+    },
+  )
+  if (!newTree.ok) throw new Error(newTree.error)
+
+  const newCommit = await ghJson<{ sha: string }>(
+    fetchFn,
+    token,
+    `/repos/${proposal.repo}/git/commits`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        message: proposal.title,
+        tree: newTree.data.sha,
+        parents: [baseCommitSha],
+      }),
+    },
+  )
+  if (!newCommit.ok) throw new Error(newCommit.error)
+
+  let effectiveBranch = proposal.branchName
+  const refCreate = await ghJson<{ ref: string }>(
+    fetchFn,
+    token,
+    `/repos/${proposal.repo}/git/refs`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        ref: `refs/heads/${effectiveBranch}`,
+        sha: newCommit.data.sha,
+      }),
+    },
+  )
+  if (!refCreate.ok) {
+    if (refCreate.status === 422) {
+      effectiveBranch = `${proposal.branchName}-${computeGithubProposalHash(proposal).slice(0, 6)}`
+      const retryRef = await ghJson<{ ref: string }>(
+        fetchFn,
+        token,
+        `/repos/${proposal.repo}/git/refs`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            ref: `refs/heads/${effectiveBranch}`,
+            sha: newCommit.data.sha,
+          }),
+        },
+      )
+      if (!retryRef.ok) throw new Error(retryRef.error)
+    } else {
+      throw new Error(refCreate.error)
+    }
+  }
+
+  const createdPr = await ghJson<{ number: number; html_url: string }>(
+    fetchFn,
+    token,
+    `/repos/${proposal.repo}/pulls`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        title: proposal.title,
+        body: proposal.body,
+        head: effectiveBranch,
+        base: baseBranch,
+        draft: true,
+      }),
+    },
+  )
+  if (!createdPr.ok) throw new Error(createdPr.error)
+
+  return {
+    kind: "pr",
+    repo: proposal.repo,
+    number: createdPr.data.number,
+    url: createdPr.data.html_url,
+    branch: effectiveBranch,
+  }
+}

@@ -9,6 +9,11 @@ import {
 } from "./worker-tools-pure.ts"
 import { supabaseKnowledgeRepo, type DocRow, type KnowledgeRepo } from "./knowledge-store.ts"
 import { recordKnowledgeFlag } from "./knowledge-runtime.ts"
+import {
+  validateGithubIssueProposal,
+  validateGithubPrProposal,
+  type GithubProposal,
+} from "./github-proposals.ts"
 
 const DUCKDUCKGO_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 const WORKER_USER_AGENT = "Mozilla/5.0 (compatible; DockBot/1.0)"
@@ -29,14 +34,24 @@ export type FlagKnowledgeCaller = (
   input: { workspaceId: string; ownerId: string; payload: unknown; runId?: string | null },
 ) => Promise<unknown>
 
+export type StageGithubProposalCaller = (params: {
+  admin: SupabaseClient
+  workspaceId: string
+  ownerId: string
+  runId: string
+  proposal: GithubProposal
+}) => Promise<{ decisionId: string; artifactRef: string; artifactHash: string }>
+
 export interface WorkerToolsContext {
   admin: SupabaseClient
   workspaceId: string
   ownerId: string
   runId: string
+  agentKey?: string
   mode: RunMode
   onDeliverable?: (d: DeliverableRecord) => void
   callFlagKnowledge?: FlagKnowledgeCaller
+  stageGithubProposal?: StageGithubProposalCaller
   deny?: readonly string[]
   ask?: readonly string[]
   allow?: readonly string[]
@@ -500,6 +515,125 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         }
       },
     }),
+  }
+
+  // Approval-gated GitHub action tools are exposed to Builder / Chief (or unit tests omitting agentKey).
+  const isBuilderAgent =
+    !ctx.agentKey ||
+    ctx.agentKey === "builder" ||
+    ctx.agentKey === "chief_of_staff"
+
+  if (isBuilderAgent && ctx.stageGithubProposal) {
+    const stageFn = ctx.stageGithubProposal
+    candidates.propose_github_issue = tool({
+      description:
+        "Stage a GitHub issue in Inbox for owner approval (never mutates GitHub until approved). Use only when a real 'owner/repo' slug is known.",
+      inputSchema: jsonSchema<{
+        repo: string
+        title: string
+        body: string
+        labels?: string[]
+      }>({
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "GitHub repository slug 'owner/repo'" },
+          title: { type: "string", description: "Issue title (3-200 chars)" },
+          body: { type: "string", description: "Markdown issue description with acceptance criteria" },
+          labels: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional issue labels",
+          },
+        },
+        required: ["repo", "title", "body"],
+        additionalProperties: false,
+      }),
+      execute: async (input) => {
+        if (!isToolAllowed("propose_github_issue")) {
+          return { staged: false, error: "Tool propose_github_issue is not permitted in this run mode." }
+        }
+        const check = validateGithubIssueProposal(input)
+        if (!check.ok) return { staged: false, error: check.error }
+        try {
+          const staged = await stageFn({
+            admin: ctx.admin,
+            workspaceId: ctx.workspaceId,
+            ownerId: ctx.ownerId,
+            runId: ctx.runId,
+            proposal: check.value,
+          })
+          return {
+            staged: true,
+            status: "awaiting_inbox_approval",
+            decisionId: staged.decisionId,
+            artifactRef: staged.artifactRef,
+          }
+        } catch (err) {
+          return { staged: false, error: err instanceof Error ? err.message : "stage_failed" }
+        }
+      },
+    })
+
+    candidates.propose_github_pr = tool({
+      description:
+        "Stage a draft GitHub pull request with concrete file contents in Inbox for owner approval (never pushes until approved). Use only when a real 'owner/repo' slug is known.",
+      inputSchema: jsonSchema<{
+        repo: string
+        branchName: string
+        title: string
+        body: string
+        baseBranch?: string
+        files: Array<{ path: string; content: string }>
+      }>({
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "GitHub repository slug 'owner/repo'" },
+          branchName: { type: "string", description: "Feature branch name, e.g. 'dock/add-spec'" },
+          title: { type: "string", description: "Pull request title (3-200 chars)" },
+          body: { type: "string", description: "Markdown pull request summary" },
+          baseBranch: { type: "string", description: "Optional base branch (defaults to repo default branch)" },
+          files: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                path: { type: "string", description: "Relative file path inside repo" },
+                content: { type: "string", description: "Complete UTF-8 file content" },
+              },
+              required: ["path", "content"],
+              additionalProperties: false,
+            },
+            description: "1 to 8 files to write in the proposed draft PR",
+          },
+        },
+        required: ["repo", "branchName", "title", "body", "files"],
+        additionalProperties: false,
+      }),
+      execute: async (input) => {
+        if (!isToolAllowed("propose_github_pr")) {
+          return { staged: false, error: "Tool propose_github_pr is not permitted in this run mode." }
+        }
+        const check = validateGithubPrProposal(input)
+        if (!check.ok) return { staged: false, error: check.error }
+        try {
+          const staged = await stageFn({
+            admin: ctx.admin,
+            workspaceId: ctx.workspaceId,
+            ownerId: ctx.ownerId,
+            runId: ctx.runId,
+            proposal: check.value,
+          })
+          return {
+            staged: true,
+            status: "awaiting_inbox_approval",
+            decisionId: staged.decisionId,
+            artifactRef: staged.artifactRef,
+          }
+        } catch (err) {
+          return { staged: false, error: err instanceof Error ? err.message : "stage_failed" }
+        }
+      },
+    })
   }
 
   const permitted: ToolSet = {}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { permissionsFor, modeForColumn, evaluateToolPolicy, DEFAULT_TOOL_DENY } from "../lib/tool-permissions.ts";
+import { permissionsFor, modeForColumn, evaluateToolPolicy, DEFAULT_TOOL_DENY, EXPLORE_MODE_INSTRUCTION } from "../lib/tool-permissions.ts";
 
 const TOOLS = [
   "read",
@@ -15,6 +15,8 @@ const TOOLS = [
   "memory",
   "flag_knowledge",
   "write_deliverable",
+  "propose_github_issue",
+  "propose_github_pr",
 ];
 
 test("plan mode permissions", () => {
@@ -23,7 +25,7 @@ test("plan mode permissions", () => {
   for (const t of ["read", "grep", "glob", "webfetch", "web_search"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
-  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable"]) {
+  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
@@ -43,18 +45,22 @@ test("explore mode permissions", () => {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
-  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable"]) {
+  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false }, t);
   }
 });
 
-test("web_search and write_deliverable policy across plan, build, and explore", () => {
+test("web_search, write_deliverable, and github proposal policy across plan, build, and explore", () => {
   for (const mode of ["plan", "build", "explore"]) {
     assert.equal(evaluateToolPolicy({ mode, tool: "web_search" }), "allow", `web_search in ${mode}`);
   }
   assert.equal(evaluateToolPolicy({ mode: "build", tool: "write_deliverable" }), "allow");
   assert.equal(evaluateToolPolicy({ mode: "plan", tool: "write_deliverable" }), "deny");
   assert.equal(evaluateToolPolicy({ mode: "explore", tool: "write_deliverable" }), "deny");
+  assert.equal(evaluateToolPolicy({ mode: "build", tool: "propose_github_issue" }), "allow");
+  assert.equal(evaluateToolPolicy({ mode: "plan", tool: "propose_github_issue" }), "deny");
+  assert.equal(evaluateToolPolicy({ mode: "build", tool: "propose_github_pr" }), "allow");
+  assert.equal(evaluateToolPolicy({ mode: "explore", tool: "propose_github_pr" }), "deny");
   assert.equal(evaluateToolPolicy({ mode: "explore", tool: "webfetch" }), "deny");
 });
 
@@ -69,8 +75,6 @@ test("modeForColumn unknown column defaults to plan", () => {
   assert.equal(modeForColumn("Weird Column"), "plan");
 });
 
-import { EXPLORE_MODE_INSTRUCTION } from "../lib/tool-permissions.ts";
-
 test("EXPLORE_MODE_INSTRUCTION exists and is non-trivial", () => {
   assert.equal(typeof EXPLORE_MODE_INSTRUCTION, "string");
   assert.ok(EXPLORE_MODE_INSTRUCTION.length > 20, "non-trivial length");
@@ -84,7 +88,6 @@ test("policy ordering: deny beats ask beats allow", () => {
   assert.equal(evaluateToolPolicy({ ...base, deny: ["read"], ask: ["read"], allow: ["read"] }), "deny");
   assert.equal(evaluateToolPolicy({ ...base, ask: ["read"], allow: ["read"] }), "ask");
   assert.equal(evaluateToolPolicy({ ...base, allow: ["read"] }), "allow");
-  // bash defaults to ask in plan; allow promotes it, deny still wins.
   assert.equal(evaluateToolPolicy({ mode: "plan", tool: "bash" }), "ask");
   assert.equal(evaluateToolPolicy({ mode: "plan", tool: "bash", allow: ["bash"] }), "allow");
   assert.equal(evaluateToolPolicy({ mode: "plan", tool: "bash", deny: ["bash"], allow: ["bash"] }), "deny");

@@ -22,6 +22,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     diagnostics: [false, false],
     flag_knowledge: [false, false],
     write_deliverable: [false, false],
+    propose_github_issue: [false, false],
+    propose_github_pr: [false, false],
   },
   build: {
     read: [true, false],
@@ -39,6 +41,10 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     // both deny it rather than asking, because a flag is never a deliverable decision.
     flag_knowledge: [true, false],
     write_deliverable: [true, false],
+    // propose_github_issue / propose_github_pr stage an artifact-hashed decision in Inbox and
+    // never touch GitHub until a human approves the exact hash on /inbox.
+    propose_github_issue: [true, false],
+    propose_github_pr: [true, false],
   },
   explore: {
     read: [true, false],
@@ -53,6 +59,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     memory: [false, false],
     flag_knowledge: [false, false],
     write_deliverable: [false, false],
+    propose_github_issue: [false, false],
+    propose_github_pr: [false, false],
   },
 };
 
@@ -101,9 +109,9 @@ export interface ToolPolicyInput {
  * in one place. Build mode has no default denies: it is the executing mode.
  */
 export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
-  plan: ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable"],
+  plan: ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr"],
   build: [],
-  explore: ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable"],
+  explore: ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr"],
 };
 
 function knownTool(mode: RunMode, tool: string): boolean {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { assistantContext, isUuid } from "@/lib/assistant-store"
+import { adminClient } from "@/lib/tenancy"
 import { decideApproval, getRun, listEvents } from "@/lib/queue"
 import {
   artifactHash,
@@ -9,6 +10,13 @@ import {
   reviewerIsProducer,
   runApprovalArtifact,
 } from "@/lib/decisions"
+import { isGithubProposalArtifactRef } from "@/lib/github-proposals"
+import {
+  executeApprovedGithubProposal,
+  findGithubProposalForDecision,
+  recordExecutedGithubArtifact,
+  type ExecutedGithubArtifact,
+} from "@/lib/github-proposals-server"
 import { getDecision, insertVerdict, updateDecision } from "../store"
 
 export const dynamic = "force-dynamic"
@@ -62,8 +70,10 @@ export async function GET(_: Request, context: Context) {
 /**
  * PATCH /api/decisions/:id — record a verdict. The body must carry the artifact hash the reviewer saw;
  * for run-backed cards the server recomputes the hash from the live run and refuses any stale card.
- * A reason is mandatory for request_changes. Run-backed approvals go through decideApproval, so the
- * money gate, its events and its budget rules are unchanged.
+ * A reason is mandatory for request_changes.
+ * - Money-gate approvals go through `decideApproval`.
+ * - Staged GitHub write proposals (`github:issue:*` / `github:pr:*`) verify their SHA-256 proposal hash
+ *   and execute against the GitHub REST API only on `approved` / `edited_accepted`.
  */
 export async function PATCH(request: Request, context: Context) {
   const ctx = await assistantContext()
@@ -93,9 +103,14 @@ export async function PATCH(request: Request, context: Context) {
   const plan = planVerdict({ verdict: body.verdict, kind: decision.kind, reason: body.reason, note: body.note })
   if (!plan.ok) return NextResponse.json({ error: plan.error }, { status: 400 })
 
-  // Current artifact for run-backed cards. A changed run means the card is stale.
+  const isGithubProposal = isGithubProposalArtifactRef(decision.artifactRef)
+  let githubFound: Awaited<ReturnType<typeof findGithubProposalForDecision>> = null
   let currentHash: string | null = null
-  if (decision.requestedByRun) {
+
+  if (isGithubProposal) {
+    githubFound = await findGithubProposalForDecision(adminClient(), decision)
+    currentHash = githubFound?.currentHash ?? null
+  } else if (decision.requestedByRun) {
     const run = await getRun(ctx.supabase, decision.requestedByRun)
     if (run) {
       const events = await listEvents(ctx.supabase, decision.requestedByRun)
@@ -103,6 +118,7 @@ export async function PATCH(request: Request, context: Context) {
       if (artifact) currentHash = artifactHash(artifact)
     }
   }
+
   const now = Date.now()
   const clientHash = typeof body.artifactHash === "string" && body.artifactHash ? body.artifactHash : null
   const refusal = decisionRefusal({
@@ -118,8 +134,31 @@ export async function PATCH(request: Request, context: Context) {
     return NextResponse.json({ error: refusal }, { status })
   }
 
+  let executedGithub: ExecutedGithubArtifact | null = null
   const runId = decision.requestedByRun
-  if (runId && (plan.status === "approved" || plan.status === "edited_accepted")) {
+
+  if (isGithubProposal) {
+    if (plan.status === "approved" || plan.status === "edited_accepted") {
+      if (!githubFound) {
+        return NextResponse.json(
+          { error: "Stored GitHub proposal payload could not be located for this decision." },
+          { status: 409 },
+        )
+      }
+      try {
+        executedGithub = await executeApprovedGithubProposal(githubFound.proposal)
+        await recordExecutedGithubArtifact({
+          admin: adminClient(),
+          runId,
+          decisionId: decision.id,
+          executed: executedGithub,
+        })
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "GitHub execution failed"
+        return NextResponse.json({ error: message }, { status: 422 })
+      }
+    }
+  } else if (runId && (plan.status === "approved" || plan.status === "edited_accepted")) {
     const result = await decideApproval(ctx.supabase, runId, "approve", ctx.userId)
     if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 409 })
   } else if (runId && plan.status === "changes_requested") {
@@ -134,6 +173,16 @@ export async function PATCH(request: Request, context: Context) {
     snoozedUntil = Number.isFinite(parsed) ? new Date(parsed).toISOString() : new Date(now + 24 * 60 * 60 * 1000).toISOString()
   }
 
+  const effectiveNote = executedGithub
+    ? [
+        plan.note,
+        `Executed on GitHub (${executedGithub.kind === "issue" ? `Issue #${executedGithub.number}` : `Draft PR #${executedGithub.number}`}): ${executedGithub.url}`,
+      ]
+        .filter(Boolean)
+        .join(" — ")
+        .slice(0, 2000)
+    : plan.note
+
   const decidedAt = new Date(now).toISOString()
   await insertVerdict(ctx.supabase, {
     decisionId: decision.id,
@@ -143,7 +192,7 @@ export async function PATCH(request: Request, context: Context) {
     status: plan.status,
     artifactHash: clientHash ?? currentHash ?? decision.artifactHash,
     reason: plan.reason,
-    note: plan.note,
+    note: effectiveNote,
   })
   await updateDecision(ctx.supabase, decision.id, {
     status: plan.status,
@@ -153,5 +202,8 @@ export async function PATCH(request: Request, context: Context) {
   })
 
   const updated = await getDecision(ctx.supabase, decision.id)
-  return NextResponse.json({ decision: updated })
+  return NextResponse.json({
+    decision: updated,
+    ...(executedGithub ? { executed: executedGithub } : {}),
+  })
 }

@@ -48,6 +48,7 @@ import { PLAN_GRAPH_INSTRUCTION } from "@/lib/plan-graph"
 import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
+import { stageGithubProposalDecision } from "@/lib/github-proposals-server"
 import {
   buildRepeatedFailureFlagPayload,
   checkMidRunBudget,
@@ -404,11 +405,13 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     workspaceId: run.workspaceId,
     ownerId: run.ownerId,
     runId: run.id,
+    agentKey: run.agentKey,
     mode,
     onDeliverable: (d) => {
       deliverables.push(d)
     },
     callFlagKnowledge: callFlagKnowledgeTool,
+    stageGithubProposal: stageGithubProposalDecision,
     recordEvent: (kind, data) => addEvent(admin, run.id, kind, data),
   })
   const hasTools = Object.keys(tools).length > 0

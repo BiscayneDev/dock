@@ -15,15 +15,15 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 const STATUS_STYLE: Record<string, { color: string; label: string }> = {
-  pending: { color: "#e7c979", label: "Waiting for you" },
-  approved: { color: "#22c55e", label: "Approved" },
-  edited_accepted: { color: "#22c55e", label: "Edited & accepted" },
-  changes_requested: { color: "#f59e0b", label: "Changes requested" },
-  reassigned: { color: "#60a5fa", label: "Reassigned" },
-  escalated: { color: "#f87171", label: "Escalated" },
-  answered: { color: "#22c55e", label: "Answered" },
-  snoozed: { color: "#a1a1aa", label: "Snoozed" },
-  expired: { color: "#71717a", label: "Expired" },
+  pending: { color: "var(--dock-ink)", label: "Waiting for you" },
+  approved: { color: "var(--dock-ready)", label: "Approved" },
+  edited_accepted: { color: "var(--dock-ready)", label: "Edited & accepted" },
+  changes_requested: { color: "var(--dock-ink-2)", label: "Changes requested" },
+  reassigned: { color: "var(--dock-ink-2)", label: "Reassigned" },
+  escalated: { color: "#f0b9b9", label: "Escalated" },
+  answered: { color: "var(--dock-ready)", label: "Answered" },
+  snoozed: { color: "#6b6b73", label: "Snoozed" },
+  expired: { color: "#6b6b73", label: "Expired" },
 }
 
 const SNOOZE_CHOICES = [
@@ -44,9 +44,28 @@ function relative(iso: string): string {
   return `${Math.floor(h / 24)}d ago`
 }
 
-export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => Promise<void> | void }) {
+function extractGithubUrlFromVerdicts(
+  verdicts: Array<{ note?: string | null }>,
+): string | null {
+  for (let i = verdicts.length - 1; i >= 0; i -= 1) {
+    const note = verdicts[i]?.note
+    if (typeof note !== "string") continue
+    const match = /https:\/\/github\.com\/[^\s)]+/.exec(note)
+    if (match?.[0]) return match[0]
+  }
+  return null
+}
+
+export function DecisionCard({
+  item,
+  onChanged,
+}: {
+  item: InboxCardItem
+  onChanged: () => Promise<void> | void
+}) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [executedUrl, setExecutedUrl] = useState<string | null>(null)
   const [mode, setMode] = useState<"" | "changes" | "answer" | "reassign" | "escalate" | "snooze">("")
   const [text, setText] = useState("")
   const [snoozeMs, setSnoozeMs] = useState(SNOOZE_CHOICES[1].ms)
@@ -54,8 +73,21 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
   const id = String(item.raw?.id ?? item.key.split(":")[1] ?? "")
   const status = item.status
   const actionable = status === "pending"
-  const verdicts = item.raw?.verdicts ?? []
+  const verdicts = (item.raw?.verdicts ?? []) as Array<{
+    id: string
+    verdict: string
+    status: string
+    artifactHash: string
+    actorId?: string | null
+    reason?: string | null
+    note?: string | null
+    createdAt: string
+  }>
   const options = Array.isArray(item.raw?.options) ? item.raw.options : []
+  const isGithubAction =
+    typeof item.artifactRef === "string" &&
+    (item.artifactRef.startsWith("github:issue:") || item.artifactRef.startsWith("github:pr:"))
+  const githubArtifactUrl = executedUrl ?? extractGithubUrlFromVerdicts(verdicts)
 
   async function send(verdict: string, extra: Record<string, unknown> = {}) {
     if (busy) return
@@ -71,10 +103,16 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
           ...extra,
         }),
       })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        executed?: { url?: string }
+      }
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string }
         setError(data.error ?? "Could not record the verdict.")
         return
+      }
+      if (data.executed?.url) {
+        setExecutedUrl(data.executed.url)
       }
       setMode("")
       setText("")
@@ -92,58 +130,77 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
     setText("")
   }
 
-  const chip = STATUS_STYLE[status] ?? { color: "#a1a1aa", label: status }
+  const chip = STATUS_STYLE[status] ?? { color: "var(--dock-ink-2)", label: status }
 
   return (
     <li
-      className="flex flex-col gap-3 rounded-[14px] p-4 sm:p-5"
-      style={{ background: "var(--surface-1)", border: "1px solid var(--line-strong, var(--line))" }}
+      className="flex flex-col gap-3 rounded-[10px] border p-4 sm:p-5"
+      style={{
+        backgroundColor: "var(--dock-panel)",
+        borderColor: "var(--dock-line)",
+      }}
       data-testid="decision-card"
       data-decision-id={id}
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span
-            className="rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider"
-            style={{ color: "#e7c979", background: "rgba(231,201,121,0.12)", border: "1px solid rgba(231,201,121,0.28)" }}
+            className="rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.04em]"
+            style={{
+              color: "var(--dock-ink)",
+              borderColor: "var(--dock-line-2)",
+            }}
           >
-            {KIND_LABEL[item.kind] ?? item.kind}
+            {isGithubAction ? "GitHub action" : (KIND_LABEL[item.kind] ?? item.kind)}
           </span>
-          <span className="text-[12px] tabular-nums" style={{ color: "var(--ink-3)" }}>
+          <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
             {relative(item.updatedAt)}
           </span>
         </div>
-        <span className="text-[12px] font-medium" style={{ color: chip.color }} role="status">
+        <span className="font-mono text-[11px]" style={{ color: chip.color }} role="status">
           {chip.label}
         </span>
       </header>
 
-      <div className="flex flex-col gap-1">
-        <p className="text-[15px] font-medium leading-snug" style={{ color: "var(--ink)" }}>
+      <div className="flex flex-col gap-1.5">
+        <p className="text-[14.5px] font-medium leading-snug" style={{ color: "var(--dock-ink)" }}>
           {item.title}
         </p>
         {item.summary ? (
-          <p className="whitespace-pre-wrap text-[13px] leading-relaxed" style={{ color: "var(--ink-2)" }}>
+          <pre
+            className="max-h-[280px] overflow-auto whitespace-pre-wrap rounded-[8px] border p-3 font-mono text-[12px] leading-[1.55]"
+            style={{
+              backgroundColor: "var(--dock-canvas)",
+              borderColor: "var(--dock-line)",
+              color: "var(--dock-ink-2)",
+            }}
+          >
             {item.summary}
-          </p>
+          </pre>
         ) : null}
       </div>
 
       {item.artifactRef || item.artifactHash ? (
         <dl
-          className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-[10px] p-3 text-[12px] sm:grid-cols-2"
-          style={{ background: "var(--surface-0)", border: "1px solid var(--line)", color: "var(--ink-3)" }}
+          className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-[8px] border p-3 font-mono text-[11px] sm:grid-cols-2"
+          style={{
+            backgroundColor: "var(--dock-canvas)",
+            borderColor: "var(--dock-line)",
+            color: "#6b6b73",
+          }}
         >
           {item.artifactRef ? (
             <>
               <dt>Artifact</dt>
-              <dd className="break-all font-mono" style={{ color: "var(--ink-2)" }}>{item.artifactRef}</dd>
+              <dd className="break-all" style={{ color: "var(--dock-ink-2)" }}>
+                {item.artifactRef}
+              </dd>
             </>
           ) : null}
           {item.artifactHash ? (
             <>
-              <dt>Artifact hash</dt>
-              <dd className="break-all font-mono" style={{ color: "var(--ink-2)" }} title={item.artifactHash}>
+              <dt>SHA-256</dt>
+              <dd className="break-all" style={{ color: "var(--dock-ink-2)" }} title={item.artifactHash}>
                 {item.artifactHash.slice(0, 16)}…
               </dd>
             </>
@@ -151,25 +208,48 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
         </dl>
       ) : null}
 
+      {githubArtifactUrl ? (
+        <div>
+          <a
+            href={githubArtifactUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[34px] items-center rounded-[8px] border px-3 py-1 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] [@media(pointer:coarse)]:min-h-[44px]"
+            style={{
+              borderColor: "var(--dock-line-2)",
+              color: "var(--dock-ready)",
+            }}
+          >
+            Open on GitHub -&gt;
+          </a>
+        </div>
+      ) : null}
+
       {options.length > 0 && (
-        <ul className="flex flex-col gap-1 text-[13px]" style={{ color: "var(--ink-2)" }}>
+        <ul className="flex flex-col gap-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
           {options.map((o) => (
             <li key={o.id} className="flex flex-col">
-              <span className="font-medium">{o.label}</span>
-              {o.description ? <span className="text-[12px]" style={{ color: "var(--ink-3)" }}>{o.description}</span> : null}
+              <span className="font-medium" style={{ color: "var(--dock-ink)" }}>
+                {o.label}
+              </span>
+              {o.description ? (
+                <span className="text-[12px]" style={{ color: "var(--dock-ink-2)" }}>
+                  {o.description}
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>
       )}
 
       {item.raw?.reason ? (
-        <p className="text-[13px] italic" style={{ color: "var(--ink-3)" }}>
-          Reason: {String(item.raw.reason)}
+        <p className="text-[12.5px]" style={{ color: "#6b6b73" }}>
+          {String(item.raw.reason)}
         </p>
       ) : null}
 
       {error ? (
-        <p className="text-[13px]" style={{ color: "#f87171" }} role="alert">
+        <p className="text-[12.5px]" style={{ color: "#f0b9b9" }} role="alert">
           {error}
         </p>
       ) : null}
@@ -182,85 +262,65 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
                 type="button"
                 onClick={() => openMode("answer")}
                 disabled={busy !== null}
-                className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-                style={{ background: "var(--ink)", color: "var(--surface-0)" }}
+                className="dock-action disabled:opacity-50"
               >
                 Answer
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => send("approve")}
+                onClick={() =>
+                  void send("approve")
+                }
                 disabled={busy !== null}
-                className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-                style={{ background: "var(--ink)", color: "var(--surface-0)" }}
+                className="dock-action disabled:opacity-50"
               >
-                {busy === "approve" ? "Approving…" : "Approve"}
+                {busy === "approve"
+                  ? isGithubAction
+                    ? "Executing on GitHub…"
+                    : "Approving…"
+                  : isGithubAction
+                    ? "Approve & execute on GitHub"
+                    : "Approve"}
               </button>
             )}
             <button
               type="button"
               onClick={() => openMode("changes")}
               disabled={busy !== null}
-              className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-              style={{ background: "var(--surface-2)", color: "var(--ink)", border: "1px solid var(--line-strong, var(--line))" }}
+              className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+              style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
             >
               Request changes
             </button>
-            {item.kind !== "question" && (
+            {item.kind !== "question" && !isGithubAction && (
               <button
                 type="button"
-                onClick={() => send("edit_accept", { note: text || undefined })}
+                onClick={() => void send("edit_accept", { note: text || undefined })}
                 disabled={busy !== null}
-                className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-                style={{ background: "var(--surface-2)", color: "var(--ink)", border: "1px solid var(--line-strong, var(--line))" }}
+                className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+                style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
               >
                 Edit &amp; accept
               </button>
             )}
             <button
               type="button"
-              onClick={() => openMode("reassign")}
-              disabled={busy !== null}
-              className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-              style={{ background: "transparent", color: "var(--ink-2)", border: "1px solid var(--line-strong, var(--line))" }}
-            >
-              Reassign
-            </button>
-            <button
-              type="button"
-              onClick={() => openMode("escalate")}
-              disabled={busy !== null}
-              className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-              style={{ background: "transparent", color: "var(--ink-2)", border: "1px solid var(--line-strong, var(--line))" }}
-            >
-              Escalate
-            </button>
-            <button
-              type="button"
               onClick={() => openMode("snooze")}
               disabled={busy !== null}
-              className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-              style={{ background: "transparent", color: "var(--ink-2)", border: "1px solid var(--line-strong, var(--line))" }}
+              className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+              style={{ borderColor: "var(--dock-line)", color: "var(--dock-ink-2)" }}
             >
               Snooze
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                send("snooze", { snoozeUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString() })
-              }
-              disabled={busy !== null}
-              className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-              style={{ background: "transparent", color: "var(--ink-2)", border: "1px solid var(--line-strong, var(--line))" }}
-            >
-              Archive
             </button>
           </div>
 
           {mode === "changes" && (
-            <div className="flex flex-col gap-2 rounded-[10px] p-3" style={{ background: "var(--surface-0)", border: "1px solid var(--line)" }}>
-              <label htmlFor={`changes-${id}`} className="text-[12px]" style={{ color: "var(--ink-3)" }}>
+            <div
+              className="flex flex-col gap-2 rounded-[8px] border p-3"
+              style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+            >
+              <label htmlFor={`changes-${id}`} className="text-[12px]" style={{ color: "var(--dock-ink-2)" }}>
                 What should change? A reason is required.
               </label>
               <textarea
@@ -268,15 +328,23 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 rows={3}
-                className="w-full rounded-[8px] p-2 text-[13px]"
-                style={{ background: "var(--surface-1)", color: "var(--ink)", border: "1px solid var(--line)" }}
+                className="w-full rounded-[8px] border p-2 text-[13px] outline-none"
+                style={{
+                  backgroundColor: "var(--dock-panel)",
+                  color: "var(--dock-ink)",
+                  borderColor: "var(--dock-line-2)",
+                }}
               />
               <button
                 type="button"
-                onClick={() => send("request_changes", { reason: text })}
+                onClick={() => void send("request_changes", { reason: text })}
                 disabled={busy !== null || text.trim().length === 0}
-                className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-                style={{ background: "var(--surface-2)", color: "var(--ink)", border: "1px solid var(--line-strong, var(--line))" }}
+                className="min-h-[36px] self-start rounded-[8px] border px-3 text-[12.5px] font-medium disabled:opacity-50"
+                style={{
+                  backgroundColor: "var(--dock-selection)",
+                  color: "var(--dock-ink)",
+                  borderColor: "var(--dock-line-2)",
+                }}
               >
                 Send request for changes
               </button>
@@ -284,8 +352,11 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
           )}
 
           {mode === "answer" && (
-            <div className="flex flex-col gap-2 rounded-[10px] p-3" style={{ background: "var(--surface-0)", border: "1px solid var(--line)" }}>
-              <label htmlFor={`answer-${id}`} className="text-[12px]" style={{ color: "var(--ink-3)" }}>
+            <div
+              className="flex flex-col gap-2 rounded-[8px] border p-3"
+              style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+            >
+              <label htmlFor={`answer-${id}`} className="text-[12px]" style={{ color: "var(--dock-ink-2)" }}>
                 Your answer (required).
               </label>
               <textarea
@@ -293,64 +364,58 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 rows={3}
-                className="w-full rounded-[8px] p-2 text-[13px]"
-                style={{ background: "var(--surface-1)", color: "var(--ink)", border: "1px solid var(--line)" }}
+                className="w-full rounded-[8px] border p-2 text-[13px] outline-none"
+                style={{
+                  backgroundColor: "var(--dock-panel)",
+                  color: "var(--dock-ink)",
+                  borderColor: "var(--dock-line-2)",
+                }}
               />
               <button
                 type="button"
-                onClick={() => send("answer", { note: text })}
+                onClick={() => void send("answer", { note: text })}
                 disabled={busy !== null || text.trim().length === 0}
-                className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-                style={{ background: "var(--ink)", color: "var(--surface-0)" }}
+                className="dock-action self-start disabled:opacity-50"
               >
                 Send answer
               </button>
             </div>
           )}
 
-          {(mode === "reassign" || mode === "escalate") && (
-            <div className="flex flex-col gap-2 rounded-[10px] p-3" style={{ background: "var(--surface-0)", border: "1px solid var(--line)" }}>
-              <label htmlFor={`${mode}-${id}`} className="text-[12px]" style={{ color: "var(--ink-3)" }}>
-                {mode === "reassign" ? "Who should take it? (optional note)" : "Why escalate? (optional note)"}
-              </label>
-              <input
-                id={`${mode}-${id}`}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                className="w-full rounded-[8px] p-2 text-[13px]"
-                style={{ background: "var(--surface-1)", color: "var(--ink)", border: "1px solid var(--line)" }}
-              />
-              <button
-                type="button"
-                onClick={() => send(mode, { note: text })}
-                disabled={busy !== null}
-                className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-                style={{ background: "var(--surface-2)", color: "var(--ink)", border: "1px solid var(--line-strong, var(--line))" }}
-              >
-                {mode === "reassign" ? "Reassign" : "Escalate"}
-              </button>
-            </div>
-          )}
-
           {mode === "snooze" && (
-            <div className="flex flex-wrap items-center gap-2 rounded-[10px] p-3" style={{ background: "var(--surface-0)", border: "1px solid var(--line)" }}>
+            <div
+              className="flex flex-wrap items-center gap-2 rounded-[8px] border p-3"
+              style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+            >
               <select
                 aria-label="Snooze for"
                 value={snoozeMs}
                 onChange={(e) => setSnoozeMs(Number(e.target.value))}
-                className="rounded-[8px] px-2 py-1 text-[13px]"
-                style={{ background: "var(--surface-1)", color: "var(--ink)", border: "1px solid var(--line)" }}
+                className="rounded-[8px] border px-2.5 py-1.5 text-[13px]"
+                style={{
+                  backgroundColor: "var(--dock-panel)",
+                  color: "var(--dock-ink)",
+                  borderColor: "var(--dock-line-2)",
+                }}
               >
                 {SNOOZE_CHOICES.map((c) => (
-                  <option key={c.ms} value={c.ms}>{c.label}</option>
+                  <option key={c.ms} value={c.ms}>
+                    {c.label}
+                  </option>
                 ))}
               </select>
               <button
                 type="button"
-                onClick={() => send("snooze", { snoozeUntil: new Date(Date.now() + snoozeMs).toISOString() })}
+                onClick={() =>
+                  void send("snooze", { snoozeUntil: new Date(Date.now() + snoozeMs).toISOString() })
+                }
                 disabled={busy !== null}
-                className="min-h-[40px] rounded-[10px] px-4 text-[13px] font-medium disabled:opacity-50"
-                style={{ background: "var(--surface-2)", color: "var(--ink)", border: "1px solid var(--line-strong, var(--line))" }}
+                className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium disabled:opacity-50"
+                style={{
+                  backgroundColor: "var(--dock-selection)",
+                  color: "var(--dock-ink)",
+                  borderColor: "var(--dock-line-2)",
+                }}
               >
                 Snooze
               </button>
@@ -360,17 +425,19 @@ export function DecisionCard({ item, onChanged }: { item: InboxCardItem; onChang
       )}
 
       {verdicts.length > 0 && (
-        <details className="text-[12px]" style={{ color: "var(--ink-3)" }}>
+        <details className="font-mono text-[11px]" style={{ color: "#6b6b73" }}>
           <summary className="cursor-pointer">Audit trail ({verdicts.length})</summary>
           <ol className="mt-2 flex flex-col gap-1.5">
             {verdicts.map((v) => (
               <li key={v.id} className="flex flex-col gap-0.5">
-                <span style={{ color: "var(--ink-2)" }}>
+                <span style={{ color: "var(--dock-ink-2)" }}>
                   {v.verdict} · {v.status} · {relative(v.createdAt)}
                 </span>
-                <span className="font-mono text-[11px]">artifact {v.artifactHash.slice(0, 12)}… · actor {v.actorId ? v.actorId.slice(0, 8) : "system"}</span>
-                {v.reason ? <span className="italic">reason: {v.reason}</span> : null}
-                {v.note ? <span>note: {v.note}</span> : null}
+                <span>
+                  artifact {v.artifactHash.slice(0, 12)}… · actor {v.actorId ? v.actorId.slice(0, 8) : "system"}
+                </span>
+                {v.reason ? <span>reason: {v.reason}</span> : null}
+                {v.note ? <span style={{ color: "var(--dock-ink-2)" }}>{v.note}</span> : null}
               </li>
             ))}
           </ol>

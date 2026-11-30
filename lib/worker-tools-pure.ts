@@ -334,6 +334,28 @@ export function summarizeToolCallLabel(toolName: string, args: unknown): string 
       const title = typeof record.title === "string" ? record.title.trim() : ""
       return clipLabel(title ? `Writing deliverable: ${title}` : "Writing deliverable")
     }
+    case "propose_github_issue": {
+      const repo = typeof record.repo === "string" ? record.repo.trim() : ""
+      const title = typeof record.title === "string" ? record.title.trim() : ""
+      return clipLabel(
+        repo && title
+          ? `Staging GitHub issue in ${repo}: ${title}`
+          : repo
+            ? `Staging GitHub issue in ${repo}`
+            : "Staging GitHub issue for Inbox approval",
+      )
+    }
+    case "propose_github_pr": {
+      const repo = typeof record.repo === "string" ? record.repo.trim() : ""
+      const title = typeof record.title === "string" ? record.title.trim() : ""
+      return clipLabel(
+        repo && title
+          ? `Staging draft PR in ${repo}: ${title}`
+          : repo
+            ? `Staging draft PR in ${repo}`
+            : "Staging draft PR for Inbox approval",
+      )
+    }
     default: {
       const safeName = typeof toolName === "string" && toolName.trim() ? toolName.trim() : "tool"
       return clipLabel(`Running ${safeName}`)
