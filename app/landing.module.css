@@ -154,7 +154,7 @@
   font-family: var(--font-geist-mono, ui-monospace), monospace;
   font-size: 11px;
   line-height: 1.5;
-  color: #6b6b73;
+  color: #8a8a93;
   background: #0e0e10;
 }
 
@@ -323,7 +323,7 @@
   font-family: var(--font-geist-mono, ui-monospace), monospace;
   font-size: 11px;
   line-height: 1.5;
-  color: #6b6b73;
+  color: #8a8a93;
 }
 
 .monoLabelSecondary {
@@ -337,7 +337,7 @@
   font-family: var(--font-geist-mono, ui-monospace), monospace;
   font-size: 11px;
   line-height: 1.5;
-  color: #6b6b73;
+  color: #8a8a93;
 }
 
 .briefDoc {
@@ -373,7 +373,7 @@
 .metaRow dt {
   font-family: var(--font-geist-mono, ui-monospace), monospace;
   font-size: 11px;
-  color: #6b6b73;
+  color: #8a8a93;
 }
 
 .metaRow dd {
@@ -522,6 +522,15 @@
   white-space: nowrap;
 }
 
+.chevron {
+  display: inline-block;
+  width: 12px;
+  text-align: right;
+  font-family: var(--font-geist-mono, ui-monospace), monospace;
+  font-size: 12px;
+  color: #8a8a93;
+}
+
 .traceDrawer {
   padding: 0 14px 12px 110px;
   display: flex;
@@ -533,7 +542,7 @@
   font-family: var(--font-geist-mono, ui-monospace), monospace;
   font-size: 11px;
   line-height: 1.5;
-  color: #6b6b73;
+  color: #8a8a93;
   overflow-wrap: anywhere;
 }
 
@@ -564,7 +573,8 @@
 
 .synthesisList {
   margin: 0;
-  padding-left: 18px;
+  padding-left: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -573,9 +583,22 @@
   color: #a1a1a8;
 }
 
+.synthesisItem {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.bulletDash {
+  flex: none;
+  font-family: var(--font-geist-mono, ui-monospace), monospace;
+  font-size: 12px;
+  color: #8a8a93;
+}
+
 /* Footer */
 .footer {
-  max-width: 1160px;
+  max-width: 1112px;
   width: calc(100% - 48px);
   margin: auto auto 0;
   padding: 20px 0 36px;
@@ -586,11 +609,11 @@
   align-items: center;
   gap: 16px;
   font-size: 13px;
-  color: #6b6b73;
+  color: #8a8a93;
 }
 
 .footerCopy {
-  color: #6b6b73;
+  color: #8a8a93;
 }
 
 .footerLinks {

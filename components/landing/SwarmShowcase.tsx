@@ -83,7 +83,7 @@ const SCENARIOS: Scenario[] = [
       "Grandfather existing cohorts for one billing cycle and gate overages behind Inbox approval.",
     ],
     imessagePreview:
-      "@Chief finished Pricing Migration ($0.03). Recommendation: ship hybrid $20 base + metered pack. Reply Y to stage the 2 implementation PRs.",
+      "@Chief finished pricing migration ($0.03). Recommendation: ship hybrid $20 base + metered pack. Reply Y to stage the 2 implementation PRs.",
     approvedReceipt: "Approved via Dinghy · 2 implementation tasks queued",
   },
   {
@@ -140,7 +140,7 @@ const SCENARIOS: Scenario[] = [
       "No vendor lock-in: x402 USDC channels settle per call without prepaid annual commits.",
     ],
     imessagePreview:
-      "@Chief finished Q4 Infra Audit ($0.02). Projected savings: $1,240/mo with zero p95 regression. Reply Y to open the index & routing PR.",
+      "@Chief finished Q4 infra audit ($0.02). Projected savings: $1,240/mo with zero p95 regression. Reply Y to open the index & routing PR.",
     approvedReceipt: "Approved via Dinghy · PR #412 staged for review",
   },
   {
@@ -197,7 +197,7 @@ const SCENARIOS: Scenario[] = [
       "Follow-up diligence FAQ brief is staged at $0.00 and ready whenever you approve.",
     ],
     imessagePreview:
-      "@Chief finished Seed Memo ($0.03). Partner brief and 18-mo model are ready. Reply Y to save to Knowledge and draft the partner email.",
+      "@Chief finished seed memo ($0.03). Partner brief and 18-mo model are ready. Reply Y to save to Knowledge and draft the partner email.",
     approvedReceipt: "Approved via Dinghy · Saved to Beacon OKF + draft staged",
   },
 ]
@@ -384,6 +384,9 @@ export function SwarmShowcase() {
                                 ? "Streaming…"
                                 : `Done · ${spec.cost}`}
                           </span>
+                          <span className={styles.chevron} aria-hidden="true">
+                            {isOpen ? "⌄" : "›"}
+                          </span>
                         </span>
                       </button>
                       {isOpen && (
@@ -411,7 +414,12 @@ export function SwarmShowcase() {
               </h3>
               <ul className={styles.synthesisList}>
                 {scenario.bullets.map((b) => (
-                  <li key={b}>{b}</li>
+                  <li key={b} className={styles.synthesisItem}>
+                    <span className={styles.bulletDash} aria-hidden="true">
+                      &mdash;
+                    </span>
+                    <span>{b}</span>
+                  </li>
                 ))}
               </ul>
             </div>
