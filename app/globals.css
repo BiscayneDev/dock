@@ -634,7 +634,7 @@ input::placeholder {
 .dock-rail { background: var(--dock-panel); color: var(--dock-ink); border-color: var(--dock-line); }
 .dock-rail a[aria-current] { background: var(--dock-selection); color: var(--dock-ink); }
 .dock-rail a[aria-current]:hover { background: rgba(255,255,255,.08); }
-@media (pointer: coarse) { .dock-entry button, .dock-rail a { min-height: 44px; } }
+@media (pointer: coarse), (max-width: 768px) { .dock-entry button, .dock-rail a, .dock-action { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .dock-entry *, .dock-rail * { animation: none !important; transition: none !important; } }
 
 .dock-workspace { background: var(--dock-canvas); --surface-0: var(--dock-canvas); --surface-1: var(--dock-panel); --ink: var(--dock-ink); --ink-2: var(--dock-ink-2); --line: var(--dock-line); --line-strong: var(--dock-line-2); }
