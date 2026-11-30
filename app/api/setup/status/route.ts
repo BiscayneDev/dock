@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { readFile, access } from "fs/promises"
 import { join } from "path"
 import { homedir } from "os"
+import { assistantContext } from "@/lib/assistant-store"
 
 const SETUP_PATH = join(process.cwd(), "data", "setup.json")
 const ENV_LOCAL_PATH = join(process.cwd(), ".env.local")
@@ -29,6 +30,36 @@ interface HealthCheck {
 }
 
 export async function GET(request: Request) {
+  const ctx = await assistantContext()
+
+  // Non-owner workspaces read strictly their own Supabase workspace & chief metadata, never owner data/setup.json.
+  if (ctx && !ctx.isOwner) {
+    const [{ data: ws }, { data: chief }] = await Promise.all([
+      ctx.supabase.from("workspaces").select("name").eq("id", ctx.workspaceId).maybeSingle(),
+      ctx.supabase
+        .from("agents")
+        .select("display_name")
+        .eq("workspace_id", ctx.workspaceId)
+        .eq("kind", "chief_of_staff")
+        .limit(1)
+        .maybeSingle(),
+    ])
+    const companyName = typeof ws?.name === "string" && ws.name.trim() ? ws.name.trim() : undefined
+    const assistantName =
+      typeof chief?.display_name === "string" && chief.display_name.trim()
+        ? chief.display_name.trim()
+        : undefined
+    const emailHandle = ctx.email ? ctx.email.split("@")[0] : undefined
+    return NextResponse.json({
+      completed: true,
+      demoMode: false,
+      runtimeType: "shipyard",
+      userName: emailHandle,
+      assistantName,
+      companyName,
+    })
+  }
+
   const url = new URL(request.url)
   const includeHealth = url.searchParams.get("health") === "true"
 
@@ -50,7 +81,6 @@ export async function GET(request: Request) {
     if (includeHealth && data.completed) {
       const checks: HealthCheck[] = []
 
-      // Check 1: .env.local exists
       try {
         await access(ENV_LOCAL_PATH)
         const envContent = await readFile(ENV_LOCAL_PATH, "utf-8")
@@ -64,7 +94,6 @@ export async function GET(request: Request) {
         checks.push({ name: "Environment file", status: data.demoMode ? "warn" : "fail", message: ".env.local not found — secrets not configured" })
       }
 
-      // Check 2: Gateway connectivity (skip in demo mode)
       if (!data.demoMode && data.gatewayUrl) {
         try {
           const controller = new AbortController()
@@ -85,7 +114,6 @@ export async function GET(request: Request) {
         checks.push({ name: "OpenClaw gateway", status: "warn", message: "Skipped — running in demo mode" })
       }
 
-      // Check 3: Workspace directory
       const workspacePath = data.workspace
         ? data.workspace.replace("~", homedir())
         : join(homedir(), "clawd")

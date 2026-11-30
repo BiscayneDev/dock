@@ -32,16 +32,29 @@ function RunTrace({ conversationId, runId }: { conversationId: string; runId: st
 
   useEffect(() => {
     if (!open || data) return
-    setLoading(true)
-    setFailed(false)
-    fetch(`/api/runs/${encodeURIComponent(conversationId)}/${encodeURIComponent(runId)}`, { cache: "no-store" })
-      .then(async (res) => {
+    let cancelled = false
+    async function load() {
+      await Promise.resolve()
+      if (cancelled) return
+      setLoading(true)
+      setFailed(false)
+      try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(conversationId)}/${encodeURIComponent(runId)}`, {
+          cache: "no-store",
+        })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return (await res.json()) as RunPayload
-      })
-      .then((payload) => setData(payload))
-      .catch(() => setFailed(true))
-      .finally(() => setLoading(false))
+        const payload = (await res.json()) as RunPayload
+        if (!cancelled) setData(payload)
+      } catch {
+        if (!cancelled) setFailed(true)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
   }, [open, data, conversationId, runId])
 
   return (
@@ -81,6 +94,7 @@ function AnswerMessage({
   conversationId,
   runId,
   briefIds,
+  toolsUsed,
   kind,
   onSettled,
   onMakeTask,
@@ -92,6 +106,7 @@ function AnswerMessage({
   conversationId: string
   runId?: string
   briefIds?: string[]
+  toolsUsed?: string[]
   kind?: string
   onSettled?: () => void
   onMakeTask?: (text: string) => void
@@ -100,10 +115,32 @@ function AnswerMessage({
   const visible = stripBriefBlocks(text)
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[12px] font-medium" style={{ color: agent.accent }}>
-        {agent.emoji} {agent.name}
-        {kind === "result" && <span style={{ color: "var(--ink-3)" }}> · result</span>}
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-[12px] font-medium" style={{ color: "var(--dock-ink-2)" }}>
+          {agent.name}
+          {kind === "result" && <span style={{ color: "var(--dock-ink-3)" }}> · result</span>}
+        </p>
+        {toolsUsed &&
+          toolsUsed.map((toolName) => (
+            <span
+              key={toolName}
+              className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
+              style={{
+                borderColor: "var(--dock-line)",
+                backgroundColor: "var(--dock-surface)",
+                color: "var(--dock-ink-3)",
+              }}
+            >
+              {toolName === "recall_knowledge"
+                ? "recalled knowledge"
+                : toolName === "inspect_workspace"
+                  ? "inspected workspace"
+                  : toolName === "stage_swarm_brief"
+                    ? "staged 4-agent swarm"
+                    : toolName}
+            </span>
+          ))}
+      </div>
       {visible && (
         <p className="whitespace-pre-wrap text-[15px] leading-relaxed" style={{ color: "var(--ink)" }}>
           {visible}
@@ -337,6 +374,7 @@ export function ChatThread({
                 conversationId={conversationId}
                 runId={(message.metadata as { runId?: string } | undefined)?.runId}
                 briefIds={(message.metadata as { briefIds?: string[] } | undefined)?.briefIds}
+                toolsUsed={(message.metadata as { toolsUsed?: string[] } | undefined)?.toolsUsed}
                 kind={(message.metadata as { kind?: string } | undefined)?.kind}
                 onSettled={() => {
                   onRefresh().catch(() => null)

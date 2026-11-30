@@ -1,4 +1,5 @@
-import { createUIMessageStream, createUIMessageStreamResponse } from "ai"
+import { createUIMessageStream, createUIMessageStreamResponse, generateText } from "ai"
+import { createOpenAI } from "@ai-sdk/openai"
 import { randomUUID } from "crypto"
 import { after } from "next/server"
 import { runtime } from "@/lib/runtime"
@@ -9,6 +10,7 @@ import {
   listConfiguredProviders,
   parseModelRef,
   resolveModel,
+  resolveModelRef,
   type ResolvedModel,
 } from "@/lib/inference"
 import { appendEvent, appendMessage, ensureConversation, finishRun, startRun } from "@/lib/conversations"
@@ -19,20 +21,22 @@ import {
   listAssistantMessages,
   type AssistantContext,
 } from "@/lib/assistant-store"
-import { createShipyardCapture } from "@/lib/inference/shipyard-capture"
+import { createCapturingFetch, createShipyardCapture } from "@/lib/inference/shipyard-capture"
+import { inferenceOrigin, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
 import { CHIEF_RUNTIME_AGENT } from "@/lib/tenancy"
 import { chiefSystemPrompt } from "@/lib/onboarding-server"
 import { recordTurn } from "@/lib/memory"
 import { buildProtocolPrompt, MAKE_TASK_INSTRUCTION, parseBriefBlocks, parseMention, pickChief } from "@/lib/briefs"
 import { createBriefs, loadRoster, maxBriefBudgetCents } from "@/lib/briefs-store"
+import { buildChiefExecutiveTools } from "@/lib/chief-chat-tools"
+import { CHIEF_EXECUTIVE_TOOLS_PROMPT } from "@/lib/chief-chat-tools-pure"
 
 const HISTORY_TURNS = 20
 const HISTORY_CHARS = 12000
-// "Make this a task" reads the whole thread before the chief decides what the task is.
 const TASK_HISTORY_TURNS = 400
 const TASK_HISTORY_CHARS = 150000
 
-/** Recent turns of an assistant chat, oldest first, within a fixed budget. Fails open to no history. */
 async function priorTurns(
   ctx: AssistantContext,
   conversationId: string,
@@ -52,7 +56,6 @@ async function priorTurns(
   }
   return kept
 }
-
 
 interface IncomingMessage {
   id?: string
@@ -80,9 +83,7 @@ export async function POST(request: Request) {
     agent?: string
     sessionId?: string
     taskId?: string
-    /** Optional per-message model, `provider/model-id`. Absent = agent default. */
     model?: unknown
-    /** Set by "Make this a task": the chief reads the whole thread and decides the task. */
     makeTask?: boolean
   }
 
@@ -98,11 +99,8 @@ export async function POST(request: Request) {
     return new Response("Message is required", { status: 400 })
   }
 
-  // Per-call cost capture for Shipyard models (telemetry only; see shipyard-capture.ts).
   const capture = createShipyardCapture()
 
-  // Per-message model override. Absent keeps the agent default exactly as before.
-  // Fail closed: the provider must be configured on this server and the model must build.
   let override: ResolvedModel | null = null
   if (body.model !== undefined && body.model !== null) {
     const ref = typeof body.model === "string" ? body.model.trim() : ""
@@ -119,28 +117,37 @@ export async function POST(request: Request) {
     }
   }
 
-  // Assistant chats live in Supabase and carry a project. Older file chats keep the file path, with no project.
   const ctx = await assistantContext()
   const roster = ctx ? await loadRoster(ctx.supabase, ctx.workspaceId).catch(() => []) : []
-  // No agent chosen: the workspace's chief answers. The runtime constant only covers signed-out, file-backed chats.
   const chiefAgent = pickChief(roster)?.key ?? CHIEF_RUNTIME_AGENT
   if (!agent) agent = chiefAgent
 
-  await ensureConversation(conversationId, {
-    title: conversationId === "main-chat" ? "Main chat" : "Untitled conversation",
-    agent,
-    taskId,
-  })
+  // Never write single-owner file shadows on Vercel or for non-owner beta workspaces.
+  const allowFileShadow = (!ctx || ctx.isOwner) && !process.env.VERCEL && !process.env.VERCEL_ENV
+  if (allowFileShadow) {
+    await ensureConversation(conversationId, {
+      title: conversationId === "main-chat" ? "Main chat" : "Untitled conversation",
+      agent,
+      taskId,
+    }).catch(() => null)
+  }
 
   const assistantChat = ctx ? await getAssistantConversation(ctx, conversationId) : null
+  if (ctx && !ctx.isOwner && !assistantChat) {
+    return Response.json({ error: "Conversation not found" }, { status: 404 })
+  }
+
   const projectId = assistantChat?.projectId ?? null
   const makeTask = body.makeTask === true
-  const history = assistantChat && ctx
-    ? await priorTurns(ctx, conversationId, makeTask ? { turns: TASK_HISTORY_TURNS, chars: TASK_HISTORY_CHARS } : undefined)
-    : []
+  const history =
+    assistantChat && ctx
+      ? await priorTurns(
+          ctx,
+          conversationId,
+          makeTask ? { turns: TASK_HISTORY_TURNS, chars: TASK_HISTORY_CHARS } : undefined,
+        )
+      : []
 
-  // @mention routes this turn to a roster agent. The mention is stripped from what the model sees;
-  // the thread keeps the owner's original text. Mentions never approve or spawn work by themselves.
   let modelPrompt = prompt
   if (assistantChat && ctx && projectId) {
     const mention = parseMention(prompt, roster)
@@ -150,45 +157,88 @@ export async function POST(request: Request) {
     }
   }
 
-  const resolvedModel = override ?? resolveModel(agent, capture)
+  const isChiefWithWorkspace = Boolean(assistantChat && ctx && agent === chiefAgent)
 
-  const run = await startRun(conversationId, {
-    agent,
-    runtime: resolvedModel ? `inference:${resolvedModel.label}` : runtime.name,
-    taskId,
-  })
+  // Resolve model: prefer explicit composer override, then Shipyard auto (`x-dock-run: worker` when Chief tools
+  // are attached so tiny 3B local dev models do not stall tool calls), then per-agent env model.
+  let resolvedModel = override
+  if (!resolvedModel) {
+    const configuredRef = resolveModelRef(agent)
+    const isTinyLocalDev = Boolean(configuredRef && /^ollama\/.*:3b/i.test(configuredRef))
+    let shipyardKey = process.env.SHIPYARD_INFERENCE_API_KEY?.trim() || null
+    if (!shipyardKey && ctx) {
+      const rk = await routeKeyForWorkspace(ctx.supabase, ctx.workspaceId).catch(() => null)
+      if (rk && "key" in rk && typeof rk.key === "string" && rk.key.trim()) {
+        shipyardKey = rk.key.trim()
+      }
+    }
+    const shipyardAvailable = Boolean(process.env.SHIPYARD_INFERENCE_URL || shipyardKey)
 
-  await appendEvent(conversationId, {
-    type: "run.started",
-    runId: run.id,
-    agent,
-    summary: `${agent} started a streamed run via ${resolvedModel ? resolvedModel.label : runtime.name}`,
-    data: { runtime: resolvedModel ? `inference:${resolvedModel.label}` : runtime.name, taskId, projectId },
-  })
+    if (shipyardAvailable && (!configuredRef || (isChiefWithWorkspace && isTinyLocalDev))) {
+      const origin = inferenceOrigin()
+      const baseURL = `${origin}/v1`
+      const shipyard = createOpenAI({
+        apiKey: shipyardKey ?? "dev-key",
+        baseURL,
+        ...(isChiefWithWorkspace ? { headers: { "x-dock-run": "worker" } } : {}),
+        fetch: createCapturingFetch(baseURL, capture),
+      })
+      resolvedModel = {
+        model: shipyard.chat("auto"),
+        label: SHIPYARD_AUTO_MODEL,
+        provider: "shipyard",
+        modelId: "auto",
+      }
+    } else {
+      resolvedModel = resolveModel(agent, capture)
+    }
+  }
+
+  const runId = allowFileShadow
+    ? (
+        await startRun(conversationId, {
+          agent,
+          runtime: resolvedModel ? `inference:${resolvedModel.label}` : runtime.name,
+          taskId,
+        })
+      ).id
+    : randomUUID()
+
+  if (allowFileShadow) {
+    await appendEvent(conversationId, {
+      type: "run.started",
+      runId,
+      agent,
+      summary: `${agent} started a streamed run via ${resolvedModel ? resolvedModel.label : runtime.name}`,
+      data: { runtime: resolvedModel ? `inference:${resolvedModel.label}` : runtime.name, taskId, projectId },
+    }).catch(() => null)
+  }
 
   if (assistantChat && ctx) {
     await appendAssistantMessage(ctx, conversationId, {
       role: "user",
       content: prompt,
       agent,
-      meta: { runId: run.id, projectId },
+      meta: { runId, projectId },
     })
-  } else {
+  } else if (allowFileShadow) {
     await appendMessage(conversationId, {
       role: "user",
       text: prompt,
       agent,
       timestamp: Date.now(),
-      runId: run.id,
+      runId,
     })
   }
 
-  await appendEvent(conversationId, {
-    type: "message.user",
-    runId: run.id,
-    agent,
-    summary: `User sent a streamed message to ${agent}`,
-  })
+  if (allowFileShadow) {
+    await appendEvent(conversationId, {
+      type: "message.user",
+      runId,
+      agent,
+      summary: `User sent a streamed message to ${agent}`,
+    }).catch(() => null)
+  }
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
@@ -199,37 +249,85 @@ export async function POST(request: Request) {
       try {
         let reply = ""
 
-        // Chief of Staff only: saved onboarding profile and enabled rules (null when none saved).
-        // Project chats teach every agent the task protocol: tasks are proposed for approval, never started from chat.
+        const chiefToolBundle =
+          isChiefWithWorkspace && ctx
+            ? buildChiefExecutiveTools({
+                ctx,
+                projectId,
+                conversationId,
+                chiefKey: chiefAgent,
+                roster,
+              })
+            : null
+
         const base = agent === chiefAgent ? await chiefSystemPrompt(projectId, prompt) : null
-        const system = projectId
-          ? [base, buildProtocolPrompt(roster), makeTask ? MAKE_TASK_INSTRUCTION : null].filter(Boolean).join("\n\n")
-          : base
+        const systemParts = [
+          base,
+          chiefToolBundle ? CHIEF_EXECUTIVE_TOOLS_PROMPT : null,
+          projectId ? buildProtocolPrompt(roster) : null,
+          projectId && makeTask ? MAKE_TASK_INSTRUCTION : null,
+        ].filter(Boolean)
+        const system = systemParts.length > 0 ? systemParts.join("\n\n") : null
+
         const result = await inferenceStream({
           message: modelPrompt,
           agent,
           override: resolvedModel,
           system: system ?? undefined,
           history: history.length > 0 ? history : undefined,
+          tools: chiefToolBundle?.tools,
+          maxSteps: 3,
+          maxOutputTokens: chiefToolBundle ? 1200 : undefined,
         })
+
         let telemetry: ReturnType<typeof collectRunTelemetry> = null
         if (result) {
-          // Real token streaming through the inference layer
           for await (const delta of result.textStream) {
             reply += delta
             writer.write({ type: "text-delta", id: textId, delta })
           }
-          // Per-call usage from the SDK; cost from the Shipyard capture. Fail open.
+
+          let steps: Awaited<typeof result.steps> = []
           try {
-            telemetry = collectRunTelemetry(await result.steps, capture)
+            steps = await result.steps
+            telemetry = collectRunTelemetry(steps, capture)
           } catch {
             telemetry = null
           }
+
+          // AI SDK v6 safeguard: if Chief spent its steps executing tools without a final prose step,
+          // synthesize a concise plain-text reply over the serialized tool results.
+          if (!reply.trim() && steps.length > 0 && resolvedModel) {
+            const evidence = steps
+              .flatMap((s) => s.toolResults ?? [])
+              .map((tr) => `[${tr.toolName}] ${JSON.stringify("output" in tr ? tr.output : tr)}`)
+              .join("\n\n")
+              .slice(0, 8000)
+            if (evidence) {
+              try {
+                const synth = await generateText({
+                  model: resolvedModel.model,
+                  system: system ?? undefined,
+                  prompt: `${modelPrompt}\n\n---\nTOOL RESULTS:\n${evidence}\n\n---\nSummarize what you found or staged for the owner in 2–4 concise sentences.`,
+                  maxOutputTokens: 500,
+                })
+                if (synth.text.trim()) {
+                  reply = synth.text.trim()
+                  writer.write({ type: "text-delta", id: textId, delta: reply })
+                }
+              } catch {
+                // Fall back to deterministic summary below if synthesis call fails
+              }
+            }
+            if (!reply.trim() && chiefToolBundle && chiefToolBundle.stagedBriefIds.length > 0) {
+              reply =
+                "Staged a $0.00 proposed 4-specialist Swarm Brief below. Review the assignments and approve inline or open Work to stream all four specialists live."
+              writer.write({ type: "text-delta", id: textId, delta: reply })
+            }
+          }
         } else {
-          // Fall back to the AgentRuntime pipeline (chunked fake streaming)
           reply = await runtime.chat({ message: prompt, sessionId })
           const chunks = reply.match(/.{1,24}(\s|$)/g) ?? [reply]
-
           for (const chunk of chunks) {
             writer.write({ type: "text-delta", id: textId, delta: chunk })
           }
@@ -239,17 +337,14 @@ export async function POST(request: Request) {
         writer.write({ type: "finish-step" })
 
         if (assistantChat && ctx) {
-          // Task blocks (fenced as brief) become proposals (state: proposed). They are stripped from the stored text and shown as task cards.
           let storedText = reply
-          let briefIds: string[] = []
+          let fencedBriefIds: string[] = []
           if (projectId) {
             const parsed = parseBriefBlocks(reply, maxBriefBudgetCents())
             storedText = parsed.text
             if (parsed.proposals.length > 0) {
-              // Proposals may only name roster agents; anything else falls back to the chief.
               const known = new Set(roster.map((a) => a.key))
               const chief = pickChief(roster)?.key ?? agent
-              // Unknown agents fall back to the chief; a proposal never names an agent outside the roster.
               const resolve = (key: string | null) => (key && known.has(key) ? key : chief)
               const proposals = parsed.proposals.map((p) => ({
                 ...p,
@@ -264,16 +359,27 @@ export async function POST(request: Request) {
                 console.error("[briefs] could not store proposals", error)
                 return []
               })
-              briefIds = briefs.map((b) => b.id)
+              fencedBriefIds = briefs.map((b) => b.id)
             }
           }
+
+          const allBriefIds = Array.from(
+            new Set([...(chiefToolBundle?.stagedBriefIds ?? []), ...fencedBriefIds]),
+          )
+          const toolsUsed = chiefToolBundle?.usedTools ?? []
+
           await appendAssistantMessage(ctx, conversationId, {
             role: "assistant",
             content: storedText,
             agent,
-            meta: { runId: run.id, projectId, ...(briefIds.length > 0 ? { briefIds } : {}) },
+            meta: {
+              runId,
+              projectId,
+              ...(allBriefIds.length > 0 ? { briefIds: allBriefIds } : {}),
+              ...(toolsUsed.length > 0 ? { toolsUsed } : {}),
+            },
           })
-          // Shipyard Memory: conversation scope + durable facts, after the reply. Never blocks it.
+
           const turnOwner = { userId: ctx.userId, workspaceId: ctx.workspaceId }
           const turn = { userText: prompt, assistantText: storedText }
           try {
@@ -281,38 +387,46 @@ export async function POST(request: Request) {
           } catch {
             void recordTurn(turnOwner, conversationId, projectId, turn)
           }
-        } else {
+        } else if (allowFileShadow) {
           await appendMessage(conversationId, {
             role: "assistant",
             text: reply,
             agent,
             timestamp: Date.now(),
-            runId: run.id,
+            runId,
           })
         }
-        await appendEvent(conversationId, {
-          type: "message.assistant",
-          runId: run.id,
-          agent,
-          summary: `${agent} replied in streamed chat`,
-        })
-        await finishRun(conversationId, run.id, { status: "completed", telemetry: telemetry ?? undefined })
-        await appendEvent(conversationId, {
-          type: "run.completed",
-          runId: run.id,
-          agent,
-          summary: `${agent} completed the streamed run`,
-        })
+
+        if (allowFileShadow) {
+          await appendEvent(conversationId, {
+            type: "message.assistant",
+            runId,
+            agent,
+            summary: `${agent} replied in streamed chat`,
+          }).catch(() => null)
+          await finishRun(conversationId, runId, {
+            status: "completed",
+            telemetry: telemetry ?? undefined,
+          }).catch(() => null)
+          await appendEvent(conversationId, {
+            type: "run.completed",
+            runId,
+            agent,
+            summary: `${agent} completed the streamed run`,
+          }).catch(() => null)
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to process message"
-        await finishRun(conversationId, run.id, { status: "failed", error: message }).catch(() => null)
-        await appendEvent(conversationId, {
-          type: "run.failed",
-          runId: run.id,
-          agent,
-          summary: `${agent} failed the streamed run`,
-          data: { error: message },
-        }).catch(() => null)
+        if (allowFileShadow) {
+          await finishRun(conversationId, runId, { status: "failed", error: message }).catch(() => null)
+          await appendEvent(conversationId, {
+            type: "run.failed",
+            runId,
+            agent,
+            summary: `${agent} failed the streamed run`,
+            data: { error: message },
+          }).catch(() => null)
+        }
         throw error
       }
     },

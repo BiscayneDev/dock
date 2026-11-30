@@ -1,66 +1,23 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile } from "fs/promises"
-import { join } from "path"
 import type { Task } from "@/lib/tasks"
 import { enrichTaskBrief } from "@/lib/task-enrichment"
 import { quoteBriefTools } from "@/lib/brief-quote"
 import { appendEvent, ensureTaskConversation } from "@/lib/conversations"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
-
-const DATA_PATH = join(process.cwd(), "data", "tasks.json")
-
-// ── Storage helpers ──────────────────────────────────────────────────────────
-
-async function readTasksFromFile(): Promise<Task[]> {
-  try {
-    const raw = await readFile(DATA_PATH, "utf-8")
-    return JSON.parse(raw)
-  } catch {
-    return []
-  }
-}
-
-async function writeTasksToFile(tasks: Task[]): Promise<void> {
-  await writeFile(DATA_PATH, JSON.stringify(tasks, null, 2), "utf-8")
-}
-
-async function readTasks(): Promise<Task[]> {
-  if (process.env.KV_REST_API_URL) {
-    try {
-      const { kv } = await import("@vercel/kv")
-      const tasks = await kv.get<Task[]>("tasks")
-      return tasks ?? []
-    } catch {
-      // Fall through to file
-    }
-  }
-  return readTasksFromFile()
-}
-
-async function writeTasks(tasks: Task[]): Promise<void> {
-  if (process.env.KV_REST_API_URL) {
-    try {
-      const { kv } = await import("@vercel/kv")
-      await kv.set("tasks", tasks)
-      return
-    } catch {
-      // Fall through to file
-    }
-  }
-  await writeTasksToFile(tasks)
-}
-
-// ── Route handlers ───────────────────────────────────────────────────────────
+import { assistantContext } from "@/lib/assistant-store"
+import { readTasksForContext, writeTasksForContext } from "@/lib/tasks-store"
 
 export async function GET() {
-  const tasks = await readTasks()
+  const ctx = await assistantContext()
+  const tasks = await readTasksForContext(ctx)
   return NextResponse.json(tasks)
 }
 
 export async function POST(request: Request) {
   try {
+    const ctx = await assistantContext()
     const body = await request.json()
-    const tasks = await readTasks()
+    const tasks = await readTasksForContext(ctx)
 
     const newTask: Task = {
       id: `task-${Date.now()}`,
@@ -96,9 +53,9 @@ export async function POST(request: Request) {
     }
 
     const updated = [...tasks, newTask]
-    await writeTasks(updated)
+    await writeTasksForContext(ctx, updated)
 
-    if (newTask.column === "planning") {
+    if ((!ctx || ctx.isOwner) && newTask.column === "planning") {
       const conversation = await ensureTaskConversation({
         taskId: newTask.id,
         title: newTask.enrichedTitle ?? newTask.title,

@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { currentUser, sessionClient } from "@/lib/tenancy"
 import { loadWorkspaceId } from "@/lib/onboarding-server"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
+import { isInstanceOwnerEmail } from "@/lib/owner-gate"
 
 // Assistant conversations in Supabase (migration 0004). Every call runs with the signed-in user's session,
 // so RLS limits rows to the user's own workspace. project_id null = "No project".
@@ -12,6 +13,8 @@ export interface AssistantContext {
   supabase: SupabaseClient
   userId: string
   workspaceId: string
+  email?: string | null
+  isOwner?: boolean
 }
 
 export interface AssistantConversation {
@@ -48,7 +51,9 @@ export async function assistantContext(): Promise<AssistantContext | null> {
     if (!user) return null
     const workspaceId = await loadWorkspaceId(supabase, user.id)
     if (!workspaceId) return null
-    return { supabase, userId: user.id, workspaceId }
+    const email = user.email ?? null
+    const isOwner = isInstanceOwnerEmail(email, process.env.DOCK_OWNER_EMAIL)
+    return { supabase, userId: user.id, workspaceId, email, isOwner }
   } catch {
     return null
   }

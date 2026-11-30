@@ -40,13 +40,13 @@ export interface AgentDef {
   description: string
 }
 
-// Fallback roster; the live list comes from /api/agents.
+// Fallback roster; the live list comes from /api/agents (zero emoji per DESIGN.md).
 export const AGENTS: AgentDef[] = [
-  { id: CHIEF_RUNTIME_KEY, name: "Chief of staff", emoji: "🧭", accent: "#7c3aed", description: "Chief of Staff" },
-  { id: "scout", name: "Scout", emoji: "🔭", accent: "#06b6d4", description: "Market Intel" },
-  { id: "builder", name: "Builder", emoji: "⚡", accent: "#10b981", description: "Full-Stack Dev" },
-  { id: "baron", name: "Baron", emoji: "🏦", accent: "#ec4899", description: "The Banker" },
-  { id: "deal-flow", name: "Deal Flow", emoji: "🤝", accent: "#f59e0b", description: "Partnership Radar" },
+  { id: CHIEF_RUNTIME_KEY, name: "Chief of Staff", emoji: "", accent: "var(--dock-ink)", description: "Chief of Staff" },
+  { id: "scout", name: "Researcher", emoji: "", accent: "var(--dock-ink-2)", description: "Market Intel" },
+  { id: "builder", name: "Builder", emoji: "", accent: "var(--dock-ink-2)", description: "Full-Stack Dev" },
+  { id: "baron", name: "Operations", emoji: "", accent: "var(--dock-ink-2)", description: "Unit Economics" },
+  { id: "deal-flow", name: "Growth", emoji: "", accent: "var(--dock-ink-2)", description: "Distribution" },
 ]
 
 export function relativeTime(value: string | number): string {
@@ -71,6 +71,7 @@ export function toInitialMessages(detail: ConversationDetail | null): UIMessage[
     metadata: {
       ...(message.runId ? { runId: message.runId } : {}),
       ...(Array.isArray(message.meta?.briefIds) ? { briefIds: message.meta.briefIds as string[] } : {}),
+      ...(Array.isArray(message.meta?.toolsUsed) ? { toolsUsed: message.meta.toolsUsed as string[] } : {}),
       ...(typeof message.meta?.kind === "string" ? { kind: message.meta.kind as string } : {}),
     },
   })) as UIMessage[]

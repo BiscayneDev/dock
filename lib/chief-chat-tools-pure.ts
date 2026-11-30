@@ -1,0 +1,98 @@
+// Pure Chief of Staff executive tool validation & ranking helpers (Option B).
+// Zero external imports so `node --test` runs this module directly under Node 25.
+
+export interface RankableKnowledgeDoc {
+  docId: string
+  title: string
+  type: string
+  trustTier: string
+  tags?: string[]
+  description?: string | null
+  body: string
+}
+
+export interface RankedKnowledgeHit {
+  docId: string
+  title: string
+  type: string
+  trustTier: string
+  score: number
+  excerpt: string
+}
+
+export const CHIEF_EXECUTIVE_TOOLS_PROMPT = [
+  "You have three workspace tools:",
+  "- `recall_knowledge`: search saved Beacon Knowledge documents before answering questions about prior research, policies, pricing, or decisions.",
+  "- `inspect_workspace`: inspect active/recent Swarm Briefs, pending `/inbox` approvals, and specialist crew status.",
+  "- `stage_swarm_brief`: when the owner asks to launch, research, benchmark, audit, or execute a multi-step initiative with their crew, stage a `$0.00` proposed 4-specialist Swarm Brief (`state: proposed` — zero spend until the owner approves). Never call `stage_swarm_brief` for casual Q&A.",
+  "After calling any tool (at most 1–2 tool steps), reply concisely in plain prose summarizing what you found or staged.",
+].join("\n")
+
+function tokenizeQuery(query: string): string[] {
+  const raw = query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s_-]+/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+  return Array.from(new Set(raw)).slice(0, 16)
+}
+
+export function rankKnowledgeDocsForQuery(
+  docs: RankableKnowledgeDoc[],
+  query: string,
+  limit = 5,
+): RankedKnowledgeHit[] {
+  const tokens = tokenizeQuery(query)
+  const cap = Math.max(1, Math.min(10, Math.trunc(limit)))
+
+  const scored = docs.map((doc) => {
+    const titleLower = (doc.title ?? "").toLowerCase()
+    const idLower = (doc.docId ?? "").toLowerCase()
+    const descLower = (doc.description ?? "").toLowerCase()
+    const tagsLower = (doc.tags ?? []).join(" ").toLowerCase()
+    const bodyLower = (doc.body ?? "").toLowerCase()
+
+    let score = tokens.length === 0 ? 1 : 0
+    for (const tok of tokens) {
+      if (titleLower.includes(tok)) score += 6
+      if (idLower.includes(tok)) score += 5
+      if (tagsLower.includes(tok)) score += 4
+      if (descLower.includes(tok)) score += 3
+      if (bodyLower.includes(tok)) score += 2
+    }
+    if (doc.trustTier === "canonical") score += 0.5
+    else if (doc.trustTier === "human-reviewed") score += 0.25
+
+    const cleanBody = (doc.body ?? "").replace(/\s+/g, " ").trim()
+    return {
+      docId: doc.docId,
+      title: doc.title,
+      type: doc.type,
+      trustTier: doc.trustTier,
+      score,
+      excerpt: cleanBody.length > 360 ? `${cleanBody.slice(0, 359)}…` : cleanBody,
+    }
+  })
+
+  return scored
+    .filter((hit) => hit.score > 0)
+    .sort((a, b) => b.score - a.score || a.docId.localeCompare(b.docId))
+    .slice(0, cap)
+}
+
+export function normalizeChiefSwarmGoal(rawGoal: unknown): { ok: true; goal: string } | { ok: false; error: string } {
+  const goal = typeof rawGoal === "string" ? rawGoal.replace(/\s+/g, " ").trim() : ""
+  if (goal.length < 8) {
+    return { ok: false, error: "Goal must be at least 8 characters." }
+  }
+  return {
+    ok: true,
+    goal: goal.length > 280 ? `${goal.slice(0, 277).trimEnd()}...` : goal,
+  }
+}
+
+export function clampChiefSwarmBudgetCents(rawBudgetCents: unknown): number {
+  const n = typeof rawBudgetCents === "number" && Number.isFinite(rawBudgetCents) ? Math.round(rawBudgetCents) : 40
+  return Math.max(4, Math.min(200, n))
+}

@@ -5,6 +5,7 @@ import { listConversations, type ConversationSummary } from "@/lib/conversations
 import { listAlerts, syncDerivedAlertsFromRuns } from "@/lib/alerts"
 import type { Task } from "@/lib/tasks"
 import { fetchProjects, type Repo } from "@/app/api/projects/route"
+import { assistantContext } from "@/lib/assistant-store"
 
 const TASKS_PATH = join(process.cwd(), "data", "tasks.json")
 
@@ -33,6 +34,36 @@ export interface ProjectWarRoomResponse {
 }
 
 export async function getProjectWarRoom(projectName: string): Promise<ProjectWarRoomResponse | null> {
+  const ctx = await assistantContext()
+
+  // Non-owner workspaces see strictly their own workspace project rows, never owner repos/tasks/alerts.
+  if (ctx && !ctx.isOwner) {
+    const { data } = await ctx.supabase
+      .from("projects")
+      .select("id, name, goal, created_at, updated_at")
+      .eq("workspace_id", ctx.workspaceId)
+      .eq("name", projectName)
+      .limit(1)
+      .maybeSingle()
+    if (!data) return null
+    const row = data as Record<string, unknown>
+    return {
+      project: {
+        name: String(row.name ?? projectName),
+        description: typeof row.goal === "string" ? row.goal : null,
+        url: "https://github.com",
+        updatedAt: String(row.updated_at ?? row.created_at ?? new Date().toISOString()),
+        primaryLanguage: null,
+        isPrivate: true,
+        openPRs: [],
+        latestRun: null,
+      },
+      relatedConversations: [],
+      relatedTasks: [],
+      relatedAlerts: [],
+    }
+  }
+
   const [projects, conversationSummaries, tasks] = await Promise.all([
     fetchProjects(),
     listConversations(),
@@ -44,8 +75,12 @@ export async function getProjectWarRoom(projectName: string): Promise<ProjectWar
     return null
   }
 
-  const relatedConversations = conversationSummaries.filter((conversation) => matchesProject(conversation, projectName))
-  const taskIds = new Set(relatedConversations.flatMap((conversation) => (conversation.taskId ? [conversation.taskId] : [])))
+  const relatedConversations = conversationSummaries.filter((conversation) =>
+    matchesProject(conversation, projectName),
+  )
+  const taskIds = new Set(
+    relatedConversations.flatMap((conversation) => (conversation.taskId ? [conversation.taskId] : [])),
+  )
   const relatedTasks = tasks.filter((task) => {
     const haystack = [task.title, task.description ?? "", ...task.tags].join(" ").toLowerCase()
     return taskIds.has(task.id) || haystack.includes(projectName.toLowerCase())

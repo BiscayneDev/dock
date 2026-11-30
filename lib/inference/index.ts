@@ -12,7 +12,7 @@
  * fall back to the existing AgentRuntime pipeline (OpenClaw / Ollama / demo).
  */
 
-import { generateText, streamText } from "ai"
+import { generateText, stepCountIs, streamText } from "ai"
 import { buildModel, type ResolvedModel } from "./providers"
 import type { ShipyardCapture } from "./shipyard-capture"
 import type { RunModelCall, RunTelemetry } from "@/lib/conversations"
@@ -85,19 +85,34 @@ export async function inferenceStream({
   system,
   override,
   history,
+  tools,
+  maxSteps,
+  maxOutputTokens,
 }: InferenceChatParams & {
   override?: ResolvedModel | null
   /** Earlier turns of the same conversation, oldest first. The new message is appended after them. */
   history?: Array<{ role: "user" | "assistant"; content: string }>
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  tools?: Record<string, any>
+  maxSteps?: number
+  maxOutputTokens?: number
 }) {
   // A per-request override (chosen in the composer) wins over the agent default.
   const resolved = override ?? resolveModel(agent)
   if (!resolved) return null
   const turns = history && history.length > 0 ? [...history, { role: "user" as const, content: message }] : null
+  const hasTools = Boolean(tools && Object.keys(tools).length > 0)
   return streamText({
     model: resolved.model,
     ...(turns ? { messages: turns } : { prompt: message }),
     ...(system ? { system } : {}),
+    ...(maxOutputTokens ? { maxOutputTokens } : {}),
+    ...(hasTools
+      ? {
+          tools,
+          stopWhen: stepCountIs(maxSteps && maxSteps > 0 ? maxSteps : 3),
+        }
+      : {}),
   })
 }
 

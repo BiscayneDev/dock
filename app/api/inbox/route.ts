@@ -133,26 +133,26 @@ export async function GET(request: Request) {
     filterParam === "needs-you" || filterParam === "running" || filterParam === "done" ? filterParam : "all"
   const search = params.get("q") ?? ""
 
-  const emails = await readAdvisoryEmails()
   const ctx = await assistantContext()
   if (!ctx) {
     return NextResponse.json({
-      emails,
+      emails: [],
       items: [],
       counts: emptyCounts(),
       filter,
       signedIn: false,
-      sources: { decisions: false, alerts: false, runs: false, briefs: false, messages: false, email: true },
+      sources: { decisions: false, alerts: false, runs: false, briefs: false, messages: false, email: false },
     })
   }
 
+  const emails = ctx.isOwner ? await readAdvisoryEmails() : []
   const sources = {
     decisions: false,
     alerts: false,
     runs: false,
     briefs: false,
     messages: false,
-    email: true,
+    email: ctx.isOwner,
   }
 
   let decisions: Awaited<ReturnType<typeof listDecisions>> = []
@@ -168,6 +168,7 @@ export async function GET(request: Request) {
     const { data: runRows, error: runsError } = await ctx.supabase
       .from("task_runs")
       .select("*")
+      .eq("workspace_id", ctx.workspaceId)
       .order("updated_at", { ascending: false })
       .limit(100)
     if (runsError) throw new Error(runsError.message)
@@ -199,17 +200,20 @@ export async function GET(request: Request) {
     // A failed source must not blank the whole inbox; the other sources still render.
   }
 
-  try {
-    alerts = await listAlerts()
-    sources.alerts = true
-  } catch {
-    alerts = []
+  if (ctx.isOwner) {
+    try {
+      alerts = await listAlerts()
+      sources.alerts = true
+    } catch {
+      alerts = []
+    }
   }
 
   try {
     const { data, error } = await ctx.supabase
       .from("project_briefs")
       .select("*")
+      .eq("workspace_id", ctx.workspaceId)
       .order("created_at", { ascending: false })
       .limit(50)
     if (error) throw new Error(error.message)

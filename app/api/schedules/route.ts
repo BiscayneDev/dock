@@ -3,6 +3,7 @@ import { readFile, writeFile, mkdir } from "fs/promises"
 import { join, dirname } from "path"
 import { randomUUID } from "crypto"
 import { calculateNextRun, type AgentSchedule } from "@/lib/schedules"
+import { assistantContext } from "@/lib/assistant-store"
 
 const DATA_PATH = join(process.cwd(), "data", "schedules.json")
 
@@ -20,21 +21,31 @@ async function writeSchedules(schedules: AgentSchedule[]): Promise<void> {
   await writeFile(DATA_PATH, JSON.stringify(schedules, null, 2), "utf-8")
 }
 
-// GET — list all schedules
 export async function GET() {
+  const ctx = await assistantContext()
+  if (ctx && !ctx.isOwner) {
+    return NextResponse.json([])
+  }
   const schedules = await readSchedules()
   return NextResponse.json(schedules)
 }
 
-// POST — create a new schedule
 export async function POST(request: Request) {
   try {
-    const body = await request.json() as Partial<AgentSchedule>
+    const ctx = await assistantContext()
+    if (ctx && !ctx.isOwner) {
+      return NextResponse.json(
+        { error: "Use event listeners in Settings -> Automation on hosted workspaces." },
+        { status: 403 },
+      )
+    }
+
+    const body = (await request.json()) as Partial<AgentSchedule>
 
     if (!body.name || !body.agent || !body.prompt) {
       return NextResponse.json(
         { error: "name, agent, and prompt are required" },
-        { status: 400 }
+        { status: 400 },
       )
     }
 
@@ -54,7 +65,6 @@ export async function POST(request: Request) {
       createdAt: new Date().toISOString(),
     }
 
-    // Calculate initial next run
     schedule.nextRunAt = calculateNextRun(schedule).toISOString()
 
     const schedules = await readSchedules()

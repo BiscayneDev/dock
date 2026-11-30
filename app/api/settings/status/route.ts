@@ -3,6 +3,7 @@ import { runtime } from "@/lib/runtime"
 import { NextResponse } from "next/server"
 import { execFile } from "child_process"
 import { promisify } from "util"
+import { assistantContext } from "@/lib/assistant-store"
 
 const execFileAsync = promisify(execFile)
 
@@ -63,6 +64,11 @@ async function checkMoonPay(): Promise<ServiceStatus> {
 }
 
 export async function GET() {
+  const ctx = await assistantContext()
+  if (ctx && !ctx.isOwner) {
+    return NextResponse.json([] as ServiceStatus[])
+  }
+
   const results = await Promise.allSettled([
     checkOpenClaw(),
     checkGoogleCalendar(),
@@ -73,7 +79,7 @@ export async function GET() {
   const statuses: ServiceStatus[] = results.map((r) =>
     r.status === "fulfilled"
       ? r.value
-      : { id: "unknown", name: "Unknown", description: "", connected: false, error: "Check failed" }
+      : { id: "unknown", name: "Unknown", description: "", connected: false, error: "Check failed" },
   )
 
   return NextResponse.json(statuses)

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createServerClient } from "@supabase/ssr"
+import { isBetaPathAllowed, isInstanceOwnerEmail } from "@/lib/owner-gate"
 
 // Routes that stay open without a browser session:
 // - sign-in itself
@@ -9,15 +10,19 @@ import { createServerClient } from "@supabase/ssr"
 // Agent callbacks (POST) are authenticated per-route with DOCK_AGENT_TOKEN (lib/agent-auth.ts).
 // /api/notify is exact-match only: /api/notify/stream and /api/notify/recent are browser
 // routes and must stay behind the session gate.
-const PUBLIC_PATHS = ["/login", "/api/auth", "/api/tasks/agent-done", "/api/tasks/agent-spawn", "/api/paybox/connect/callback", "/api/connect/shipyard/callback", "/api/worker/tick"]
+const PUBLIC_PATHS = [
+  "/login",
+  "/api/auth",
+  "/api/tasks/agent-done",
+  "/api/tasks/agent-spawn",
+  "/api/paybox/connect/callback",
+  "/api/connect/shipyard/callback",
+  "/api/worker/tick",
+]
 const PUBLIC_EXACT_PATHS = ["/", "/api/notify"]
 
 // Signed-in users who are not yet allowed in may still reach these (redeeming an invite).
 const SIGNED_IN_PATHS = ["/api/invites/redeem"]
-
-// Beta members (on the allowlist, not the owner) may use only these. Conversations, tasks,
-// memory and chat are still file-based and single-owner, so they stay owner-only until moved.
-const BETA_PATHS = ["/onboarding", "/assistant", "/api/onboarding", "/api/workspace", "/api/invites/redeem"]
 
 // Home-node device routes authenticate per-route with the device bearer token and never accept a session.
 // Exact paths only: /api/devices (list, create) and DELETE /api/devices/[id] stay behind the session gate.
@@ -80,27 +85,21 @@ export async function proxy(request: NextRequest) {
   if (isPublic(pathname)) return response
 
   // Admin override: DOCK_OWNER_EMAIL has full access.
-  const owner = (process.env.DOCK_OWNER_EMAIL ?? "").trim().toLowerCase()
-  const isOwner = !!user && !!owner && (user.email ?? "").toLowerCase() === owner
-  if (isOwner) return response
+  if (user && isInstanceOwnerEmail(user.email, process.env.DOCK_OWNER_EMAIL)) {
+    return response
+  }
 
   if (user && matches(pathname, SIGNED_IN_PATHS)) return response
 
-  // Beta members: on the allowlist (checked by RPC, RLS-safe), limited to BETA_PATHS.
+  // Beta members: on the allowlist (checked by RPC, RLS-safe), allowed on all 6 workspace-isolated surfaces.
   if (user) {
     const { data: isBeta } = await supabase.rpc("is_beta_member")
     if (isBeta === true) {
-      if (matches(pathname, BETA_PATHS)) return response
+      if (isBetaPathAllowed(pathname)) return response
       if (pathname.startsWith("/api/")) {
         return NextResponse.json({ error: "Not available on this account" }, { status: 403 })
       }
-      if (pathname.startsWith("/work")) {
-        // Onboarding now lands everyone on /work, but tasks/activity are still
-        // single-owner file stores. Send beta members to their own chat instead
-        // of bouncing them back to onboarding in a loop.
-        return NextResponse.redirect(new URL("/assistant", request.url))
-      }
-      return NextResponse.redirect(new URL("/onboarding", request.url))
+      return NextResponse.redirect(new URL("/work", request.url))
     }
     // Signed in as someone who is not allowed: end that session.
     await supabase.auth.signOut()

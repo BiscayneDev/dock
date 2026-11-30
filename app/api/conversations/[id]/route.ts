@@ -53,8 +53,14 @@ export async function PATCH(request: Request, context: Context) {
       if (!updated) return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
       return NextResponse.json(await detailForUser(ctx, id))
     }
+    if (ctx && !ctx.isOwner) {
+      return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
+    }
     if (body.projectId !== undefined) {
-      return NextResponse.json({ error: "Older chats stay under No project. Start a new chat in the project." }, { status: 400 })
+      return NextResponse.json(
+        { error: "Older chats stay under No project. Start a new chat in the project." },
+        { status: 400 },
+      )
     }
     const updated = await updateConversation(id, body)
     if (!updated) {
@@ -70,8 +76,13 @@ export async function DELETE(_: Request, context: Context) {
   const { id } = await context.params
   const ctx = await assistantContext()
   if (ctx && (await deleteAssistantConversation(ctx, id))) {
-    await deleteConversation(id).catch(() => null)
+    if (ctx.isOwner) {
+      await deleteConversation(id).catch(() => null)
+    }
     return NextResponse.json({ ok: true })
+  }
+  if (ctx && !ctx.isOwner) {
+    return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
   }
   const deleted = await deleteConversation(id)
   if (!deleted) {

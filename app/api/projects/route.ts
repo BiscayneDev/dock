@@ -2,6 +2,7 @@ import { BIN } from "@/lib/config"
 import { NextResponse } from "next/server"
 import { execFile } from "child_process"
 import { promisify } from "util"
+import { assistantContext, type AssistantContext } from "@/lib/assistant-store"
 
 const execFileAsync = promisify(execFile)
 
@@ -150,6 +151,34 @@ export async function fetchProjects(): Promise<Repo[]> {
   }
 }
 
+async function fetchWorkspaceProjects(ctx: AssistantContext): Promise<Repo[]> {
+  try {
+    const { data, error } = await ctx.supabase
+      .from("projects")
+      .select("id, name, goal, created_at, updated_at")
+      .eq("workspace_id", ctx.workspaceId)
+      .order("updated_at", { ascending: false })
+      .limit(50)
+    if (error || !data) return []
+    return (data as Array<Record<string, unknown>>).map((row) => ({
+      name: String(row.name ?? "Venture"),
+      description: typeof row.goal === "string" && row.goal.trim() ? row.goal : null,
+      url: "https://github.com",
+      updatedAt: String(row.updated_at ?? row.created_at ?? new Date().toISOString()),
+      primaryLanguage: null,
+      isPrivate: true,
+      openPRs: [],
+      latestRun: null,
+    }))
+  } catch {
+    return []
+  }
+}
+
 export async function GET() {
+  const ctx = await assistantContext()
+  if (ctx && !ctx.isOwner) {
+    return NextResponse.json(await fetchWorkspaceProjects(ctx), { status: 200 })
+  }
   return NextResponse.json(await fetchProjects(), { status: 200 })
 }

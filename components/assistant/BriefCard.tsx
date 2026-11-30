@@ -1,10 +1,12 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useState } from "react"
-import { Check, X, Loader2, ScrollText } from "lucide-react"
+import { ArrowRight, Check, Loader2, ScrollText, X } from "lucide-react"
 import { agentLabel } from "@/lib/tasks"
 
-// Task cards and the project ledger (central thread v1). Tasks are delegated to one or more subagents only after the owner approves.
+// Task / Swarm Brief cards and the project ledger (central thread v1 + Chief executive tools).
+// Proposed briefs stay at $0.00 spent until the owner approves inline or opens Work to stream all 4 specialists live.
 
 export type BriefState = "proposed" | "approved" | "running" | "succeeded" | "failed" | "cancelled"
 
@@ -39,21 +41,12 @@ export interface LedgerView {
 }
 
 const STATE_LABEL: Record<BriefState, string> = {
-  proposed: "Needs approval",
-  approved: "Starting",
-  running: "Working",
-  succeeded: "Done",
+  proposed: "Proposed · $0.00 spent",
+  approved: "Queued",
+  running: "Running",
+  succeeded: "Completed",
   failed: "Stopped",
   cancelled: "Cancelled",
-}
-
-const STATE_COLOR: Record<BriefState, string> = {
-  proposed: "#dfa33c",
-  approved: "#7aa7ff",
-  running: "#7aa7ff",
-  succeeded: "#4fbf8b",
-  failed: "#e06c6c",
-  cancelled: "var(--ink-3)",
 }
 
 const RISK_LABEL: Record<string, string> = {
@@ -82,7 +75,7 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
         setBrief(data)
         if (data.state === "approved" || data.state === "running") timer = setTimeout(load, 4000)
       } catch {
-        if (!cancelled) setError("Could not load this task.")
+        if (!cancelled) setError("Could not load this swarm brief.")
       }
     }
     load()
@@ -92,7 +85,6 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
     }
   }, [briefId])
 
-  // Refresh the card once the run settles so the thread shows the result message.
   const settledState = brief?.state
   useEffect(() => {
     if (settledState === "succeeded" || settledState === "failed") onSettled?.()
@@ -105,7 +97,7 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
       const res = await fetch(`/api/briefs/${briefId}/${action}`, { method: "POST" })
       const data = (await res.json().catch(() => ({}))) as { error?: string; brief?: BriefView }
       if (!res.ok) {
-        setError(data.error ?? "Could not update this task.")
+        setError(data.error ?? "Could not update this brief.")
         return
       }
       if (data.brief) setBrief(data.brief)
@@ -122,24 +114,32 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
 
   if (!brief) {
     return (
-      <div className="rounded-[14px] border p-4 text-[13px]" style={{ borderColor: "var(--border)", color: "var(--ink-3)" }}>
-        {error ?? "Loading task…"}
+      <div
+        className="rounded-[12px] border p-4 text-[13px]"
+        style={{ borderColor: "var(--dock-line)", backgroundColor: "var(--dock-surface)", color: "var(--dock-ink-3)" }}
+      >
+        {error ?? "Loading swarm brief…"}
       </div>
     )
   }
 
   const proposed = brief.state === "proposed"
+  const isSwarm = brief.assignments.length >= 2
+
   return (
     <section
-      aria-label={`Task: ${brief.goal}`}
-      className="flex flex-col gap-3 rounded-[14px] border p-4"
-      style={{ borderColor: "var(--border)", background: "var(--card)" }}
+      aria-label={`Swarm brief: ${brief.goal}`}
+      className="flex flex-col gap-3 rounded-[12px] border p-4"
+      style={{ borderColor: "var(--dock-line-2)", backgroundColor: "var(--dock-surface)" }}
     >
-      <header className="flex items-center justify-between gap-3">
-        <p className="text-[12px] font-medium uppercase tracking-wide" style={{ color: "var(--ink-3)" }}>
-          Task · {agentLabel(brief.agentKey)}
-        </p>
-        <span className="flex items-center gap-1.5 text-[12px] font-medium" style={{ color: STATE_COLOR[brief.state] }}>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <span
+          className="rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em]"
+          style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink-2)" }}
+        >
+          {isSwarm ? `${brief.assignments.length}-specialist swarm brief` : `Task · ${agentLabel(brief.agentKey)}`}
+        </span>
+        <span className="flex items-center gap-1.5 font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
           {brief.state === "running" || brief.state === "approved" ? (
             <Loader2 size={12} className="animate-spin" />
           ) : brief.state === "succeeded" ? (
@@ -151,48 +151,39 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
         </span>
       </header>
 
-      <p className="text-[15px] font-medium leading-snug" style={{ color: "var(--ink)" }}>
+      <p className="text-[15px] font-medium leading-snug tracking-[-0.01em]" style={{ color: "var(--dock-ink)" }}>
         {brief.goal}
       </p>
 
-      {brief.context && (
-        <p className="whitespace-pre-wrap text-[13px] leading-relaxed" style={{ color: "var(--ink-2)" }}>
-          {brief.context}
-        </p>
-      )}
-
       {brief.assignments.length > 0 && (
-        <div className="flex flex-col gap-1.5 text-[13px]" style={{ color: "var(--ink-2)" }}>
-          <p className="text-[12px]" style={{ color: "var(--ink-3)" }}>
-            Delegated to {brief.assignments.map((a) => agentLabel(a.agentKey)).join(", ")}
+        <div className="flex flex-col gap-1.5 text-[12px]" style={{ color: "var(--dock-ink-2)" }}>
+          <p style={{ color: "var(--dock-ink-3)" }}>
+            Crew: {brief.assignments.map((a) => agentLabel(a.agentKey)).join(" · ")}
           </p>
           {brief.assignments.map((a, i) => (
-            <details key={i} className="rounded-md border px-3 py-2" style={{ borderColor: "var(--border)" }}>
-              <summary className="cursor-pointer text-[12px]" style={{ color: "var(--ink-3)" }}>
-                {agentLabel(a.agentKey)} prompt{a.skills.length > 0 ? ` · skills: ${a.skills.join(", ")}` : ""}
+            <details
+              key={i}
+              className="rounded-[8px] border px-3 py-2"
+              style={{ borderColor: "var(--dock-line)", backgroundColor: "var(--dock-canvas)" }}
+            >
+              <summary className="cursor-pointer font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+                {agentLabel(a.agentKey)} assignment{a.skills.length > 0 ? ` · ${a.skills.join(", ")}` : ""}
               </summary>
-              <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed">{a.prompt}</p>
+              <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed" style={{ color: "var(--dock-ink-2)" }}>
+                {a.prompt}
+              </p>
             </details>
           ))}
         </div>
       )}
 
-      <ul className="flex flex-col gap-1 text-[13px]" style={{ color: "var(--ink-2)" }}>
-        {brief.deliverables.map((d, i) => (
-          <li key={i} className="flex gap-2">
-            <span style={{ color: "var(--ink-3)" }}>{i + 1}.</span>
-            <span>{d}</span>
-          </li>
-        ))}
-      </ul>
-
-      <div className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: "var(--ink-3)" }}>
+      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]" style={{ color: "var(--dock-ink-3)" }}>
         <span>Budget cap {money(brief.budgetCents)}</span>
         {brief.riskFlags.map((flag) => (
           <span
             key={flag}
-            className="rounded-full border px-2 py-0.5"
-            style={{ borderColor: "#dfa33c", color: "#dfa33c" }}
+            className="rounded border px-1.5 py-0.5"
+            style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink-2)" }}
           >
             {RISK_LABEL[flag] ?? flag}
           </span>
@@ -200,40 +191,59 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
       </div>
 
       {brief.state === "succeeded" && brief.outputSummary && (
-        <p className="line-clamp-3 text-[13px]" style={{ color: "var(--ink-2)" }}>
+        <p className="line-clamp-3 text-[13px] leading-relaxed" style={{ color: "var(--dock-ink-2)" }}>
           {brief.outputSummary}
         </p>
       )}
       {brief.state === "failed" && brief.error && (
-        <p className="text-[13px]" style={{ color: "#e06c6c" }}>
+        <p className="text-[13px]" style={{ color: "var(--dock-danger)" }}>
           {brief.error}
         </p>
       )}
 
-      {proposed && (
-        <div className="flex items-center gap-2 pt-1">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => decide("approve")}
-            className="rounded-full px-4 py-1.5 text-[13px] font-medium disabled:opacity-50"
-            style={{ background: "var(--accent)", color: "var(--accent-ink, #fff)" }}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        {proposed ? (
+          <>
+            <Link
+              href="/work"
+              className="dock-action inline-flex items-center gap-1.5 text-[13px]"
+            >
+              Open &amp; stream in Work
+              <ArrowRight size={13} />
+            </Link>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => decide("approve")}
+              className="rounded-[8px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50"
+              style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
+            >
+              {busy ? "Queueing…" : "Approve in background"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => decide("cancel")}
+              className="rounded-[8px] px-2.5 py-1.5 text-[12px] hover:bg-[var(--dock-selection)] disabled:opacity-50"
+              style={{ color: "var(--dock-ink-3)" }}
+            >
+              Dismiss
+            </button>
+          </>
+        ) : (
+          <Link
+            href="/work"
+            className="inline-flex items-center gap-1.5 rounded-[8px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--dock-selection)]"
+            style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
           >
-            {busy ? "Delegating…" : "Delegate task"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => decide("cancel")}
-            className="rounded-full px-3 py-1.5 text-[13px] hover:bg-white/5 disabled:opacity-50"
-            style={{ color: "var(--ink-3)" }}
-          >
-            Cancel
-          </button>
-        </div>
-      )}
+            Inspect in Work
+            <ArrowRight size={12} />
+          </Link>
+        )}
+      </div>
+
       {error && (
-        <p role="alert" className="text-[12px]" style={{ color: "#e06c6c" }}>
+        <p role="alert" className="text-[12px]" style={{ color: "var(--dock-danger)" }}>
           {error}
         </p>
       )}
@@ -255,7 +265,6 @@ interface SpendView {
   reservedCents: number
 }
 
-/** This month's spend against the project's monthly cap, with the owner's control to set or clear it. */
 function SpendControl({ projectId, refreshKey }: { projectId: string; refreshKey: number }) {
   const [spend, setSpend] = useState<SpendView | null>(null)
   const [draft, setDraft] = useState("")
@@ -304,13 +313,16 @@ function SpendControl({ projectId, refreshKey }: { projectId: string; refreshKey
   const used = spend.spentCents + spend.reservedCents
   const over = spend.capCents !== null && used > spend.capCents
   return (
-    <div className="flex flex-col gap-2 rounded-[12px] border p-3 text-[13px]" style={{ borderColor: "var(--border)" }}>
-      <p style={{ color: over ? "#e06c6c" : "var(--ink-2)" }}>
+    <div
+      className="flex flex-col gap-2 rounded-[12px] border p-3 text-[13px]"
+      style={{ borderColor: "var(--dock-line)" }}
+    >
+      <p style={{ color: over ? "var(--dock-danger)" : "var(--dock-ink-2)" }}>
         This month: {money(spend.spentCents)} spent · {money(spend.reservedCents)} reserved
         {spend.capCents !== null ? ` · cap ${money(spend.capCents)}` : " · no cap"}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-[12px]" style={{ color: "var(--ink-3)" }}>
+        <label className="flex items-center gap-1.5 text-[12px]" style={{ color: "var(--dock-ink-3)" }}>
           Monthly cap $
           <input
             inputMode="decimal"
@@ -319,7 +331,7 @@ function SpendControl({ projectId, refreshKey }: { projectId: string; refreshKey
             placeholder="none"
             aria-label="Monthly spend cap in dollars"
             className="w-24 rounded-md border bg-transparent px-2 py-1 text-[13px]"
-            style={{ borderColor: "var(--border)", color: "var(--ink)" }}
+            style={{ borderColor: "var(--dock-line)", color: "var(--dock-ink)" }}
           />
         </label>
         <button
@@ -336,13 +348,13 @@ function SpendControl({ projectId, refreshKey }: { projectId: string; refreshKey
             return save(Math.round(dollars * 100))
           }}
           className="rounded-full px-3 py-1 text-[12px] font-medium hover:bg-white/5 disabled:opacity-50"
-          style={{ color: "var(--ink)" }}
+          style={{ color: "var(--dock-ink)" }}
         >
           {saving ? "Saving…" : "Save cap"}
         </button>
       </div>
       {error && (
-        <p role="alert" className="text-[12px]" style={{ color: "#e06c6c" }}>
+        <p role="alert" className="text-[12px]" style={{ color: "var(--dock-danger)" }}>
           {error}
         </p>
       )}
@@ -350,7 +362,6 @@ function SpendControl({ projectId, refreshKey }: { projectId: string; refreshKey
   )
 }
 
-/** The project's ledger: what was proposed, approved, run and finished. Read-only; newest first. */
 export function LedgerPanel({ projectId, refreshKey }: { projectId: string; refreshKey: number }) {
   const [entries, setEntries] = useState<LedgerView[] | null>(null)
   const [open, setOpen] = useState(false)
@@ -378,29 +389,37 @@ export function LedgerPanel({ projectId, refreshKey }: { projectId: string; refr
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] hover:bg-white/5"
-        style={{ color: "var(--ink-3)" }}
+        style={{ color: "var(--dock-ink-3)" }}
       >
-        <ScrollText size={12} /> Ledger & spend
+        <ScrollText size={12} /> Ledger &amp; spend
       </button>
-      {open && <div className="mt-2"><SpendControl projectId={projectId} refreshKey={refreshKey} /></div>}
       {open && (
-        <ol className="mt-2 flex flex-col gap-2 border-l pl-4" style={{ borderColor: "var(--border)" }}>
-          {entries === null && <li className="text-[12px]" style={{ color: "var(--ink-3)" }}>Loading…</li>}
+        <div className="mt-2">
+          <SpendControl projectId={projectId} refreshKey={refreshKey} />
+        </div>
+      )}
+      {open && (
+        <ol className="mt-2 flex flex-col gap-2 border-l pl-4" style={{ borderColor: "var(--dock-line)" }}>
+          {entries === null && (
+            <li className="text-[12px]" style={{ color: "var(--dock-ink-3)" }}>
+              Loading…
+            </li>
+          )}
           {entries?.length === 0 && (
-            <li className="text-[12px]" style={{ color: "var(--ink-3)" }}>
+            <li className="text-[12px]" style={{ color: "var(--dock-ink-3)" }}>
               No tasks yet. Delegated tasks and their outcomes appear here.
             </li>
           )}
           {entries?.map((e) => (
-            <li key={e.id} className="text-[13px]" style={{ color: "var(--ink-2)" }}>
-              <span className="font-medium" style={{ color: "var(--ink)" }}>
+            <li key={e.id} className="text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
+              <span className="font-medium" style={{ color: "var(--dock-ink)" }}>
                 {KIND_LABEL[e.kind] ?? e.kind}
               </span>{" "}
               · {e.agentKey} · {e.summary}
               {e.costCents !== null && e.costCents > 0 && (
-                <span style={{ color: "var(--ink-3)" }}> · {money(e.costCents)}</span>
+                <span style={{ color: "var(--dock-ink-3)" }}> · {money(e.costCents)}</span>
               )}
-              <span className="block text-[11px]" style={{ color: "var(--ink-3)" }}>
+              <span className="block text-[11px]" style={{ color: "var(--dock-ink-3)" }}>
                 {new Date(e.createdAt).toLocaleString()}
               </span>
             </li>
