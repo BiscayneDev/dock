@@ -155,30 +155,11 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
         {brief.goal}
       </p>
 
-      {brief.assignments.length > 0 && (
-        <div className="flex flex-col gap-1.5 text-[12px]" style={{ color: "var(--dock-ink-2)" }}>
-          <p style={{ color: "var(--dock-ink-3)" }}>
-            Crew: {brief.assignments.map((a) => agentLabel(a.agentKey)).join(" · ")}
-          </p>
-          {brief.assignments.map((a, i) => (
-            <details
-              key={i}
-              className="rounded-[8px] border px-3 py-2"
-              style={{ borderColor: "var(--dock-line)", backgroundColor: "var(--dock-canvas)" }}
-            >
-              <summary className="cursor-pointer font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
-                {agentLabel(a.agentKey)} assignment{a.skills.length > 0 ? ` · ${a.skills.join(", ")}` : ""}
-              </summary>
-              <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed" style={{ color: "var(--dock-ink-2)" }}>
-                {a.prompt}
-              </p>
-            </details>
-          ))}
-        </div>
-      )}
-
       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]" style={{ color: "var(--dock-ink-3)" }}>
-        <span>Budget cap {money(brief.budgetCents)}</span>
+        {brief.assignments.length > 0 && (
+          <span>Crew: {brief.assignments.map((a) => agentLabel(a.agentKey)).join(" · ")}</span>
+        )}
+        <span>· Cap {money(brief.budgetCents)}</span>
         {brief.riskFlags.map((flag) => (
           <span
             key={flag}
@@ -201,7 +182,7 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
         {proposed ? (
           <>
             <Link
@@ -241,6 +222,29 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
           </Link>
         )}
       </div>
+
+      {brief.assignments.length > 0 && (
+        <details
+          className="rounded-[8px] border px-3 py-2"
+          style={{ borderColor: "var(--dock-line)", backgroundColor: "var(--dock-canvas)" }}
+        >
+          <summary className="cursor-pointer font-mono text-[11px]" style={{ color: "var(--dock-ink-3)" }}>
+            Inspect {brief.assignments.length} specialist assignments
+          </summary>
+          <div className="mt-2.5 flex flex-col gap-2">
+            {brief.assignments.map((a, i) => (
+              <div key={i} className="border-t pt-2 first:border-t-0 first:pt-0" style={{ borderColor: "var(--dock-line)" }}>
+                <p className="font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+                  {agentLabel(a.agentKey)}{a.skills.length > 0 ? ` · ${a.skills.join(", ")}` : ""}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap text-[12px] leading-relaxed" style={{ color: "var(--dock-ink-3)" }}>
+                  {a.prompt}
+                </p>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       {error && (
         <p role="alert" className="text-[12px]" style={{ color: "var(--dock-danger)" }}>

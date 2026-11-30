@@ -188,6 +188,8 @@ function AnswerMessage({
   )
 }
 
+const sentInitialPrompts = new Set<string>()
+
 export function ChatThread({
   conversationId,
   agent,
@@ -259,11 +261,14 @@ export function ChatThread({
   // the catalog has settled, so the default model is known before sending.
   useEffect(() => {
     if (!pendingMessage || !catalog.loaded) return
+    const dedupeKey = `${conversationId}:${pendingMessage}`
+    if (sentInitialPrompts.has(dedupeKey)) return
+    sentInitialPrompts.add(dedupeKey)
     onPendingSent?.()
     const chosen = readStoredModel(catalog.defaultModel)
     sendMessage({ text: pendingMessage }, chosen ? { body: { model: chosen } } : undefined).catch(() => null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingMessage, catalog.loaded])
+  }, [pendingMessage, catalog.loaded, conversationId])
 
   const busy = status === "submitted" || status === "streaming"
 
