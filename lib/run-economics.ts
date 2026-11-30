@@ -205,6 +205,8 @@ export interface EconomicsSummary {
   totalTokens: number | null
   /** Null unless at least one call explicitly reported cachedInputTokens (metric honesty rule). */
   cachedInputTokens: number | null
+  /** Sum of inputTokens for calls that explicitly reported cachedInputTokens. */
+  cacheEligibleInputTokens: number
   /** 0..1 ratio of cachedInputTokens / eligibleInputTokens when measured, otherwise null. */
   cacheReadShare: number | null
   executionTokens: number
@@ -290,6 +292,7 @@ export function summarizeEconomics(samples: MeasuredCallSample[]): EconomicsSumm
     outputTokens,
     totalTokens,
     cachedInputTokens,
+    cacheEligibleInputTokens: cacheEligibleInput,
     cacheReadShare,
     executionTokens,
     coordinationTokens,
@@ -412,9 +415,9 @@ export function aggregateEconomicsRollups(rollups: EventEconomicsRollup[]): Even
       sumOutput += r.outputTokens
       hasOutput = true
     }
-    if (r.cachedInputTokens !== null && r.inputTokens !== null) {
+    if (r.cachedInputTokens !== null && r.cacheEligibleInputTokens > 0) {
       sumCached += r.cachedInputTokens
-      cacheEligibleInput += r.inputTokens
+      cacheEligibleInput += r.cacheEligibleInputTokens
       hasCache = true
     }
     executionTokens += r.executionTokens
@@ -446,6 +449,7 @@ export function aggregateEconomicsRollups(rollups: EventEconomicsRollup[]): Even
     outputTokens,
     totalTokens,
     cachedInputTokens,
+    cacheEligibleInputTokens: cacheEligibleInput,
     cacheReadShare,
     executionTokens,
     coordinationTokens,
