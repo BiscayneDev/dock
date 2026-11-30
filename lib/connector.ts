@@ -8,6 +8,9 @@ import { EVENT } from "@/lib/task-runs"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 import { resolveAgentExplore } from "@/lib/agent-flags"
 import { adminClient, DEFAULT_CHIEF_NAME } from "@/lib/tenancy"
+import { parseGithubConnectorAction } from "@/lib/github-proposals"
+import { decideGithubConnectorApproval } from "@/lib/github-connector-bridge"
+import { supabaseGithubConnectorAdapter } from "@/lib/github-proposals-server"
 import {
   CONNECTOR_PAIRING_TTL_MS,
   approvalDetailsHash,
@@ -305,13 +308,46 @@ export async function decideConnectorApproval(
 
   const { data: row, error } = await admin
     .from("connector_approvals")
-    .select("id, run_id, status, expires_at, details_hash")
+    .select("id, workspace_id, owner_id, connection_id, run_id, action, label, status, expires_at, details_hash")
     .eq("id", approvalId)
     .eq("connection_id", auth.connectionId)
     .maybeSingle()
   if (error) throw new Error(`approval: ${error.message}`)
-  const a = row as { id: string; run_id: string | null; status: string; expires_at: string; details_hash: string } | null
+  const a = row as {
+    id: string
+    workspace_id: string
+    owner_id: string
+    connection_id: string
+    run_id: string | null
+    action: unknown
+    label: string
+    status: string
+    expires_at: string
+    details_hash: string
+  } | null
   if (!a) return fail(404, "Approval not found")
+
+  // Staged GitHub Issue/PR proposals bridged from `public.decisions`
+  if (parseGithubConnectorAction(a.action)) {
+    const out = await decideGithubConnectorApproval(supabaseGithubConnectorAdapter(admin), {
+      approval: {
+        id: a.id,
+        workspaceId: a.workspace_id,
+        ownerId: a.owner_id,
+        connectionId: a.connection_id,
+        runId: a.run_id,
+        action: a.action,
+        label: a.label,
+        detailsHash: a.details_hash,
+        status: a.status,
+        expiresAt: a.expires_at,
+      },
+      decision,
+      expectedDetailsHash: expected,
+    })
+    return { status: out.status, body: out.body, resumedRunId: null }
+  }
+
   if (!a.run_id) return fail(409, "Approval is no longer attached to a run")
 
   const current = await currentApprovalDetails(admin, a.run_id)

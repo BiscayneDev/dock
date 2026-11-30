@@ -233,6 +233,86 @@ export function isGithubProposalArtifactRef(ref: string | null | undefined): boo
   return ref.startsWith("github:issue:") || ref.startsWith("github:pr:")
 }
 
+export interface GithubConnectorApprovalAction {
+  kind: "github_proposal"
+  decisionId: string
+  artifactRef: string
+  proposalKind: "issue" | "pr"
+  repo: string
+  title: string
+  filesCount: number
+}
+
+export function formatGithubConnectorApprovalFields(
+  proposal: GithubProposal,
+  decisionId: string,
+): {
+  label: string
+  action: string
+  destination: string
+  actionEnvelope: GithubConnectorApprovalAction
+} {
+  const artifactRef = formatGithubArtifactRef(proposal)
+  if (proposal.kind === "issue") {
+    const cleanBody = proposal.body.replace(/\s+/g, " ").trim()
+    return {
+      label: `Issue · ${proposal.repo}`.slice(0, 80),
+      action: `${proposal.title}${cleanBody ? ` — ${cleanBody.slice(0, 180)}` : ""}`.slice(0, 300),
+      destination: proposal.repo.slice(0, 200),
+      actionEnvelope: {
+        kind: "github_proposal",
+        decisionId,
+        artifactRef,
+        proposalKind: "issue",
+        repo: proposal.repo,
+        title: proposal.title,
+        filesCount: 0,
+      },
+    }
+  }
+
+  const fileNames = proposal.files.map((f) => f.path).join(", ")
+  const fileNote = `${proposal.files.length} file${proposal.files.length === 1 ? "" : "s"}: ${fileNames}`
+  return {
+    label: `Draft PR · ${proposal.repo}`.slice(0, 80),
+    action: `${proposal.title} (${fileNote})`.slice(0, 300),
+    destination: `${proposal.repo}#${proposal.branchName}`.slice(0, 200),
+    actionEnvelope: {
+      kind: "github_proposal",
+      decisionId,
+      artifactRef,
+      proposalKind: "pr",
+      repo: proposal.repo,
+      title: proposal.title,
+      filesCount: proposal.files.length,
+    },
+  }
+}
+
+export function parseGithubConnectorAction(raw: unknown): GithubConnectorApprovalAction | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  if (obj.kind !== "github_proposal") return null
+  if (typeof obj.decisionId !== "string" || !obj.decisionId) return null
+  if (typeof obj.artifactRef !== "string" || !obj.artifactRef) return null
+  if (obj.proposalKind !== "issue" && obj.proposalKind !== "pr") return null
+  if (typeof obj.repo !== "string" || !obj.repo) return null
+  return {
+    kind: "github_proposal",
+    decisionId: obj.decisionId,
+    artifactRef: obj.artifactRef,
+    proposalKind: obj.proposalKind,
+    repo: obj.repo,
+    title: typeof obj.title === "string" ? obj.title : "",
+    filesCount: typeof obj.filesCount === "number" ? obj.filesCount : 0,
+  }
+}
+
+export function formatExecutedGithubSummaryText(executed: ExecutedGithubArtifact): string {
+  const noun = executed.kind === "issue" ? `Issue #${executed.number}` : `Draft PR #${executed.number}`
+  return `Approved. ${noun} opened in ${executed.repo}: ${executed.url}`
+}
+
 export function formatGithubDecisionTitle(proposal: GithubProposal): string {
   const prefix =
     proposal.kind === "issue"

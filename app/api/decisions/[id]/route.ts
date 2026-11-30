@@ -12,9 +12,12 @@ import {
 } from "@/lib/decisions"
 import { isGithubProposalArtifactRef } from "@/lib/github-proposals"
 import {
+  claimPendingDecisionRow,
   executeApprovedGithubProposal,
   findGithubProposalForDecision,
+  notifyDinghyDecisionClosed,
   recordExecutedGithubArtifact,
+  rollbackDecisionRowToPending,
   type ExecutedGithubArtifact,
 } from "@/lib/github-proposals-server"
 import { getDecision, insertVerdict, updateDecision } from "../store"
@@ -136,10 +139,27 @@ export async function PATCH(request: Request, context: Context) {
 
   let executedGithub: ExecutedGithubArtifact | null = null
   const runId = decision.requestedByRun
+  const decidedAt = new Date(now).toISOString()
 
   if (isGithubProposal) {
+    if (plan.status === "approved" || plan.status === "edited_accepted" || plan.status === "changes_requested") {
+      // Atomic single-winner claim shared with Dinghy's connector approval endpoint so concurrent
+      // web Inbox + iMessage Y/N taps can never execute the same GitHub PR/Issue twice.
+      const claimStatus = plan.status === "changes_requested" ? "changes_requested" : "approved"
+      const wonClaim = await claimPendingDecisionRow(adminClient(), {
+        decisionId: decision.id,
+        nextStatus: claimStatus,
+        actorId: ctx.userId,
+        decidedAt,
+      })
+      if (!wonClaim) {
+        return NextResponse.json({ error: "not_pending" }, { status: 409 })
+      }
+    }
+
     if (plan.status === "approved" || plan.status === "edited_accepted") {
       if (!githubFound) {
+        await rollbackDecisionRowToPending(adminClient(), decision.id)
         return NextResponse.json(
           { error: "Stored GitHub proposal payload could not be located for this decision." },
           { status: 409 },
@@ -154,6 +174,7 @@ export async function PATCH(request: Request, context: Context) {
           executed: executedGithub,
         })
       } catch (err) {
+        await rollbackDecisionRowToPending(adminClient(), decision.id)
         const message = err instanceof Error ? err.message : "GitHub execution failed"
         return NextResponse.json({ error: message }, { status: 422 })
       }
@@ -183,7 +204,6 @@ export async function PATCH(request: Request, context: Context) {
         .slice(0, 2000)
     : plan.note
 
-  const decidedAt = new Date(now).toISOString()
   await insertVerdict(ctx.supabase, {
     decisionId: decision.id,
     workspaceId: decision.workspaceId,
@@ -200,6 +220,15 @@ export async function PATCH(request: Request, context: Context) {
     decidedAt,
     snoozedUntil,
   })
+
+  if (isGithubProposal && (plan.status === "approved" || plan.status === "edited_accepted" || plan.status === "changes_requested")) {
+    await notifyDinghyDecisionClosed(adminClient(), {
+      workspaceId: decision.workspaceId,
+      decisionId: decision.id,
+      status: plan.status === "changes_requested" ? "rejected" : "approved",
+      decidedAt,
+    })
+  }
 
   const updated = await getDecision(ctx.supabase, decision.id)
   return NextResponse.json({
