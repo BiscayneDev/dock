@@ -53,8 +53,8 @@ const SCENARIOS: Scenario[] = [
         summary: "Existing task_runs ledger already meters prompt + cached tokens per workspace with zero schema DDL.",
         cost: "$0.007",
         trace: [
-          "repo_inspect(\"db/migrations/0005_task_queue.sql\") -> verified append-only usage columns",
-          "propose_github_pr(\"feat/hybrid-meter-gate\") -> 3 files, 88 lines staged",
+          "github_read_file(\"lib/billing-meter.ts\") -> inspected 142 lines on main",
+          "propose_github_pr(\"feat/hybrid-meter-gate\") -> 3 surgical edits, SHA-256 pinned",
         ],
       },
       {

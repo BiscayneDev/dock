@@ -12,8 +12,18 @@ import { recordKnowledgeFlag } from "./knowledge-runtime.ts"
 import {
   validateGithubIssueProposal,
   validateGithubPrProposal,
+  validateRepoFilePath,
+  validateRepoSlug,
   type GithubProposal,
 } from "./github-proposals.ts"
+import {
+  applySurgicalEdits,
+  decodeGithubFileContent,
+  filterGithubTreeEntries,
+  sliceNumberedLines,
+  type RawGithubTreeEntry,
+  type SurgicalFileEdit,
+} from "./github-repo-tools-pure.ts"
 import {
   clampChiefSwarmBudgetCents,
   normalizeChiefSwarmGoal,
@@ -92,6 +102,8 @@ export interface WorkerToolsContext {
   buoyEnabled?: boolean
   buoyCatalogOrigin?: string
   buoyMaxSpendCents?: number
+  githubEnabled?: boolean
+  githubToken?: string | null
 }
 
 async function readResponseBounded(res: Response, maxBytes = MAX_FETCH_BYTES): Promise<string> {
@@ -551,6 +563,192 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
     }),
   }
 
+  const ghToken = (ctx.githubToken ?? process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? "").trim()
+
+  async function ghApiGet<T>(apiPath: string): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": WORKER_USER_AGENT,
+    }
+    if (ghToken) headers.Authorization = `Bearer ${ghToken}`
+
+    const res = await fetchFn(`https://api.github.com${apiPath}`, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    })
+    const raw = await readResponseBounded(res, MAX_FETCH_BYTES)
+    let parsed: unknown = null
+    try {
+      parsed = raw ? JSON.parse(raw) : null
+    } catch {
+      parsed = null
+    }
+    if (!res.ok) {
+      const msg =
+        parsed && typeof parsed === "object" && typeof (parsed as { message?: unknown }).message === "string"
+          ? (parsed as { message: string }).message
+          : raw.slice(0, 180) || `HTTP ${res.status}`
+      return { ok: false, status: res.status, error: `GitHub API (${res.status}): ${msg}` }
+    }
+    return { ok: true, data: parsed as T }
+  }
+
+  async function fetchGithubRepoFileText(
+    repo: string,
+    filePath: string,
+    ref?: string | null,
+  ): Promise<{ ok: true; text: string; sha: string | null } | { ok: false; error: string }> {
+    const encodedPath = filePath
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/")
+    const qs = ref && ref.trim() ? `?ref=${encodeURIComponent(ref.trim())}` : ""
+    const fileRes = await ghApiGet<{
+      type?: string
+      encoding?: string
+      size?: number
+      sha?: string
+      content?: string
+    }>(`/repos/${repo}/contents/${encodedPath}${qs}`)
+    if (!fileRes.ok) return { ok: false, error: fileRes.error }
+    if (fileRes.data?.type && fileRes.data.type !== "file") {
+      return { ok: false, error: `'${filePath}' is a ${fileRes.data.type}, not a file.` }
+    }
+    const decoded = decodeGithubFileContent({
+      contentBase64: fileRes.data?.content,
+      encoding: fileRes.data?.encoding,
+      size: fileRes.data?.size,
+    })
+    if (!decoded.ok) return decoded
+    return {
+      ok: true,
+      text: decoded.text,
+      sha: typeof fileRes.data?.sha === "string" ? fileRes.data.sha : null,
+    }
+  }
+
+  if (ctx.githubEnabled || ctx.stageGithubProposal) {
+    candidates.github_list_files = tool({
+      description:
+        "List files in a GitHub repository ('owner/repo') before reading code or staging a pull request. Automatically skips node_modules/dist/lockfiles unless dir targets them.",
+      inputSchema: jsonSchema<{
+        repo: string
+        dir?: string
+        pattern?: string
+        ref?: string
+        limit?: number
+      }>({
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "GitHub repository slug 'owner/repo'" },
+          dir: { type: "string", description: "Optional subdirectory prefix, e.g. 'src/components'" },
+          pattern: { type: "string", description: "Optional filename/glob filter, e.g. '*.tsx' or 'pricing'" },
+          ref: { type: "string", description: "Optional branch or commit ref (defaults to repo default branch)" },
+          limit: { type: "number", description: "Max files to return (1-200, default 80)" },
+        },
+        required: ["repo"],
+        additionalProperties: false,
+      }),
+      execute: async ({ repo, dir, pattern, ref, limit }) => {
+        if (!isToolAllowed("github_list_files")) {
+          return { ok: false, error: "Tool github_list_files is not permitted in this run mode." }
+        }
+        const repoCheck = validateRepoSlug(repo)
+        if (!repoCheck.ok) return { ok: false, error: repoCheck.error }
+
+        try {
+          let targetRef = typeof ref === "string" && ref.trim() ? ref.trim() : ""
+          if (!targetRef) {
+            const info = await ghApiGet<{ default_branch?: string }>(`/repos/${repoCheck.repo}`)
+            if (!info.ok) return { ok: false, error: info.error }
+            targetRef = info.data?.default_branch || "main"
+          }
+          const treeRes = await ghApiGet<{
+            sha?: string
+            truncated?: boolean
+            tree?: RawGithubTreeEntry[]
+          }>(`/repos/${repoCheck.repo}/git/trees/${encodeURIComponent(targetRef)}?recursive=1`)
+          if (!treeRes.ok) return { ok: false, error: treeRes.error }
+
+          const filtered = filterGithubTreeEntries(treeRes.data?.tree ?? [], {
+            dir,
+            pattern,
+            limit,
+          })
+          return {
+            ok: true,
+            repo: repoCheck.repo,
+            ref: targetRef,
+            totalRepoFiles: filtered.totalBlobs,
+            matchedCount: filtered.matchedCount,
+            truncated: Boolean(treeRes.data?.truncated) || filtered.truncated,
+            files: filtered.files,
+          }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : "github_list_files_failed" }
+        }
+      },
+    })
+
+    candidates.github_read_file = tool({
+      description:
+        "Read a UTF-8 source file from a GitHub repository ('owner/repo') with 1-indexed line numbers ('1|...'). Always read target files before calling propose_github_pr.",
+      inputSchema: jsonSchema<{
+        repo: string
+        path: string
+        ref?: string
+        startLine?: number
+        endLine?: number
+      }>({
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "GitHub repository slug 'owner/repo'" },
+          path: { type: "string", description: "Relative file path inside repo, e.g. 'lib/worker.ts'" },
+          ref: { type: "string", description: "Optional branch or commit ref (defaults to repo default branch)" },
+          startLine: { type: "number", description: "1-indexed start line (default 1)" },
+          endLine: { type: "number", description: "1-indexed inclusive end line (max 200 lines per call)" },
+        },
+        required: ["repo", "path"],
+        additionalProperties: false,
+      }),
+      execute: async ({ repo, path, ref, startLine, endLine }) => {
+        if (!isToolAllowed("github_read_file")) {
+          return { ok: false, error: "Tool github_read_file is not permitted in this run mode." }
+        }
+        const repoCheck = validateRepoSlug(repo)
+        if (!repoCheck.ok) return { ok: false, error: repoCheck.error }
+        const pathCheck = validateRepoFilePath(path)
+        if (!pathCheck.ok) return { ok: false, error: pathCheck.error }
+
+        try {
+          const loaded = await fetchGithubRepoFileText(repoCheck.repo, pathCheck.path, ref)
+          if (!loaded.ok) return { ok: false, error: loaded.error }
+
+          const sliced = sliceNumberedLines(loaded.text, {
+            startLine,
+            endLine,
+            maxLines: 200,
+          })
+          return {
+            ok: true,
+            repo: repoCheck.repo,
+            path: pathCheck.path,
+            sha: loaded.sha,
+            totalLines: sliced.totalLines,
+            startLine: sliced.startLine,
+            endLine: sliced.endLine,
+            hasMore: sliced.hasMore,
+            content: sliced.numberedText,
+          }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : "github_read_file_failed" }
+        }
+      },
+    })
+  }
+
   // Approval-gated GitHub action tools are exposed to Builder / Chief (or unit tests omitting agentKey).
   const isBuilderAgent =
     !ctx.agentKey ||
@@ -610,19 +808,23 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
 
     candidates.propose_github_pr = tool({
       description:
-        "Stage a draft GitHub pull request with concrete file contents in Inbox for owner approval (never pushes until approved). Use only when a real 'owner/repo' slug is known.",
+        "Stage a multi-file draft GitHub pull request in Inbox for owner approval (never pushes until approved). Always read existing files with github_read_file first; pass surgical `edits: [{ oldString, newString }]` when modifying existing files, or `content` when creating new files.",
       inputSchema: jsonSchema<{
         repo: string
         branchName: string
         title: string
         body: string
         baseBranch?: string
-        files: Array<{ path: string; content: string }>
+        files: Array<{
+          path: string
+          content?: string
+          edits?: SurgicalFileEdit[]
+        }>
       }>({
         type: "object",
         properties: {
           repo: { type: "string", description: "GitHub repository slug 'owner/repo'" },
-          branchName: { type: "string", description: "Feature branch name, e.g. 'dock/add-spec'" },
+          branchName: { type: "string", description: "Feature branch name, e.g. 'dock/fix-timeout'" },
           title: { type: "string", description: "Pull request title (3-200 chars)" },
           body: { type: "string", description: "Markdown pull request summary" },
           baseBranch: { type: "string", description: "Optional base branch (defaults to repo default branch)" },
@@ -632,12 +834,25 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
               type: "object",
               properties: {
                 path: { type: "string", description: "Relative file path inside repo" },
-                content: { type: "string", description: "Complete UTF-8 file content" },
+                content: { type: "string", description: "Complete UTF-8 file content (for new files or full rewrites)" },
+                edits: {
+                  type: "array",
+                  description: "Preferred for existing files: exact unique find/replace hunks copied from github_read_file",
+                  items: {
+                    type: "object",
+                    properties: {
+                      oldString: { type: "string", description: "Exact lines to find (must match uniquely)" },
+                      newString: { type: "string", description: "Replacement lines" },
+                    },
+                    required: ["oldString", "newString"],
+                    additionalProperties: false,
+                  },
+                },
               },
-              required: ["path", "content"],
+              required: ["path"],
               additionalProperties: false,
             },
-            description: "1 to 8 files to write in the proposed draft PR",
+            description: "1 to 8 new or surgically edited files for the atomic commit",
           },
         },
         required: ["repo", "branchName", "title", "body", "files"],
@@ -647,9 +862,59 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         if (!isToolAllowed("propose_github_pr")) {
           return { staged: false, error: "Tool propose_github_pr is not permitted in this run mode." }
         }
-        const check = validateGithubPrProposal(input)
-        if (!check.ok) return { staged: false, error: check.error }
+        const repoCheck = validateRepoSlug(input?.repo)
+        if (!repoCheck.ok) return { staged: false, error: repoCheck.error }
+        if (!Array.isArray(input.files) || input.files.length === 0 || input.files.length > 8) {
+          return { staged: false, error: "files must contain 1 to 8 proposed file entries" }
+        }
+
         try {
+          const resolvedFiles: Array<{ path: string; content: string; diffPreview?: string }> = []
+          for (const entry of input.files) {
+            const pathCheck = validateRepoFilePath(entry?.path)
+            if (!pathCheck.ok) return { staged: false, error: pathCheck.error }
+
+            if (Array.isArray(entry.edits) && entry.edits.length > 0) {
+              const baseLoaded = await fetchGithubRepoFileText(
+                repoCheck.repo,
+                pathCheck.path,
+                input.baseBranch ?? null,
+              )
+              if (!baseLoaded.ok) {
+                return {
+                  staged: false,
+                  error: `Cannot load base file '${pathCheck.path}' from ${repoCheck.repo}: ${baseLoaded.error}`,
+                }
+              }
+              const patched = applySurgicalEdits(baseLoaded.text, entry.edits, pathCheck.path)
+              if (!patched.ok) {
+                return { staged: false, error: patched.error }
+              }
+              resolvedFiles.push({
+                path: pathCheck.path,
+                content: patched.content,
+                diffPreview: patched.diffPreview,
+              })
+            } else if (typeof entry.content === "string") {
+              resolvedFiles.push({
+                path: pathCheck.path,
+                content: entry.content,
+              })
+            } else {
+              return {
+                staged: false,
+                error: `File '${pathCheck.path}' must provide either 'edits' (for existing files) or 'content' (for new files).`,
+              }
+            }
+          }
+
+          const check = validateGithubPrProposal({
+            ...input,
+            repo: repoCheck.repo,
+            files: resolvedFiles,
+          })
+          if (!check.ok) return { staged: false, error: check.error }
+
           const staged = await stageFn({
             admin: ctx.admin,
             workspaceId: ctx.workspaceId,
@@ -662,6 +927,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
             status: "awaiting_inbox_approval",
             decisionId: staged.decisionId,
             artifactRef: staged.artifactRef,
+            filesStaged: check.value.files.map((f) => f.path),
           }
         } catch (err) {
           return { staged: false, error: err instanceof Error ? err.message : "stage_failed" }

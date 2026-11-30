@@ -2126,7 +2126,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                                             >
                                               {step.tool}
                                             </span>
-                                            {step.tool.startsWith("buoy_") && (
+                                            {(step.tool.startsWith("buoy_") || step.tool.includes("github")) && (
                                               <span
                                                 className="shrink-0 rounded border px-1 text-[9.5px] uppercase"
                                                 style={{
@@ -2134,7 +2134,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                                                   color: "var(--dock-ink)",
                                                 }}
                                               >
-                                                x402
+                                                {step.tool.startsWith("buoy_") ? "x402" : "github"}
                                               </span>
                                             )}
                                             <span

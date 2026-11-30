@@ -28,6 +28,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     stage_swarm_brief: [false, false],
     buoy_discover: [true, false],
     buoy_call: [false, false],
+    github_list_files: [true, false],
+    github_read_file: [true, false],
   },
   build: {
     read: [true, false],
@@ -53,6 +55,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     stage_swarm_brief: [true, false],
     buoy_discover: [true, false],
     buoy_call: [true, false],
+    github_list_files: [true, false],
+    github_read_file: [true, false],
   },
   explore: {
     read: [true, false],
@@ -73,6 +77,8 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     stage_swarm_brief: [false, false],
     buoy_discover: [true, false],
     buoy_call: [false, false],
+    github_list_files: [true, false],
+    github_read_file: [true, false],
   },
 };
 

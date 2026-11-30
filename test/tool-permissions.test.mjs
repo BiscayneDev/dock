@@ -21,12 +21,14 @@ const TOOLS = [
   "stage_swarm_brief",
   "buoy_discover",
   "buoy_call",
+  "github_list_files",
+  "github_read_file",
 ];
 
 test("plan mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("plan").map(p => [p.tool, p]));
   assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
-  for (const t of ["read", "grep", "glob", "webfetch", "web_search", "inspect_workspace", "buoy_discover"]) {
+  for (const t of ["read", "grep", "glob", "webfetch", "web_search", "inspect_workspace", "buoy_discover", "github_list_files", "github_read_file"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
   for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "stage_swarm_brief", "buoy_call"]) {
@@ -45,7 +47,7 @@ test("build mode permissions", () => {
 test("explore mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("explore").map(p => [p.tool, p]));
   assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
-  for (const t of ["read", "grep", "glob", "web_search", "buoy_discover"]) {
+  for (const t of ["read", "grep", "glob", "web_search", "buoy_discover", "github_list_files", "github_read_file"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });

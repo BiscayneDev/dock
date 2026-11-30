@@ -12,6 +12,7 @@ const SAFE_BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{1,80}$/
 export interface GithubProposedFile {
   path: string
   content: string
+  diffPreview?: string
 }
 
 export interface GithubIssueProposal {
@@ -167,11 +168,19 @@ export function validateGithubPrProposal(
     if (seenPaths.has(pathCheck.path)) {
       return { ok: false, error: `duplicate file path '${pathCheck.path}'` }
     }
-    if (typeof fObj.content !== "string" || fObj.content.length === 0 || fObj.content.length > 32_000) {
-      return { ok: false, error: `content for '${pathCheck.path}' must be 1 to 32,000 characters` }
+    if (typeof fObj.content !== "string" || fObj.content.length === 0 || fObj.content.length > 128_000) {
+      return { ok: false, error: `content for '${pathCheck.path}' must be 1 to 128,000 characters` }
     }
+    const diffPreview =
+      typeof fObj.diffPreview === "string" && fObj.diffPreview.trim()
+        ? fObj.diffPreview.trim().slice(0, 1400)
+        : undefined
     seenPaths.add(pathCheck.path)
-    files.push({ path: pathCheck.path, content: fObj.content })
+    files.push({
+      path: pathCheck.path,
+      content: fObj.content,
+      ...(diffPreview ? { diffPreview } : {}),
+    })
   }
 
   files.sort((a, b) => a.path.localeCompare(b.path))
@@ -243,8 +252,9 @@ export function formatGithubDecisionSummary(proposal: GithubProposal): string {
     .join("\n")
 
   const snippetBlocks = proposal.files
-    .slice(0, 2)
+    .slice(0, 3)
     .map((f) => {
+      if (f.diffPreview) return f.diffPreview
       const previewLines = f.content
         .split("\n")
         .slice(0, 14)

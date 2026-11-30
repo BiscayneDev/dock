@@ -62,12 +62,12 @@ import {
   type DeviceHeartbeatSample,
 } from "@/lib/run-economics"
 
-export const MAX_WORKER_STEPS = 3
+export const MAX_WORKER_STEPS = 4
 
 const TOOL_DISCIPLINE_INSTRUCTION =
-  "TOOL BUDGET: Run at most 1-2 targeted tool rounds (web_search, webfetch, memory, buoy_discover, buoy_call) to gather real facts or verified x402 API data, " +
-  "then write your complete structured markdown deliverable in your final response (or via write_deliverable). " +
-  "Do not spend your final step issuing more searches."
+  "TOOL BUDGET: Run at most 1-3 targeted tool rounds (github_list_files, github_read_file, web_search, webfetch, memory, buoy_discover, buoy_call) to inspect real repo files or gather verified facts, " +
+  "stage any requested code changes via propose_github_pr using surgical `edits`, and write your complete structured markdown deliverable in your final response (or via write_deliverable). " +
+  "Never guess file paths — inspect with github_list_files and github_read_file first."
 
 // ---------------------------------------------------------------------------
 // Knowledge factory tool: flag_knowledge
@@ -417,6 +417,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     runId: run.id,
     agentKey: run.agentKey,
     mode,
+    githubEnabled: true,
     buoyEnabled: true,
     buoyMaxSpendCents: Math.max(0, (run.budgetCents ?? 25) - (run.spentCents ?? 0)),
     onDeliverable: (d) => {

@@ -342,7 +342,7 @@ export default async function PublicSwarmReceiptPage({
                               {String(sIdx + 1).padStart(2, "0")}{" "}
                             </span>
                             <span style={{ color: "var(--dock-ink, #f4f4f6)" }}>{step.tool}</span>
-                            {step.tool.startsWith("buoy_") && (
+                            {(step.tool.startsWith("buoy_") || step.tool.includes("github")) && (
                               <span
                                 className="ml-1.5 inline-block rounded border px-1 py-0 text-[9.5px] uppercase"
                                 style={{
@@ -350,7 +350,7 @@ export default async function PublicSwarmReceiptPage({
                                   color: "var(--dock-ink, #f4f4f6)",
                                 }}
                               >
-                                x402
+                                {step.tool.startsWith("buoy_") ? "x402" : "github"}
                               </span>
                             )}{" "}
                             <span>{step.label}</span>

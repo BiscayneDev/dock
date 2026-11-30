@@ -373,6 +373,17 @@ export function summarizeToolCallLabel(toolName: string, args: unknown): string 
       const path = typeof record.path === "string" ? record.path.trim() : "/"
       return clipLabel(`Calling Buoy x402 (${slug}): ${method} ${path}`)
     }
+    case "github_list_files": {
+      const repo = typeof record.repo === "string" ? record.repo.trim() : "repo"
+      const dir = typeof record.dir === "string" && record.dir.trim() ? `/${record.dir.trim().replace(/^\/+/, "")}` : ""
+      const pat = typeof record.pattern === "string" && record.pattern.trim() ? ` (${record.pattern.trim()})` : ""
+      return clipLabel(`Listing ${repo}${dir}${pat}`)
+    }
+    case "github_read_file": {
+      const repo = typeof record.repo === "string" ? record.repo.trim() : "repo"
+      const path = typeof record.path === "string" ? record.path.trim() : "file"
+      return clipLabel(`Reading ${repo}:${path}`)
+    }
     default: {
       const safeName = typeof toolName === "string" && toolName.trim() ? toolName.trim() : "tool"
       return clipLabel(`Running ${safeName}`)
