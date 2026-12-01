@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { adminClient } from "@/lib/tenancy"
+import { deriveGithubSealKey } from "@/lib/github-connect"
 import { inferenceOrigin } from "@/lib/shipyard-connect-server"
 
 export const dynamic = "force-dynamic"
@@ -37,7 +38,12 @@ export async function GET(request: NextRequest) {
   const authConfigured = Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
   )
-  const githubCryptoConfigured = Boolean(process.env.DOCK_GITHUB_CONNECT_SECRET?.trim())
+  let githubCryptoConfigured = false
+  try {
+    githubCryptoConfigured = deriveGithubSealKey(process.env).length === 32
+  } catch {
+    githubCryptoConfigured = false
+  }
   const shipyardCryptoConfigured = Boolean(process.env.SHIPYARD_CONNECT_ENC_KEY?.trim())
 
   if (!deep) {
@@ -76,7 +82,8 @@ export async function GET(request: NextRequest) {
       "workspace_shipyard_connections",
       "workspace_id,owner,key_id,encrypted_key,scopes,budget_usd,revoked_at",
     ),
-    probeTable(admin, "connector_pairings", "id,workspace_id,owner_id,code_hash,expires_at"),
+    probeTable(admin, "connector_pairings", "code_hash,workspace_id,owner_id,expires_at"),
+    probeTable(admin, "dock_connections", "id,workspace_id,created_at,last_seen_at,revoked_at"),
     probeTable(
       admin,
       "connector_approvals",
