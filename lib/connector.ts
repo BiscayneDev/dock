@@ -12,8 +12,12 @@ import { parseGithubConnectorAction } from "@/lib/github-proposals"
 import { decideGithubConnectorApproval } from "@/lib/github-connector-bridge"
 import { supabaseGithubConnectorAdapter } from "@/lib/github-proposals-server"
 import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
-import { parseCommerceConnectorAction } from "@/lib/commerce-rail"
+import {
+  normalizeConnectorRejectionFeedback,
+  parseCommerceConnectorAction,
+} from "@/lib/commerce-rail"
 import { decideCommerceConnectorApproval } from "@/lib/commerce-rail-server"
+import { recordDecisionFeedbackLesson } from "@/lib/specialist-craft-server"
 import {
   CONNECTOR_PAIRING_TTL_MS,
   approvalDetailsHash,
@@ -308,6 +312,7 @@ export async function decideConnectorApproval(
   if (decision !== "approve" && decision !== "reject") return fail(400, "decision must be approve or reject")
   const expected = typeof body.expected_details_hash === "string" ? body.expected_details_hash : ""
   if (!/^[0-9a-f]{64}$/.test(expected)) return fail(400, "expected_details_hash is required")
+  const feedback = decision === "reject" ? normalizeConnectorRejectionFeedback(body.feedback) : null
 
   const { data: row, error } = await admin
     .from("connector_approvals")
@@ -345,7 +350,27 @@ export async function decideConnectorApproval(
       },
       decision,
       expectedDetailsHash: expected,
+      feedback,
     })
+    if (out.status === 200 && decision === "reject" && feedback) {
+      const coached = await coachAndQueueRevisionRun(admin, auth, {
+        approvalId: a.id,
+        runId: a.run_id,
+        label: a.label,
+        rejectedContext: out.rejectedContext ?? a.label,
+        feedback,
+      })
+      return {
+        status: 200,
+        body: {
+          ...out.body,
+          coached_agent: coached.agentKey,
+          ...(coached.revisionRunId ? { revision_run_id: coached.revisionRunId } : {}),
+          summary_text: coached.summaryText,
+        },
+        resumedRunId: coached.revisionRunId,
+      }
+    }
     return { status: out.status, body: out.body, resumedRunId: null }
   }
 
@@ -372,12 +397,32 @@ export async function decideConnectorApproval(
         },
         decision,
         expectedDetailsHash: expected,
+        feedback,
       },
       {
         githubToken: ghCfg.token,
         allowGithubEnvFallback: false,
       },
     )
+    if (out.status === 200 && decision === "reject" && feedback) {
+      const coached = await coachAndQueueRevisionRun(admin, auth, {
+        approvalId: a.id,
+        runId: a.run_id,
+        label: a.label,
+        rejectedContext: out.rejectedContext ?? a.label,
+        feedback,
+      })
+      return {
+        status: 200,
+        body: {
+          ...out.body,
+          coached_agent: coached.agentKey,
+          ...(coached.revisionRunId ? { revision_run_id: coached.revisionRunId } : {}),
+          summary_text: coached.summaryText,
+        },
+        resumedRunId: coached.revisionRunId,
+      }
+    }
     return { status: out.status, body: out.body, resumedRunId: null }
   }
 
@@ -409,9 +454,124 @@ export async function decideConnectorApproval(
     .update({ status, decided_at: new Date().toISOString() })
     .eq("id", a.id)
     .eq("status", "pending")
+
+  if (decision === "reject" && feedback) {
+    const coached = await coachAndQueueRevisionRun(admin, auth, {
+      approvalId: a.id,
+      runId: a.run_id,
+      label: a.label,
+      rejectedContext: a.label,
+      feedback,
+    })
+    return {
+      status: 200,
+      body: {
+        status,
+        coached_agent: coached.agentKey,
+        ...(coached.revisionRunId ? { revision_run_id: coached.revisionRunId } : {}),
+        summary_text: coached.summaryText,
+      },
+      resumedRunId: coached.revisionRunId,
+    }
+  }
+
   return {
     status: 200,
     body: { status },
     resumedRunId: decision === "approve" ? a.run_id : null,
+  }
+}
+
+async function coachAndQueueRevisionRun(
+  admin: SupabaseClient,
+  auth: Extract<ConnectorAuth, { ok: true }>,
+  input: {
+    approvalId: string
+    runId: string | null
+    label: string
+    rejectedContext: string
+    feedback: string
+  },
+): Promise<{ agentKey: string; revisionRunId: string | null; summaryText: string }> {
+  let agentKey = "builder"
+  let projectId: string | null = null
+
+  if (input.runId) {
+    const { data: priorRun } = await admin
+      .from("task_runs")
+      .select("agent_key, project_id")
+      .eq("id", input.runId)
+      .eq("workspace_id", auth.workspaceId)
+      .maybeSingle()
+    const rawKey = (priorRun as { agent_key?: unknown } | null)?.agent_key
+    if (typeof rawKey === "string" && AGENT_KEY.test(rawKey.trim())) {
+      agentKey = rawKey.trim()
+    }
+    const rawProject = (priorRun as { project_id?: unknown } | null)?.project_id
+    if (typeof rawProject === "string" && rawProject.trim()) {
+      projectId = rawProject.trim()
+    }
+  } else {
+    agentKey = (await chiefKey(admin, auth.workspaceId).catch(() => null)) ?? "builder"
+  }
+
+  // 1. Persist durable `[craft:<agentKey>]` lesson so this specialist never repeats the error
+  await recordDecisionFeedbackLesson(admin, {
+    workspaceId: auth.workspaceId,
+    ownerId: auth.ownerId,
+    decisionTitle: input.label,
+    decisionKind: "approval",
+    requestedByRun: input.runId,
+    status: "changes_requested",
+    reason: input.feedback,
+    note: null,
+  })
+
+  // 2. Auto-dispatch targeted V2 revision run so the specialist immediately submits a revised proposal
+  const model = await resolveConnectorModelRef(admin, auth.workspaceId, agentKey).catch(() => null)
+  if (!model) {
+    return {
+      agentKey,
+      revisionRunId: null,
+      summaryText: `Rejected and saved craft rule for ${agentKey}: "${input.feedback}".`,
+    }
+  }
+
+  const revisionPrompt = [
+    `The founder rejected your staged proposal (${input.rejectedContext}) via Dinghy iMessage with this explicit coaching:`,
+    `"${input.feedback}"`,
+    "",
+    "Apply this feedback immediately, stage a clean revised V2 proposal (using propose_github_pr or propose_x402_endpoint as appropriate), and summarize the exact adjustment in 2 concise sentences.",
+  ].join("\n")
+
+  try {
+    const revRun = await enqueueRun(admin, {
+      workspaceId: auth.workspaceId,
+      ownerId: auth.ownerId,
+      projectId,
+      agentId: null,
+      agentKey,
+      target: "cloud",
+      prompt: revisionPrompt,
+      model,
+      budgetCents: DEFAULT_BUDGET_CENTS,
+      connector: {
+        connectionId: auth.connectionId,
+        clientMessageId: `rev:${input.approvalId}`.slice(0, 120),
+      },
+      mode: "build",
+      explore: false,
+    })
+    return {
+      agentKey,
+      revisionRunId: revRun.id,
+      summaryText: `Rejected, saved craft rule for ${agentKey}, and started a revised V2 run.`,
+    }
+  } catch {
+    return {
+      agentKey,
+      revisionRunId: null,
+      summaryText: `Rejected and saved craft rule for ${agentKey}: "${input.feedback}".`,
+    }
   }
 }

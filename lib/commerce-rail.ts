@@ -827,3 +827,151 @@ export function computeVenturePnl(input: {
     allTime: computeWindowPnl(input.revenues, input.spends),
   }
 }
+
+// ── On-Chain Solana & Base USDC Transfer Verification + Rejection Feedback ───
+
+const ERC20_TRANSFER_TOPIC0 =
+  "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+
+export function normalizeConnectorRejectionFeedback(raw: unknown): string | null {
+  if (typeof raw !== "string") return null
+  const trimmed = raw.replace(/\s+/g, " ").trim()
+  if (trimmed.length < 4) return null
+  return trimmed.slice(0, 600)
+}
+
+export async function verifyOnChainUsdcSettlement(params: {
+  network: UsdcNetwork
+  txSignature: string
+  expectedPayTo: string
+  minAmountMicroUsdc: number
+  solanaRpcUrl?: string
+  baseRpcUrl?: string
+  fetchImpl?: typeof fetch
+}): Promise<{ ok: true; confirmedAmountMicroUsdc: number } | { ok: false; error: string }> {
+  const doFetch = params.fetchImpl ?? fetch
+
+  if (params.network === "solana") {
+    const rpcUrl = params.solanaRpcUrl?.trim() || "https://api.mainnet-beta.solana.com"
+    let rpcJson: unknown
+    try {
+      const res = await doFetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getTransaction",
+          params: [
+            params.txSignature,
+            {
+              encoding: "jsonParsed",
+              maxSupportedTransactionVersion: 0,
+              commitment: "confirmed",
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(8000),
+      })
+      if (!res.ok) return { ok: false, error: `solana_rpc_http_${res.status}` }
+      rpcJson = await res.json()
+    } catch {
+      return { ok: false, error: "solana_rpc_unreachable" }
+    }
+
+    const result = (rpcJson as { result?: Record<string, unknown> | null } | null)?.result
+    if (!result || typeof result !== "object") {
+      return { ok: false, error: "solana_tx_not_found" }
+    }
+    const meta = (result.meta ?? null) as Record<string, unknown> | null
+    if (!meta || meta.err !== null) {
+      return { ok: false, error: "solana_tx_failed" }
+    }
+
+    interface TokenBalanceEntry {
+      accountIndex?: number
+      mint?: string
+      owner?: string
+      uiTokenAmount?: { amount?: string }
+    }
+    const pre = Array.isArray(meta.preTokenBalances) ? (meta.preTokenBalances as TokenBalanceEntry[]) : []
+    const post = Array.isArray(meta.postTokenBalances) ? (meta.postTokenBalances as TokenBalanceEntry[]) : []
+
+    const zero = BigInt(0)
+    let preSum = zero
+    let postSum = zero
+    for (const b of pre) {
+      if (b.mint === SOLANA_USDC_MINT && b.owner === params.expectedPayTo) {
+        preSum += BigInt(b.uiTokenAmount?.amount ?? "0")
+      }
+    }
+    for (const b of post) {
+      if (b.mint === SOLANA_USDC_MINT && b.owner === params.expectedPayTo) {
+        postSum += BigInt(b.uiTokenAmount?.amount ?? "0")
+      }
+    }
+
+    const delta = postSum > preSum ? postSum - preSum : zero
+    if (delta < BigInt(Math.round(params.minAmountMicroUsdc))) {
+      return { ok: false, error: "solana_usdc_transfer_insufficient" }
+    }
+    return { ok: true, confirmedAmountMicroUsdc: Number(delta) }
+  }
+
+  // Base Mainnet ERC-20 USDC Transfer log verification
+  const rpcUrl = params.baseRpcUrl?.trim() || "https://mainnet.base.org"
+  let rpcJson: unknown
+  try {
+    const res = await doFetch(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "eth_getTransactionReceipt",
+        params: [params.txSignature],
+      }),
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!res.ok) return { ok: false, error: `base_rpc_http_${res.status}` }
+    rpcJson = await res.json()
+  } catch {
+    return { ok: false, error: "base_rpc_unreachable" }
+  }
+
+  const receipt = (rpcJson as { result?: Record<string, unknown> | null } | null)?.result
+  if (!receipt || typeof receipt !== "object") {
+    return { ok: false, error: "base_tx_not_found" }
+  }
+  if (String(receipt.status ?? "").toLowerCase() !== "0x1") {
+    return { ok: false, error: "base_tx_reverted" }
+  }
+
+  interface EvmLog {
+    address?: string
+    topics?: string[]
+    data?: string
+  }
+  const logs = Array.isArray(receipt.logs) ? (receipt.logs as EvmLog[]) : []
+  const expectedRecipientLower = params.expectedPayTo.trim().toLowerCase()
+  const baseUsdcLower = BASE_USDC_CONTRACT.toLowerCase()
+
+  let received = BigInt(0)
+  for (const log of logs) {
+    if (String(log.address ?? "").toLowerCase() !== baseUsdcLower) continue
+    const topics = Array.isArray(log.topics) ? log.topics : []
+    if (topics.length < 3 || String(topics[0] ?? "").toLowerCase() !== ERC20_TRANSFER_TOPIC0) continue
+    const topicTo = `0x${String(topics[2] ?? "").slice(-40).toLowerCase()}`
+    if (topicTo !== expectedRecipientLower) continue
+    try {
+      received += BigInt(log.data && log.data !== "0x" ? log.data : "0x0")
+    } catch {
+      // ignore malformed log data
+    }
+  }
+
+  if (received < BigInt(Math.round(params.minAmountMicroUsdc))) {
+    return { ok: false, error: "base_usdc_transfer_insufficient" }
+  }
+  return { ok: true, confirmedAmountMicroUsdc: Number(received) }
+}

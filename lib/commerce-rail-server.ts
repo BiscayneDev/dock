@@ -724,8 +724,9 @@ export async function decideCommerceConnectorApproval(
     }
     decision: "approve" | "reject"
     expectedDetailsHash: string
+    feedback?: string | null
   },
-): Promise<{ status: number; body: Record<string, unknown> }> {
+): Promise<{ status: number; body: Record<string, unknown>; rejectedContext?: string }> {
   const action = parseCommerceConnectorAction(params.approval.action)
   if (!action) return { status: 400, body: { error: "Invalid commerce connector action" } }
 
@@ -788,6 +789,11 @@ export async function decideCommerceConnectorApproval(
     .update({ status: connStatus, decided_at: decidedAt })
     .eq("id", params.approval.id)
 
+  const cleanFeedback =
+    params.decision === "reject" && typeof params.feedback === "string" && params.feedback.trim()
+      ? params.feedback.trim()
+      : null
+
   await admin.from("decision_verdicts").insert({
     decision_id: action.decisionId,
     workspace_id: params.approval.workspaceId,
@@ -795,9 +801,14 @@ export async function decideCommerceConnectorApproval(
     verdict: params.decision === "approve" ? "approve" : "request_changes",
     status: nextDecisionStatus,
     artifact_hash: found.currentHash,
-    reason: params.decision === "reject" ? "Rejected via Dinghy iMessage" : null,
-    note: executed?.summaryText ?? null,
+    reason: params.decision === "reject" ? (cleanFeedback ?? "Rejected via Dinghy iMessage") : null,
+    note: executed?.summaryText ?? (cleanFeedback ? `Founder coaching via Dinghy: ${cleanFeedback}` : null),
   })
+
+  const rejectedContext =
+    found.proposal.kind === "x402_endpoint"
+      ? `x402 USDC endpoint /${found.proposal.slug} ("${found.proposal.title}" at $${found.proposal.priceUsdc} USDC/call)`
+      : "venture USDC payout wallet proposal"
 
   return {
     status: 200,
@@ -805,5 +816,6 @@ export async function decideCommerceConnectorApproval(
       status: connStatus,
       ...(executed ? { summary_text: executed.summaryText, public_url: executed.publicUrl } : {}),
     },
+    ...(params.decision === "reject" ? { rejectedContext } : {}),
   }
 }

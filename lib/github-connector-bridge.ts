@@ -180,9 +180,10 @@ export async function decideGithubConnectorApproval(
     approval: ConnectorApprovalRecord
     decision: "approve" | "reject"
     expectedDetailsHash: string
+    feedback?: string | null
   },
   cfg: BridgeWebhookConfig = {},
-): Promise<{ status: number; body: Record<string, unknown> }> {
+): Promise<{ status: number; body: Record<string, unknown>; rejectedContext?: string }> {
   const ghAction = parseGithubConnectorAction(params.approval.action)
   if (!ghAction) {
     return { status: 400, body: { error: "Not a GitHub proposal approval" } }
@@ -245,6 +246,7 @@ export async function decideGithubConnectorApproval(
   }
 
   if (params.decision === "reject") {
+    const cleanFeedback = typeof params.feedback === "string" && params.feedback.trim() ? params.feedback.trim() : null
     await adapter.updateConnectorApprovalStatus({
       approvalId: params.approval.id,
       status: "rejected",
@@ -256,16 +258,20 @@ export async function decideGithubConnectorApproval(
       verdict: "request_changes",
       status: "changes_requested",
       artifactHash: params.expectedDetailsHash,
-      reason: "Rejected via Dinghy iMessage",
-      note: null,
+      reason: cleanFeedback ?? "Rejected via Dinghy iMessage",
+      note: cleanFeedback ? `Founder coaching via Dinghy: ${cleanFeedback}` : null,
       executed: null,
     })
+    const rejectedContext = found
+      ? `GitHub ${found.proposal.kind} on ${found.proposal.repo}: "${found.proposal.title}"`
+      : params.approval.label
     return {
       status: 200,
       body: {
         status: "rejected",
         summary_text: `Rejected. ${params.approval.label} was cancelled.`,
       },
+      rejectedContext,
     }
   }
 

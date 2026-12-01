@@ -10,12 +10,14 @@ import {
   computeCommerceProposalHash,
   computeVenturePnl,
   deriveCommerceSealKey,
+  normalizeConnectorRejectionFeedback,
   parseCommerceWebhookInflow,
   sealCommerceSecret,
   signCommerceWebhookPayload,
   unsealCommerceSecret,
   validateX402EndpointProposal,
   verifyCommerceWebhookSignature,
+  verifyOnChainUsdcSettlement,
   verifyX402PaymentEnvelope,
 } from "../lib/commerce-rail.ts"
 
@@ -236,4 +238,89 @@ test("computeVenturePnl calculates 7-day and all-time earned USDC, agent spend, 
   assert.equal(pnl.allTime.earnedUsdc, 512)
   assert.equal(pnl.allTime.agentSpendUsd, 75)
   assert.equal(pnl.allTime.netUsd, 437)
+})
+
+test("normalizeConnectorRejectionFeedback trims coaching notes and ignores bare rejections", () => {
+  assert.equal(normalizeConnectorRejectionFeedback("  price it at $0.50 USDC instead  "), "price it at $0.50 USDC instead")
+  assert.equal(normalizeConnectorRejectionFeedback("no"), null)
+  assert.equal(normalizeConnectorRejectionFeedback(null), null)
+})
+
+test("verifyOnChainUsdcSettlement verifies Solana SPL USDC balance delta and Base ERC-20 Transfer logs", async () => {
+  const solGood = await verifyOnChainUsdcSettlement({
+    network: "solana",
+    txSignature: "5SolSigTest1234567890",
+    expectedPayTo: SOL_ADDR,
+    minAmountMicroUsdc: 2_500_000,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          result: {
+            meta: {
+              err: null,
+              preTokenBalances: [
+                { mint: SOLANA_USDC_MINT, owner: SOL_ADDR, uiTokenAmount: { amount: "1000000" } },
+              ],
+              postTokenBalances: [
+                { mint: SOLANA_USDC_MINT, owner: SOL_ADDR, uiTokenAmount: { amount: "3500000" } },
+              ],
+            },
+          },
+        }),
+        { status: 200 },
+      ),
+  })
+  assert.deepEqual(solGood, { ok: true, confirmedAmountMicroUsdc: 2_500_000 })
+
+  const solShort = await verifyOnChainUsdcSettlement({
+    network: "solana",
+    txSignature: "5SolSigShort",
+    expectedPayTo: SOL_ADDR,
+    minAmountMicroUsdc: 5_000_000,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          result: {
+            meta: {
+              err: null,
+              preTokenBalances: [],
+              postTokenBalances: [
+                { mint: SOLANA_USDC_MINT, owner: SOL_ADDR, uiTokenAmount: { amount: "1000000" } },
+              ],
+            },
+          },
+        }),
+        { status: 200 },
+      ),
+  })
+  assert.deepEqual(solShort, { ok: false, error: "solana_usdc_transfer_insufficient" })
+
+  const paddedRecipient = `0x000000000000000000000000${BASE_ADDR.slice(2).toLowerCase()}`
+  const baseGood = await verifyOnChainUsdcSettlement({
+    network: "base",
+    txSignature: "0x" + "ab".repeat(32),
+    expectedPayTo: BASE_ADDR,
+    minAmountMicroUsdc: 12_000_000,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          result: {
+            status: "0x1",
+            logs: [
+              {
+                address: BASE_USDC_CONTRACT,
+                topics: [
+                  "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                  "0x0000000000000000000000001111111111111111111111111111111111111111",
+                  paddedRecipient,
+                ],
+                data: "0x" + (12_000_000).toString(16),
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      ),
+  })
+  assert.deepEqual(baseGood, { ok: true, confirmedAmountMicroUsdc: 12_000_000 })
 })

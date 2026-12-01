@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { adminClient } from "@/lib/tenancy"
 import {
   buildX402Challenge,
+  verifyOnChainUsdcSettlement,
   verifyX402PaymentEnvelope,
 } from "@/lib/commerce-rail"
 import {
@@ -118,6 +119,35 @@ async function handleX402SellerRequest(request: NextRequest, context: RouteConte
         },
       },
     )
+  }
+
+  if (
+    process.env.X402_VERIFY_ONCHAIN === "1" ||
+    request.headers.get("x-verify-onchain") === "1"
+  ) {
+    const onChain = await verifyOnChainUsdcSettlement({
+      network: verified.payment.network,
+      txSignature: verified.payment.txSignature,
+      expectedPayTo: verified.payment.payTo,
+      minAmountMicroUsdc: Number(endpoint.price_micro_usdc),
+      solanaRpcUrl: process.env.SOLANA_RPC_URL,
+      baseRpcUrl: process.env.BASE_RPC_URL,
+    })
+    if (!onChain.ok) {
+      return NextResponse.json(
+        {
+          ...challenge.body,
+          error: `On-chain USDC verification failed: ${onChain.error}`,
+        },
+        {
+          status: 402,
+          headers: {
+            ...CORS_HEADERS,
+            "PAYMENT-REQUIRED": challenge.paymentRequiredHeader,
+          },
+        },
+      )
+    }
   }
 
   // Replay-safe settlement: `tx:<network>:<txSignature>` is unique per workspace
