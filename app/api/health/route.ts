@@ -29,9 +29,9 @@ async function probeTable(
  * GET /api/health — public stack canary for Dock.
  * With `?deep=1`, verifies PostgREST schema parity across all critical multi-tenant
  * tables (`workspace_github_connections`, `workspace_shipyard_connections`,
- * `connector_pairings`, `connector_approvals`, `decisions`, `project_briefs`,
- * `task_runs`, `memory_items`) and checks upstream `shipyard-inference/healthz?deep=1`.
- * Never exposes row data or secrets.
+ * `connector_pairings`, `dock_connections`, `connector_approvals`, `decisions`,
+ * `project_briefs`, `task_runs`, `memory_items`) and checks upstream
+ * `shipyard-inference/healthz?deep=1`. Never exposes row data or secrets.
  */
 export async function GET(request: NextRequest) {
   const deep = request.nextUrl.searchParams.get("deep") === "1"
@@ -65,6 +65,7 @@ export async function GET(request: NextRequest) {
     githubConnections,
     shipyardConnections,
     connectorPairings,
+    dockConnections,
     connectorApprovals,
     decisions,
     briefs,
@@ -118,6 +119,7 @@ export async function GET(request: NextRequest) {
     githubConnections,
     shipyardConnections,
     connectorPairings,
+    dockConnections,
     connectorApprovals,
     decisions,
     briefs,
