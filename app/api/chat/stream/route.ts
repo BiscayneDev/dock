@@ -22,9 +22,9 @@ import {
   type AssistantContext,
 } from "@/lib/assistant-store"
 import { createCapturingFetch, createShipyardCapture } from "@/lib/inference/shipyard-capture"
-import { inferenceOrigin, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { inferenceOrigin, resolveRuntimeShipyardKey } from "@/lib/shipyard-connect-server"
 import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
-import { CHIEF_RUNTIME_AGENT } from "@/lib/tenancy"
+import { adminClient, CHIEF_RUNTIME_AGENT } from "@/lib/tenancy"
 import { chiefSystemPrompt } from "@/lib/onboarding-server"
 import { recordTurn } from "@/lib/memory"
 import { buildProtocolPrompt, MAKE_TASK_INSTRUCTION, parseBriefBlocks, parseMention, pickChief } from "@/lib/briefs"
@@ -165,12 +165,18 @@ export async function POST(request: Request) {
   if (!resolvedModel) {
     const configuredRef = resolveModelRef(agent)
     const isTinyLocalDev = Boolean(configuredRef && /^ollama\/.*:3b/i.test(configuredRef))
-    let shipyardKey = process.env.SHIPYARD_INFERENCE_API_KEY?.trim() || null
-    if (!shipyardKey && ctx) {
-      const rk = await routeKeyForWorkspace(ctx.supabase, ctx.workspaceId).catch(() => null)
+    let shipyardKey: string | null = null
+    if (ctx) {
+      const rk = await resolveRuntimeShipyardKey(adminClient(), {
+        workspaceId: ctx.workspaceId,
+        ownerId: ctx.userId,
+        isOwnerHint: Boolean(ctx.isOwner),
+      }).catch(() => null)
       if (rk && "key" in rk && typeof rk.key === "string" && rk.key.trim()) {
         shipyardKey = rk.key.trim()
       }
+    } else {
+      shipyardKey = process.env.SHIPYARD_INFERENCE_API_KEY?.trim() || null
     }
     const shipyardAvailable = Boolean(process.env.SHIPYARD_INFERENCE_URL || shipyardKey)
 

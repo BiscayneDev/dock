@@ -24,7 +24,9 @@ import {
 import { OTHER, optionLabel } from "@/lib/onboarding-spec"
 import { listEventsForRuns, type RunEvent } from "@/lib/queue"
 import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
-import { inferenceOrigin, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { inferenceOrigin, resolveRuntimeShipyardKey } from "@/lib/shipyard-connect-server"
+import { listSpecialistCraftLessons } from "@/lib/specialist-craft-server"
+import { selectRelevantCraftLessons } from "@/lib/specialist-craft"
 import {
   buildChiefSynthesisPrompt,
   buildFallbackSynthesisEnvelope,
@@ -167,6 +169,7 @@ function extractUrlsByRun(events: RunEvent[], runs: RawRunRow[]): {
 async function resolveChiefSynthesisModel(
   admin: SupabaseClient,
   workspaceId: string,
+  ownerId: string,
   roster: RosterEntry[],
 ) {
   const resolvedChiefKey =
@@ -184,16 +187,13 @@ async function resolveChiefSynthesisModel(
     : (resolvedChiefKey ? resolveModel(resolvedChiefKey, capture) : null) ??
       buildModel(SHIPYARD_AUTO_MODEL, capture)
 
-  if (
-    model?.provider === "shipyard" &&
-    !process.env.SHIPYARD_INFERENCE_API_KEY &&
-    !process.env.SHIPYARD_INFERENCE_URL
-  ) {
-    const wsKey = await routeKeyForWorkspace(admin, workspaceId).catch(() => ({
-      source: "none" as const,
-    }))
-    if (wsKey.source === "connection" || wsKey.source === "global") {
-      const baseURL = `${inferenceOrigin()}/v1`
+  if (model?.provider === "shipyard") {
+    const wsKey = await resolveRuntimeShipyardKey(admin, {
+      workspaceId,
+      ownerId,
+    }).catch(() => ({ source: "none" as const }))
+    if (wsKey.source === "connection" || wsKey.source === "owner_env") {
+      const baseURL = (process.env.SHIPYARD_INFERENCE_URL?.trim() || `${inferenceOrigin()}/v1`).replace(/\/+$/, "")
       const shipyard = createOpenAI({
         apiKey: wsKey.key,
         baseURL,
@@ -205,6 +205,8 @@ async function resolveChiefSynthesisModel(
         provider: "shipyard",
         modelId: model.modelId,
       }
+    } else if (!process.env.SHIPYARD_INFERENCE_URL?.trim()) {
+      model = null
     }
   }
 
@@ -313,15 +315,29 @@ export async function runAndPersistChiefSynthesis(
     let envelope: ChiefSynthesisEnvelope
 
     try {
-      const { model, capture } = await resolveChiefSynthesisModel(
-        params.admin,
-        params.workspaceId,
-        roster,
-      )
+      const [{ model, capture }, rawCraftLessons] = await Promise.all([
+        resolveChiefSynthesisModel(
+          params.admin,
+          params.workspaceId,
+          params.ownerId,
+          roster,
+        ),
+        listSpecialistCraftLessons(params.admin, {
+          workspaceId: params.workspaceId,
+          agentKey: "chief",
+          limit: 20,
+        }).catch(() => []),
+      ])
       if (!model) {
         envelope = buildFallbackSynthesisEnvelope(fallbackInput, nowIso)
       } else {
-        const { system, prompt } = buildChiefSynthesisPrompt(fallbackInput)
+        const basePrompt = buildChiefSynthesisPrompt(fallbackInput)
+        const chiefLessons = selectRelevantCraftLessons(rawCraftLessons, "chief")
+        const system =
+          chiefLessons.length > 0
+            ? `${basePrompt.system}\n\nWORKSPACE FEEDBACK & STANDING CRAFT RULES:\n${chiefLessons.map((l) => `- ${l.rule}`).join("\n")}`
+            : basePrompt.system
+        const prompt = basePrompt.prompt
         let fullText = ""
 
         if (params.onDelta) {

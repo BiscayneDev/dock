@@ -1,6 +1,7 @@
 // Server-only: Shipyard connect orchestration for Dock (start, callback, revoke, per-workspace key lookup).
 // Uses the admin client for state rows and the sealed key. Never returns a key to the browser.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isInstanceOwnerEmail } from "./owner-gate.ts";
 import {
   buildAuthorizeUrl,
   decryptSecret,
@@ -232,4 +233,52 @@ export async function routeKeyForWorkspace(
   }
   const global = env.SHIPYARD_ROUTE_KEY?.trim();
   return global ? { source: "global", key: global } : { source: "none" };
+}
+
+/**
+ * Resolves the Shipyard Inference bearer token for a live model call:
+ * 1. Always prefers the workspace's own sealed `workspace_shipyard_connections` key when present.
+ * 2. Falls back to instance `SHIPYARD_INFERENCE_API_KEY` / `SHIPYARD_ROUTE_KEY` ONLY for the
+ *    configured `DOCK_OWNER_EMAIL` (or local single-owner dev when `DOCK_OWNER_EMAIL` is unset),
+ *    so external `beta_allowlist` invitees never consume the instance owner's API budget.
+ */
+export async function resolveRuntimeShipyardKey(
+  admin: SupabaseClient,
+  params: { workspaceId: string; ownerId?: string | null; isOwnerHint?: boolean },
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ source: "connection" | "owner_env"; key: string } | { source: "none" } | { source: "error" }> {
+  const { data } = await admin
+    .from("workspace_shipyard_connections")
+    .select("encrypted_key")
+    .eq("workspace_id", params.workspaceId)
+    .is("revoked_at", null)
+    .maybeSingle();
+  if (data) {
+    const key = encKey(env);
+    const blob = (data as { encrypted_key: string }).encrypted_key;
+    if (!key || !blob) return { source: "error" };
+    try {
+      return { source: "connection", key: decryptSecret(blob, key) };
+    } catch {
+      return { source: "error" };
+    }
+  }
+
+  const configuredOwnerEmail = env.DOCK_OWNER_EMAIL?.trim();
+  let allowOwnerFallback = params.isOwnerHint === true || !configuredOwnerEmail;
+  if (!allowOwnerFallback && params.ownerId) {
+    try {
+      const u = await admin.auth.admin.getUserById(params.ownerId);
+      allowOwnerFallback = isInstanceOwnerEmail(u.data?.user?.email ?? null, configuredOwnerEmail);
+    } catch {
+      allowOwnerFallback = false;
+    }
+  }
+
+  if (!allowOwnerFallback) {
+    return { source: "none" };
+  }
+
+  const envKey = env.SHIPYARD_INFERENCE_API_KEY?.trim() || env.SHIPYARD_ROUTE_KEY?.trim();
+  return envKey ? { source: "owner_env", key: envKey } : { source: "none" };
 }

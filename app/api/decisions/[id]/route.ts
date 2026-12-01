@@ -21,6 +21,7 @@ import {
   type ExecutedGithubArtifact,
 } from "@/lib/github-proposals-server"
 import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
+import { recordDecisionFeedbackLesson } from "@/lib/specialist-craft-server"
 import { getDecision, insertVerdict, updateDecision } from "../store"
 
 export const dynamic = "force-dynamic"
@@ -228,6 +229,17 @@ export async function PATCH(request: Request, context: Context) {
     decidedBy: ctx.userId,
     decidedAt,
     snoozedUntil,
+  })
+
+  await recordDecisionFeedbackLesson(adminClient(), {
+    workspaceId: decision.workspaceId,
+    ownerId: ctx.userId,
+    decisionTitle: decision.title,
+    decisionKind: decision.kind,
+    requestedByRun: decision.requestedByRun,
+    status: plan.status,
+    reason: plan.reason,
+    note: plan.note,
   })
 
   if (isGithubProposal && (plan.status === "approved" || plan.status === "edited_accepted" || plan.status === "changes_requested")) {

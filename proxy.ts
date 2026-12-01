@@ -19,7 +19,7 @@ const PUBLIC_PATHS = [
   "/api/connect/shipyard/callback",
   "/api/worker/tick",
 ]
-const PUBLIC_EXACT_PATHS = ["/", "/api/notify"]
+const PUBLIC_EXACT_PATHS = ["/", "/api/notify", "/api/health"]
 
 // Signed-in users who are not yet allowed in may still reach these (redeeming an invite).
 const SIGNED_IN_PATHS = ["/api/invites/redeem"]

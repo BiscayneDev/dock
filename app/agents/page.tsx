@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
 import type { AgentData } from "@/app/api/agents/route"
 import { deriveMonogram } from "@/lib/swarm-roster"
+import { archetypeBadgeLabel, resolveSpecialistArchetype } from "@/lib/specialist-craft"
+import { SpecialistFeedbackSection } from "@/components/agents/SpecialistFeedbackSection"
 
 function emptySubscribe() {
   return () => {}
@@ -520,6 +522,7 @@ export default function AgentsPage() {
     undefined,
   )
   const [removeTarget, setRemoveTarget] = useState<AgentData | null>(null)
+  const [coachTargetKey, setCoachTargetKey] = useState<string | null>(null)
 
   const todayLabel = useSyncExternalStore(emptySubscribe, formatToday, () => "")
 
@@ -1064,6 +1067,14 @@ export default function AgentsPage() {
             {specialists.map((agent) => {
               const runtimeHandle = agent.runtimeAgent ?? agent.id
               const budgetLabel = formatBudget(agent.budget)
+              const craftLabel = archetypeBadgeLabel(
+                resolveSpecialistArchetype({
+                  runtimeAgent: runtimeHandle,
+                  role: agent.role,
+                  tags: agent.tags,
+                  isChief: agent.isChief,
+                }),
+              )
 
               return (
                 <article
@@ -1122,6 +1133,12 @@ export default function AgentsPage() {
                     >
                       {agent.description || "No operating persona specified."}
                     </p>
+                    <p
+                      className="mt-2.5 font-mono text-[11px]"
+                      style={{ color: "#6b6b73" }}
+                    >
+                      {craftLabel}
+                    </p>
                   </div>
 
                   <div
@@ -1155,8 +1172,20 @@ export default function AgentsPage() {
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
+                        onClick={() => setCoachTargetKey(runtimeHandle)}
+                        className="min-h-[32px] rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 [@media(pointer:coarse)]:min-h-[44px]"
+                        style={{
+                          border: "1px solid var(--dock-line-2)",
+                          backgroundColor: "transparent",
+                          color: "var(--dock-ink)",
+                        }}
+                      >
+                        Coach
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setEditTarget(agent)}
-                        className="min-h-[32px] rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                        className="min-h-[32px] rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 [@media(pointer:coarse)]:min-h-[44px]"
                         style={{
                           border: "1px solid var(--dock-line-2)",
                           backgroundColor: "transparent",
@@ -1168,7 +1197,7 @@ export default function AgentsPage() {
                       <button
                         type="button"
                         onClick={() => setRemoveTarget(agent)}
-                        className="min-h-[32px] rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70"
+                        className="min-h-[32px] rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70 [@media(pointer:coarse)]:min-h-[44px]"
                         style={{
                           border: "1px solid var(--dock-line)",
                           backgroundColor: "transparent",
@@ -1185,6 +1214,14 @@ export default function AgentsPage() {
           </div>
         )}
       </section>
+
+      {!loading && agents.length > 0 && (
+        <SpecialistFeedbackSection
+          agents={agents}
+          preselectedAgent={coachTargetKey}
+          onClearPreselected={() => setCoachTargetKey(null)}
+        />
+      )}
 
       {editTarget !== undefined && (
         <AgentModal

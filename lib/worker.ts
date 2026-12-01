@@ -12,7 +12,8 @@ import {
   type RouteMessage,
 } from "@/lib/route-preview"
 import { previewTargetFromRun } from "@/lib/preview-guard"
-import { inferenceOrigin, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { inferenceOrigin, resolveRuntimeShipyardKey, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { loadSpecialistPromptInjection } from "@/lib/specialist-craft-server"
 import { buildChiefPrompt, loadProfile, loadRules, loadVentureProfile } from "@/lib/onboarding-server"
 import {
   addEvent,
@@ -333,14 +334,13 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   // 4. Model call through the inference layer, metered from the gateway's cost telemetry.
   const capture = createShipyardCapture()
   let model: ResolvedModel | null = run.model ? buildModel(run.model, capture) : resolveModel(run.agentKey, capture)
-  if (
-    model?.provider === "shipyard" &&
-    !process.env.SHIPYARD_INFERENCE_API_KEY &&
-    !process.env.SHIPYARD_INFERENCE_URL
-  ) {
-    const wsKey = await routeKeyForWorkspace(admin, run.workspaceId).catch(() => ({ source: "none" as const }))
-    if (wsKey.source === "connection" || wsKey.source === "global") {
-      const baseURL = `${inferenceOrigin()}/v1`
+  if (model?.provider === "shipyard") {
+    const wsKey = await resolveRuntimeShipyardKey(admin, {
+      workspaceId: run.workspaceId,
+      ownerId: run.ownerId,
+    }).catch(() => ({ source: "none" as const }))
+    if (wsKey.source === "connection" || wsKey.source === "owner_env") {
+      const baseURL = (process.env.SHIPYARD_INFERENCE_URL?.trim() || `${inferenceOrigin()}/v1`).replace(/\/+$/, "")
       const shipyard = createOpenAI({
         apiKey: wsKey.key,
         baseURL,
@@ -352,6 +352,8 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         provider: "shipyard",
         modelId: model.modelId,
       }
+    } else if (!process.env.SHIPYARD_INFERENCE_URL?.trim()) {
+      model = null
     }
   }
   if (!model) return finish(admin, run, workerId, "failed", { error: "no model configured" }, { emit: emitStream })
@@ -396,12 +398,20 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   }
   // Plan mode also asks for a machine-readable plan graph the review card can parse.
   const graphInstruction = isPlan ? PLAN_GRAPH_INSTRUCTION : null
-  const ghRuntime = await resolveWorkspaceGithubRuntimeConfig(admin, {
-    workspaceId: run.workspaceId,
-    ownerId: run.ownerId,
-  })
+  const [ghRuntime, specialistCraftBlock] = await Promise.all([
+    resolveWorkspaceGithubRuntimeConfig(admin, {
+      workspaceId: run.workspaceId,
+      ownerId: run.ownerId,
+    }),
+    loadSpecialistPromptInjection(admin, {
+      workspaceId: run.workspaceId,
+      agentKey: run.agentKey,
+      isChief: isChiefRun,
+    }),
+  ])
   const systemParts = [
     system,
+    specialistCraftBlock,
     isChiefRun ? CHIEF_EXECUTIVE_TOOLS_PROMPT : null,
     modeInstruction,
     graphInstruction,

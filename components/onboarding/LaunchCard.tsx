@@ -7,6 +7,26 @@ export interface LaunchArrival {
   goal: string
 }
 
+export interface WorkspaceReadinessSummary {
+  readyCount: number
+  totalCount: number
+  inference: {
+    ready: boolean
+    mode: "workspace_key" | "instance_default" | "unconfigured"
+    budgetUsd: number | null
+  }
+  github: {
+    ready: boolean
+    mode: "workspace_token" | "instance_owner_fallback" | "unconfigured"
+    login: string | null
+    defaultRepo: string | null
+  }
+  dinghy: {
+    ready: boolean
+    linkedAt: string | null
+  }
+}
+
 export function launchStorageKey(workspaceId: string): string {
   return `dock:just-launched:${workspaceId}`
 }
@@ -75,14 +95,93 @@ export function consumeLaunchArrival(workspaceId: string, fallbackGoal = ""): La
   }
 }
 
+function ReadinessRow({ readiness }: { readiness: WorkspaceReadinessSummary }) {
+  const pillars = [
+    {
+      id: "inference",
+      label: "Shipyard Inference",
+      ready: readiness.inference.ready,
+      detail: readiness.inference.ready
+        ? readiness.inference.budgetUsd !== null
+          ? `$${readiness.inference.budgetUsd} cap`
+          : "Connected"
+        : "Connect key",
+    },
+    {
+      id: "github",
+      label: "GitHub Repo",
+      ready: readiness.github.ready,
+      detail: readiness.github.ready
+        ? readiness.github.defaultRepo ??
+          (readiness.github.login ? `@${readiness.github.login}` : "Connected")
+        : "Connect token",
+    },
+    {
+      id: "dinghy",
+      label: "Dinghy iMessage",
+      ready: readiness.dinghy.ready,
+      detail: readiness.dinghy.ready ? "Paired" : "Optional pair",
+    },
+  ]
+
+  return (
+    <div
+      className="mt-4 rounded-[8px] border px-3.5 py-2.5"
+      style={{
+        borderColor: "var(--dock-line)",
+        backgroundColor: "var(--dock-canvas)",
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-mono text-[11px] tabular-nums" style={{ color: "var(--dock-ink-2)" }}>
+          Execution connections · {readiness.readyCount}/{readiness.totalCount} ready
+        </span>
+        {readiness.readyCount < readiness.totalCount && (
+          <Link
+            href="/settings"
+            className="font-mono text-[11px] underline underline-offset-[3px] hover:text-[var(--dock-ink)]"
+            style={{ color: "var(--dock-ink-2)" }}
+          >
+            Configure in Settings
+          </Link>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px]">
+        {pillars.map((item) => (
+          <Link
+            key={item.id}
+            href="/settings"
+            className="inline-flex min-h-[28px] items-center gap-2 hover:underline hover:underline-offset-[3px] [@media(pointer:coarse)]:min-h-[44px]"
+            style={{ color: item.ready ? "var(--dock-ink)" : "var(--dock-ink-2)" }}
+          >
+            <span
+              aria-hidden="true"
+              className="h-[6px] w-[6px] shrink-0 rounded-full"
+              style={{
+                backgroundColor: item.ready ? "var(--dock-ready)" : "rgba(255,255,255,0.24)",
+              }}
+            />
+            <span className="font-medium">{item.label}</span>
+            <span className="font-mono text-[11px]" style={{ color: "#6b6b73" }}>
+              {item.detail}
+            </span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function LaunchCard({
   goal,
   onDismiss,
   onStageSwarm,
+  readiness,
 }: {
   goal: string
   onDismiss: () => void
   onStageSwarm?: () => void
+  readiness?: WorkspaceReadinessSummary | null
 }) {
   const headline = goal.trim()
 
@@ -128,25 +227,24 @@ export function LaunchCard({
         </h2>
       )}
 
+      {readiness && <ReadinessRow readiness={readiness} />}
+
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
-        <Link
-          href="/tasks"
-          className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
-        >
-          Add the first work item
-        </Link>
-        {onStageSwarm && (
+        {onStageSwarm ? (
           <button
             type="button"
             onClick={onStageSwarm}
-            className="inline-flex min-h-[36px] items-center justify-center rounded-[8px] border px-3 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
-            style={{
-              borderColor: "var(--dock-line-2)",
-              color: "var(--dock-ink)",
-            }}
+            className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
           >
-            Stage swarm brief
+            Stage first swarm brief
           </button>
+        ) : (
+          <Link
+            href="/work"
+            className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
+          >
+            Stage first swarm brief
+          </Link>
         )}
         <Link
           href="/settings"
@@ -156,7 +254,17 @@ export function LaunchCard({
             color: "var(--dock-ink)",
           }}
         >
-          Invite a teammate
+          Connect GitHub &amp; Dinghy
+        </Link>
+        <Link
+          href="/work?tab=board"
+          className="inline-flex min-h-[36px] items-center justify-center rounded-[8px] border px-3 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
+          style={{
+            borderColor: "var(--dock-line-2)",
+            color: "var(--dock-ink)",
+          }}
+        >
+          Open board
         </Link>
         <Link
           href="/assistant"

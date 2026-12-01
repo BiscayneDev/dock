@@ -9,6 +9,7 @@ import {
   clearLaunchArrival,
   consumeLaunchArrival,
   type LaunchArrival,
+  type WorkspaceReadinessSummary,
 } from "@/components/onboarding/LaunchCard"
 import { SwarmPanel } from "@/components/work/SwarmPanel"
 
@@ -90,6 +91,7 @@ function WorkInner() {
   const [repos, setRepos] = useState<Repo[]>([])
   const [loading, setLoading] = useState(true)
   const [arrival, setArrival] = useState<LaunchArrival | null>(null)
+  const [readiness, setReadiness] = useState<WorkspaceReadinessSummary | null>(null)
   const swarmComposerRef = useRef<HTMLInputElement | null>(null)
 
   const setTab = useCallback(
@@ -150,15 +152,24 @@ function WorkInner() {
   }, [])
 
   const fetchMeta = useCallback(async () => {
-    const [taskRes, projRes] = await Promise.allSettled([
+    const [taskRes, projRes, readyRes] = await Promise.allSettled([
       fetch("/api/tasks", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])),
       fetch("/api/projects", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])),
+      fetch("/api/connect/readiness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
     ])
     if (taskRes.status === "fulfilled" && Array.isArray(taskRes.value)) {
       setTasks(taskRes.value as Task[])
     }
     if (projRes.status === "fulfilled" && Array.isArray(projRes.value)) {
       setRepos(projRes.value as Repo[])
+    }
+    if (
+      readyRes.status === "fulfilled" &&
+      readyRes.value &&
+      typeof readyRes.value === "object" &&
+      "readyCount" in (readyRes.value as Record<string, unknown>)
+    ) {
+      setReadiness(readyRes.value as WorkspaceReadinessSummary)
     }
     setLoading(false)
   }, [])
@@ -277,7 +288,33 @@ function WorkInner() {
           goal={arrival.goal}
           onDismiss={dismissArrival}
           onStageSwarm={focusSwarmComposer}
+          readiness={readiness}
         />
+      )}
+
+      {/* Golden-path setup bar when Inference is not connected yet (external beta invitees) */}
+      {!arrival && readiness && !readiness.inference.ready && activeTab === "swarms" && (
+        <div
+          className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border px-4 py-3"
+          style={{
+            backgroundColor: "var(--dock-panel)",
+            borderColor: "var(--dock-line-2)",
+          }}
+        >
+          <span className="text-[13.5px]" style={{ color: "var(--dock-ink)" }}>
+            Connect Shipyard Inference ({readiness.readyCount}/{readiness.totalCount} workspace links ready) to run live swarms, stage GitHub PRs, and approve from Dinghy.
+          </span>
+          <Link
+            href="/settings"
+            className="inline-flex min-h-[34px] items-center rounded-[8px] border px-3 py-1 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] [@media(pointer:coarse)]:min-h-[44px]"
+            style={{
+              borderColor: "var(--dock-line-2)",
+              color: "var(--dock-ink)",
+            }}
+          >
+            Open Connections
+          </Link>
+        </div>
       )}
 
       {/* Clickable Risk -> War Room banner (only rendered when a repo needs attention) */}
