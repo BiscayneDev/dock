@@ -11,6 +11,12 @@ import {
   runApprovalArtifact,
 } from "@/lib/decisions"
 import { isGithubProposalArtifactRef } from "@/lib/github-proposals"
+import { isCommerceProposalArtifactRef } from "@/lib/commerce-rail"
+import {
+  executeApprovedCommerceProposal,
+  findCommerceProposalForDecision,
+  type ExecutedCommerceArtifact,
+} from "@/lib/commerce-rail-server"
 import {
   claimPendingDecisionRow,
   executeApprovedGithubProposal,
@@ -109,12 +115,17 @@ export async function PATCH(request: Request, context: Context) {
   if (!plan.ok) return NextResponse.json({ error: plan.error }, { status: 400 })
 
   const isGithubProposal = isGithubProposalArtifactRef(decision.artifactRef)
+  const isCommerceProposal = isCommerceProposalArtifactRef(decision.artifactRef)
   let githubFound: Awaited<ReturnType<typeof findGithubProposalForDecision>> = null
+  let commerceFound: Awaited<ReturnType<typeof findCommerceProposalForDecision>> = null
   let currentHash: string | null = null
 
   if (isGithubProposal) {
     githubFound = await findGithubProposalForDecision(adminClient(), decision)
     currentHash = githubFound?.currentHash ?? null
+  } else if (isCommerceProposal) {
+    commerceFound = await findCommerceProposalForDecision(adminClient(), decision)
+    currentHash = commerceFound?.currentHash ?? null
   } else if (decision.requestedByRun) {
     const run = await getRun(ctx.supabase, decision.requestedByRun)
     if (run) {
@@ -140,10 +151,46 @@ export async function PATCH(request: Request, context: Context) {
   }
 
   let executedGithub: ExecutedGithubArtifact | null = null
+  let executedCommerce: ExecutedCommerceArtifact | null = null
   const runId = decision.requestedByRun
   const decidedAt = new Date(now).toISOString()
 
-  if (isGithubProposal) {
+  if (isCommerceProposal) {
+    if (plan.status === "approved" || plan.status === "edited_accepted" || plan.status === "changes_requested") {
+      const claimStatus = plan.status === "changes_requested" ? "changes_requested" : "approved"
+      const wonClaim = await claimPendingDecisionRow(adminClient(), {
+        decisionId: decision.id,
+        nextStatus: claimStatus,
+        actorId: ctx.userId,
+        decidedAt,
+      })
+      if (!wonClaim) {
+        return NextResponse.json({ error: "not_pending" }, { status: 409 })
+      }
+    }
+
+    if (plan.status === "approved" || plan.status === "edited_accepted") {
+      if (!commerceFound) {
+        await rollbackDecisionRowToPending(adminClient(), decision.id)
+        return NextResponse.json(
+          { error: "Stored Commerce proposal payload could not be located for this decision." },
+          { status: 409 },
+        )
+      }
+      try {
+        executedCommerce = await executeApprovedCommerceProposal(adminClient(), {
+          workspaceId: decision.workspaceId,
+          ownerId: decision.ownerId,
+          decisionId: decision.id,
+          proposal: commerceFound.proposal,
+        })
+      } catch (err) {
+        await rollbackDecisionRowToPending(adminClient(), decision.id)
+        const message = err instanceof Error ? err.message : "Commerce execution failed"
+        return NextResponse.json({ error: message }, { status: 422 })
+      }
+    }
+  } else if (isGithubProposal) {
     if (plan.status === "approved" || plan.status === "edited_accepted" || plan.status === "changes_requested") {
       // Atomic single-winner claim shared with Dinghy's connector approval endpoint so concurrent
       // web Inbox + iMessage Y/N taps can never execute the same GitHub PR/Issue twice.
@@ -212,7 +259,9 @@ export async function PATCH(request: Request, context: Context) {
         .filter(Boolean)
         .join(" — ")
         .slice(0, 2000)
-    : plan.note
+    : executedCommerce
+      ? [plan.note, executedCommerce.summaryText].filter(Boolean).join(" — ").slice(0, 2000)
+      : plan.note
 
   await insertVerdict(ctx.supabase, {
     decisionId: decision.id,
@@ -242,7 +291,10 @@ export async function PATCH(request: Request, context: Context) {
     note: plan.note,
   })
 
-  if (isGithubProposal && (plan.status === "approved" || plan.status === "edited_accepted" || plan.status === "changes_requested")) {
+  if (
+    (isGithubProposal || isCommerceProposal) &&
+    (plan.status === "approved" || plan.status === "edited_accepted" || plan.status === "changes_requested")
+  ) {
     await notifyDinghyDecisionClosed(adminClient(), {
       workspaceId: decision.workspaceId,
       decisionId: decision.id,
@@ -255,5 +307,6 @@ export async function PATCH(request: Request, context: Context) {
   return NextResponse.json({
     decision: updated,
     ...(executedGithub ? { executed: executedGithub } : {}),
+    ...(executedCommerce ? { executed: executedCommerce } : {}),
   })
 }

@@ -19,7 +19,7 @@ const PUBLIC_PATHS = [
   "/api/connect/shipyard/callback",
   "/api/worker/tick",
 ]
-const PUBLIC_EXACT_PATHS = ["/", "/api/notify", "/api/health"]
+const PUBLIC_EXACT_PATHS = ["/", "/api/notify", "/api/health", "/api/x402/directory"]
 
 // Signed-in users who are not yet allowed in may still reach these (redeeming an invite).
 const SIGNED_IN_PATHS = ["/api/invites/redeem"]
@@ -38,9 +38,14 @@ const CONNECTOR_BEARER_PATTERNS = [
   /^\/api\/connector\/approvals\/[^/]+\/decision$/,
 ]
 
-// Public read-only swarm receipts (/s/<38-char-base64url-token>). Anchored exact pattern only;
-// validated server-side against an explicit swarm_share event + 96-bit secret nonce.
-const PUBLIC_RECEIPT_PATTERNS = [/^\/s\/[A-Za-z0-9_-]{38}$/]
+// Public read-only swarm receipts (/s/<38-char-base64url-token>), hosted Seller-Side x402 USDC
+// product endpoints (/api/x402/<workspaceSlug>/<endpointSlug>), and HMAC-verified MoonPay Commerce
+// webhooks (/api/webhooks/commerce/<workspaceUuid>). Anchored exact patterns only.
+const PUBLIC_RECEIPT_PATTERNS = [
+  /^\/s\/[A-Za-z0-9_-]{38}$/,
+  /^\/api\/x402\/[a-z0-9][a-z0-9-]{1,38}[a-z0-9]\/[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/,
+  /^\/api\/webhooks\/commerce\/[0-9a-fA-F-]{36}$/,
+]
 
 function isPublic(pathname: string): boolean {
   if (PUBLIC_EXACT_PATHS.includes(pathname)) return true

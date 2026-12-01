@@ -23,6 +23,9 @@ const TOOLS = [
   "buoy_call",
   "github_list_files",
   "github_read_file",
+  "create_usdc_paylink",
+  "propose_x402_endpoint",
+  "propose_payout_change",
 ];
 
 test("plan mode permissions", () => {
@@ -31,7 +34,7 @@ test("plan mode permissions", () => {
   for (const t of ["read", "grep", "glob", "webfetch", "web_search", "inspect_workspace", "buoy_discover", "github_list_files", "github_read_file"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
-  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "stage_swarm_brief", "buoy_call"]) {
+  for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "stage_swarm_brief", "buoy_call", "create_usdc_paylink", "propose_x402_endpoint", "propose_payout_change"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
@@ -51,7 +54,7 @@ test("explore mode permissions", () => {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
-  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "inspect_workspace", "stage_swarm_brief", "buoy_call"]) {
+  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "inspect_workspace", "stage_swarm_brief", "buoy_call", "create_usdc_paylink", "propose_x402_endpoint", "propose_payout_change"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false }, t);
   }
 });

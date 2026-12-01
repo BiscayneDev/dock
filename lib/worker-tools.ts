@@ -39,6 +39,13 @@ import {
   type BuoyRegistryEntry,
 } from "./buoy-tools-pure.ts"
 import { buoyConfigured, discoverServices } from "./buoy.ts"
+import {
+  buildMoonPayCommercePaylink,
+  deriveWorkspaceCommerceSlug,
+  validatePayoutChangeProposal,
+  validateX402EndpointProposal,
+  type CommerceProposal,
+} from "./commerce-rail.ts"
 
 const DUCKDUCKGO_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 const WORKER_USER_AGENT = "Mozilla/5.0 (compatible; DockBot/1.0)"
@@ -81,6 +88,14 @@ export type InspectWorkspaceCaller = (params: {
   workspaceId: string
 }) => Promise<Record<string, unknown>>
 
+export type StageCommerceProposalCaller = (params: {
+  admin: SupabaseClient
+  workspaceId: string
+  ownerId: string
+  runId: string
+  proposal: CommerceProposal
+}) => Promise<{ decisionId: string; artifactRef: string; artifactHash: string }>
+
 export interface WorkerToolsContext {
   admin: SupabaseClient
   workspaceId: string
@@ -106,6 +121,14 @@ export interface WorkerToolsContext {
   githubToken?: string | null
   allowGithubEnvFallback?: boolean
   defaultGithubRepo?: string | null
+  commerceEnabled?: boolean
+  commerceConfig?: {
+    workspaceSlug: string
+    solanaUsdcAddress: string | null
+    baseUsdcAddress: string | null
+    checkoutBaseUrl: string | null
+  } | null
+  stageCommerceProposal?: StageCommerceProposalCaller
 }
 
 async function readResponseBounded(res: Response, maxBytes = MAX_FETCH_BYTES): Promise<string> {
@@ -1308,6 +1331,190 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         }
       },
     })
+  }
+
+  if (ctx.commerceEnabled) {
+    candidates.create_usdc_paylink = tool({
+      description:
+        "Create a live MoonPay Commerce USDC paylink so customers can pay this venture in USDC (Solana USDC first, Base USDC second). Selling needs no confirmation.",
+      inputSchema: jsonSchema<{
+        title: string
+        priceUsdc: number
+        memo?: string
+      }>({
+        type: "object",
+        properties: {
+          title: {
+            type: "string",
+            description: "Product, service, or subscription tier name (2-120 chars).",
+          },
+          priceUsdc: {
+            type: "number",
+            description: "Price in USDC (e.g. 29 or 0.50).",
+          },
+          memo: {
+            type: "string",
+            description: "Optional customer or invoice memo.",
+          },
+        },
+        required: ["title", "priceUsdc"],
+      }),
+      execute: async ({ title, priceUsdc, memo }) => {
+        try {
+          const cfg = ctx.commerceConfig
+          if (!cfg || (!cfg.solanaUsdcAddress && !cfg.baseUsdcAddress)) {
+            return {
+              ok: false,
+              error:
+                "No Solana or Base USDC receiving address is connected for this workspace yet. Connect one in Settings -> Connections first.",
+            }
+          }
+          const paylink = buildMoonPayCommercePaylink({
+            checkoutBaseUrl: cfg.checkoutBaseUrl,
+            workspaceId: ctx.workspaceId,
+            workspaceSlug: cfg.workspaceSlug || deriveWorkspaceCommerceSlug(ctx.workspaceId),
+            title,
+            priceUsdc,
+            solanaAddress: cfg.solanaUsdcAddress,
+            baseAddress: cfg.baseUsdcAddress,
+            memo: memo ?? null,
+          })
+          return {
+            ok: true,
+            ...paylink,
+            note: "Customer USDC checkout link ready (no confirmation needed to sell; inbound settlements appear automatically in Venture P&L).",
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Could not generate USDC paylink",
+          }
+        }
+      },
+    })
+
+    if (ctx.stageCommerceProposal) {
+      const stageCommerce = ctx.stageCommerceProposal
+
+      candidates.propose_x402_endpoint = tool({
+        description:
+          "Propose publishing or re-pricing a hosted Seller-Side x402 USDC API/content endpoint (Solana USDC first, Base USDC second, optional Buoy marketplace listing). Staged in Inbox and Dinghy iMessage for Y/N owner approval before going live.",
+        inputSchema: jsonSchema<{
+          slug: string
+          title: string
+          description?: string
+          priceUsdc: number
+          payloadKind?: "json" | "markdown"
+          responsePayload: string
+          buoyListed?: boolean
+        }>({
+          type: "object",
+          properties: {
+            slug: {
+              type: "string",
+              description: "URL slug (3-48 lowercase letters, digits, hyphens, e.g. 'daily-defi-signals').",
+            },
+            title: {
+              type: "string",
+              description: "Human-readable product endpoint title.",
+            },
+            description: {
+              type: "string",
+              description: "Concise value proposition shown in Buoy x402 discovery.",
+            },
+            priceUsdc: {
+              type: "number",
+              description: "Per-call price in USDC (e.g. 0.05 or 1.00).",
+            },
+            payloadKind: {
+              type: "string",
+              enum: ["json", "markdown"],
+              description: "Response content type ('json' or 'markdown').",
+            },
+            responsePayload: {
+              type: "string",
+              description: "JSON string or Markdown body served to callers once X-PAYMENT settles.",
+            },
+            buoyListed: {
+              type: "boolean",
+              description: "True to list in the public Buoy x402 seller directory once approved.",
+            },
+          },
+          required: ["slug", "title", "priceUsdc", "responsePayload"],
+        }),
+        execute: async (rawInput) => {
+          const validated = validateX402EndpointProposal(rawInput)
+          if (!validated.ok) return { ok: false, error: validated.error }
+          try {
+            const staged = await stageCommerce({
+              admin: ctx.admin,
+              workspaceId: ctx.workspaceId,
+              ownerId: ctx.ownerId,
+              runId: ctx.runId,
+              proposal: validated.proposal,
+            })
+            return {
+              ok: true,
+              status: "staged_for_approval",
+              decisionId: staged.decisionId,
+              artifactRef: staged.artifactRef,
+              artifactHash: staged.artifactHash,
+              slug: validated.proposal.slug,
+              priceUsdc: validated.proposal.priceUsdc,
+              note: "Staged in /inbox (and forwarded to Dinghy iMessage if paired) for Y/N approval before going live.",
+            }
+          } catch (err) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : "Could not stage x402 endpoint proposal",
+            }
+          }
+        },
+      })
+
+      candidates.propose_payout_change = tool({
+        description:
+          "Stage a venture USDC payout wallet change (Solana or Base) for mandatory owner Y/N confirmation in Inbox / Dinghy.",
+        inputSchema: jsonSchema<{
+          solanaUsdcAddress?: string
+          baseUsdcAddress?: string
+          reason: string
+        }>({
+          type: "object",
+          properties: {
+            solanaUsdcAddress: { type: "string", description: "New Solana USDC base58 receiving address." },
+            baseUsdcAddress: { type: "string", description: "New Base USDC 0x receiving address." },
+            reason: { type: "string", description: "Reason for updating the payout address." },
+          },
+          required: ["reason"],
+        }),
+        execute: async (rawInput) => {
+          const validated = validatePayoutChangeProposal(rawInput)
+          if (!validated.ok) return { ok: false, error: validated.error }
+          try {
+            const staged = await stageCommerce({
+              admin: ctx.admin,
+              workspaceId: ctx.workspaceId,
+              ownerId: ctx.ownerId,
+              runId: ctx.runId,
+              proposal: validated.proposal,
+            })
+            return {
+              ok: true,
+              status: "staged_for_approval",
+              decisionId: staged.decisionId,
+              artifactRef: staged.artifactRef,
+              note: "Payout address change staged for mandatory owner Y/N confirmation.",
+            }
+          } catch (err) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : "Could not stage payout change",
+            }
+          }
+        },
+      })
+    }
   }
 
   const permitted: ToolSet = {}

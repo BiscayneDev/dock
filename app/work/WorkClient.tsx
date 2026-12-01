@@ -12,6 +12,7 @@ import {
   type WorkspaceReadinessSummary,
 } from "@/components/onboarding/LaunchCard"
 import { SwarmPanel } from "@/components/work/SwarmPanel"
+import { VenturePnlStrip, type VenturePnlSummaryPayload } from "@/components/work/VenturePnlStrip"
 
 interface Task {
   id: string
@@ -92,6 +93,7 @@ function WorkInner() {
   const [loading, setLoading] = useState(true)
   const [arrival, setArrival] = useState<LaunchArrival | null>(null)
   const [readiness, setReadiness] = useState<WorkspaceReadinessSummary | null>(null)
+  const [pnlSummary, setPnlSummary] = useState<VenturePnlSummaryPayload | null>(null)
   const swarmComposerRef = useRef<HTMLInputElement | null>(null)
 
   const setTab = useCallback(
@@ -152,10 +154,11 @@ function WorkInner() {
   }, [])
 
   const fetchMeta = useCallback(async () => {
-    const [taskRes, projRes, readyRes] = await Promise.allSettled([
+    const [taskRes, projRes, readyRes, pnlRes] = await Promise.allSettled([
       fetch("/api/tasks", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])),
       fetch("/api/projects", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])),
       fetch("/api/connect/readiness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/pnl", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
     ])
     if (taskRes.status === "fulfilled" && Array.isArray(taskRes.value)) {
       setTasks(taskRes.value as Task[])
@@ -170,6 +173,14 @@ function WorkInner() {
       "readyCount" in (readyRes.value as Record<string, unknown>)
     ) {
       setReadiness(readyRes.value as WorkspaceReadinessSummary)
+    }
+    if (
+      pnlRes.status === "fulfilled" &&
+      pnlRes.value &&
+      typeof pnlRes.value === "object" &&
+      "pnl" in (pnlRes.value as Record<string, unknown>)
+    ) {
+      setPnlSummary(pnlRes.value as VenturePnlSummaryPayload)
     }
     setLoading(false)
   }, [])
@@ -316,6 +327,8 @@ function WorkInner() {
           </Link>
         </div>
       )}
+
+      {activeTab === "swarms" && <VenturePnlStrip data={pnlSummary} />}
 
       {/* Clickable Risk -> War Room banner (only rendered when a repo needs attention) */}
       {riskRepo && activeTab === "swarms" && (

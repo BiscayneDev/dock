@@ -51,6 +51,11 @@ import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
 import { stageGithubProposalDecision } from "@/lib/github-proposals-server"
 import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
+import {
+  loadActiveCommerceRow,
+  stageCommerceProposalDecision,
+} from "@/lib/commerce-rail-server"
+import { deriveWorkspaceCommerceSlug } from "@/lib/commerce-rail"
 import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
 import { CHIEF_EXECUTIVE_TOOLS_PROMPT } from "@/lib/chief-chat-tools-pure"
 import type { RunStatus, RunTarget } from "@/lib/task-runs"
@@ -398,7 +403,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   }
   // Plan mode also asks for a machine-readable plan graph the review card can parse.
   const graphInstruction = isPlan ? PLAN_GRAPH_INSTRUCTION : null
-  const [ghRuntime, specialistCraftBlock] = await Promise.all([
+  const [ghRuntime, specialistCraftBlock, commerceRow] = await Promise.all([
     resolveWorkspaceGithubRuntimeConfig(admin, {
       workspaceId: run.workspaceId,
       ownerId: run.ownerId,
@@ -408,6 +413,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       agentKey: run.agentKey,
       isChief: isChiefRun,
     }),
+    loadActiveCommerceRow(admin, run.workspaceId).catch(() => null),
   ])
   const systemParts = [
     system,
@@ -441,11 +447,26 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     defaultGithubRepo: ghRuntime.defaultRepo,
     buoyEnabled: true,
     buoyMaxSpendCents: Math.max(0, (run.budgetCents ?? 25) - (run.spentCents ?? 0)),
+    commerceEnabled: true,
+    commerceConfig: commerceRow
+      ? {
+          workspaceSlug: commerceRow.workspace_slug,
+          solanaUsdcAddress: commerceRow.solana_usdc_address,
+          baseUsdcAddress: commerceRow.base_usdc_address,
+          checkoutBaseUrl: commerceRow.commerce_checkout_base_url,
+        }
+      : {
+          workspaceSlug: deriveWorkspaceCommerceSlug(run.workspaceId),
+          solanaUsdcAddress: null,
+          baseUsdcAddress: null,
+          checkoutBaseUrl: null,
+        },
     onDeliverable: (d) => {
       deliverables.push(d)
     },
     callFlagKnowledge: callFlagKnowledgeTool,
     stageGithubProposal: stageGithubProposalDecision,
+    stageCommerceProposal: stageCommerceProposalDecision,
     ...(isChiefRun
       ? {
           inspectWorkspace: async ({ admin: db, workspaceId }) => {

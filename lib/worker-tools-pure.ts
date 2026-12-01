@@ -384,6 +384,19 @@ export function summarizeToolCallLabel(toolName: string, args: unknown): string 
       const path = typeof record.path === "string" ? record.path.trim() : "file"
       return clipLabel(`Reading ${repo}:${path}`)
     }
+    case "create_usdc_paylink": {
+      const title = typeof record.title === "string" ? record.title.trim() : "checkout"
+      const price = typeof record.priceUsdc === "number" ? `$${record.priceUsdc} USDC` : "USDC"
+      return clipLabel(`Creating ${price} MoonPay Commerce paylink: ${title}`)
+    }
+    case "propose_x402_endpoint": {
+      const slug = typeof record.slug === "string" ? record.slug.trim() : "endpoint"
+      const price = typeof record.priceUsdc === "number" ? ` ($${record.priceUsdc} USDC)` : ""
+      return clipLabel(`Staging x402 seller endpoint /${slug}${price}`)
+    }
+    case "propose_payout_change": {
+      return clipLabel("Staging USDC payout address change for owner approval")
+    }
     default: {
       const safeName = typeof toolName === "string" && toolName.trim() ? toolName.trim() : "tool"
       return clipLabel(`Running ${safeName}`)

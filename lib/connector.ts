@@ -12,6 +12,8 @@ import { parseGithubConnectorAction } from "@/lib/github-proposals"
 import { decideGithubConnectorApproval } from "@/lib/github-connector-bridge"
 import { supabaseGithubConnectorAdapter } from "@/lib/github-proposals-server"
 import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
+import { parseCommerceConnectorAction } from "@/lib/commerce-rail"
+import { decideCommerceConnectorApproval } from "@/lib/commerce-rail-server"
 import {
   CONNECTOR_PAIRING_TTL_MS,
   approvalDetailsHash,
@@ -327,6 +329,25 @@ export async function decideConnectorApproval(
     details_hash: string
   } | null
   if (!a) return fail(404, "Approval not found")
+
+  // Staged Commerce x402 endpoint / payout proposals bridged from `public.decisions`
+  if (parseCommerceConnectorAction(a.action)) {
+    const out = await decideCommerceConnectorApproval(admin, {
+      approval: {
+        id: a.id,
+        workspaceId: a.workspace_id,
+        ownerId: a.owner_id,
+        runId: a.run_id,
+        action: a.action,
+        detailsHash: a.details_hash,
+        status: a.status,
+        expiresAt: a.expires_at,
+      },
+      decision,
+      expectedDetailsHash: expected,
+    })
+    return { status: out.status, body: out.body, resumedRunId: null }
+  }
 
   // Staged GitHub Issue/PR proposals bridged from `public.decisions`
   if (parseGithubConnectorAction(a.action)) {

@@ -30,6 +30,9 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     buoy_call: [false, false],
     github_list_files: [true, false],
     github_read_file: [true, false],
+    create_usdc_paylink: [false, false],
+    propose_x402_endpoint: [false, false],
+    propose_payout_change: [false, false],
   },
   build: {
     read: [true, false],
@@ -57,6 +60,9 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     buoy_call: [true, false],
     github_list_files: [true, false],
     github_read_file: [true, false],
+    create_usdc_paylink: [true, false],
+    propose_x402_endpoint: [true, false],
+    propose_payout_change: [true, false],
   },
   explore: {
     read: [true, false],
@@ -79,6 +85,9 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     buoy_call: [false, false],
     github_list_files: [true, false],
     github_read_file: [true, false],
+    create_usdc_paylink: [false, false],
+    propose_x402_endpoint: [false, false],
+    propose_payout_change: [false, false],
   },
 };
 
@@ -127,9 +136,35 @@ export interface ToolPolicyInput {
  * in one place. Build mode has no default denies: it is the executing mode.
  */
 export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
-  plan: ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "buoy_call"],
+  plan: [
+    "write",
+    "edit",
+    "diagnostics",
+    "flag_knowledge",
+    "write_deliverable",
+    "propose_github_issue",
+    "propose_github_pr",
+    "buoy_call",
+    "create_usdc_paylink",
+    "propose_x402_endpoint",
+    "propose_payout_change",
+  ],
   build: [],
-  explore: ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "buoy_call"],
+  explore: [
+    "write",
+    "edit",
+    "webfetch",
+    "diagnostics",
+    "memory",
+    "flag_knowledge",
+    "write_deliverable",
+    "propose_github_issue",
+    "propose_github_pr",
+    "buoy_call",
+    "create_usdc_paylink",
+    "propose_x402_endpoint",
+    "propose_payout_change",
+  ],
 };
 
 function knownTool(mode: RunMode, tool: string): boolean {

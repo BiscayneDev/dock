@@ -6,6 +6,16 @@ import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
 import { supabaseKnowledgeRepo } from "@/lib/knowledge-store"
 import { adminClient } from "@/lib/tenancy"
 import {
+  buildMoonPayCommercePaylink,
+  deriveWorkspaceCommerceSlug,
+  validateX402EndpointProposal,
+} from "@/lib/commerce-rail"
+import {
+  loadActiveCommerceRow,
+  loadWorkspaceVenturePnl,
+  stageCommerceProposalDecision,
+} from "@/lib/commerce-rail-server"
+import {
   clampChiefSwarmBudgetCents,
   normalizeChiefSwarmGoal,
   rankKnowledgeDocsForQuery,
@@ -91,7 +101,7 @@ export function buildChiefExecutiveTools(input: {
       execute: async () => {
         recordTool("inspect_workspace")
         try {
-          const [{ data: briefRows }, { count: pendingDecisions }] = await Promise.all([
+          const [{ data: briefRows }, { count: pendingDecisions }, pnlBundle] = await Promise.all([
             input.ctx.supabase
               .from("project_briefs")
               .select("id, goal, state, budget_cents, output_summary, updated_at")
@@ -103,6 +113,7 @@ export function buildChiefExecutiveTools(input: {
               .select("id", { count: "exact", head: true })
               .eq("workspace_id", input.ctx.workspaceId)
               .eq("status", "pending"),
+            loadWorkspaceVenturePnl(adminClient(), input.ctx.workspaceId).catch(() => null),
           ])
           const briefs = ((briefRows ?? []) as Array<Record<string, unknown>>).map((b) => ({
             id: String(b.id ?? ""),
@@ -115,6 +126,8 @@ export function buildChiefExecutiveTools(input: {
           return {
             ok: true,
             pendingInboxApprovals: pendingDecisions ?? 0,
+            venturePnl7d: pnlBundle?.pnl.sevenDay ?? null,
+            activeX402Endpoints: pnlBundle?.endpoints.length ?? 0,
             specialists: input.roster
               .filter((r) => !r.isChief)
               .map((r) => ({ key: r.key, displayName: r.displayName })),
@@ -200,6 +213,104 @@ export function buildChiefExecutiveTools(input: {
           return {
             ok: false,
             error: err instanceof Error ? err.message : "Failed to stage swarm brief",
+          }
+        }
+      },
+    }),
+
+    create_usdc_paylink: tool({
+      description:
+        "Generate a live MoonPay Commerce USDC customer checkout link (Solana USDC first, Base USDC second). Selling needs no confirmation.",
+      inputSchema: jsonSchema<{ title: string; priceUsdc: number; memo?: string }>({
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Product or service name." },
+          priceUsdc: { type: "number", description: "Price in USDC." },
+          memo: { type: "string", description: "Optional invoice or customer note." },
+        },
+        required: ["title", "priceUsdc"],
+      }),
+      execute: async ({ title, priceUsdc, memo }) => {
+        recordTool("create_usdc_paylink")
+        try {
+          const conn = await loadActiveCommerceRow(adminClient(), input.ctx.workspaceId)
+          if (!conn || (!conn.solana_usdc_address && !conn.base_usdc_address)) {
+            return {
+              ok: false,
+              error:
+                "No Solana or Base USDC receiving wallet connected yet. Add one in Settings -> Connections.",
+            }
+          }
+          const paylink = buildMoonPayCommercePaylink({
+            checkoutBaseUrl: conn.commerce_checkout_base_url,
+            workspaceId: input.ctx.workspaceId,
+            workspaceSlug: conn.workspace_slug || deriveWorkspaceCommerceSlug(input.ctx.workspaceId),
+            projectId: input.projectId,
+            title,
+            priceUsdc,
+            solanaAddress: conn.solana_usdc_address,
+            baseAddress: conn.base_usdc_address,
+            memo: memo ?? null,
+          })
+          return { ok: true, ...paylink }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Could not create USDC paylink",
+          }
+        }
+      },
+    }),
+
+    propose_x402_endpoint: tool({
+      description:
+        "Stage a hosted Seller-Side x402 USDC API/content endpoint (or price update) into /inbox and Dinghy iMessage for Y/N owner approval.",
+      inputSchema: jsonSchema<{
+        slug: string
+        title: string
+        description?: string
+        priceUsdc: number
+        payloadKind?: "json" | "markdown"
+        responsePayload: string
+        buoyListed?: boolean
+      }>({
+        type: "object",
+        properties: {
+          slug: { type: "string", description: "Endpoint slug (e.g. 'daily-defi-brief')." },
+          title: { type: "string", description: "Endpoint title." },
+          description: { type: "string", description: "Description shown in Buoy discovery." },
+          priceUsdc: { type: "number", description: "Per-call price in USDC." },
+          payloadKind: { type: "string", enum: ["json", "markdown"] },
+          responsePayload: { type: "string", description: "JSON or Markdown payload returned after payment." },
+          buoyListed: { type: "boolean", description: "True to list in Buoy's x402 directory once approved." },
+        },
+        required: ["slug", "title", "priceUsdc", "responsePayload"],
+      }),
+      execute: async (rawInput) => {
+        recordTool("propose_x402_endpoint")
+        const validated = validateX402EndpointProposal({
+          ...rawInput,
+          projectId: input.projectId,
+        })
+        if (!validated.ok) return { ok: false, error: validated.error }
+        try {
+          const staged = await stageCommerceProposalDecision({
+            admin: adminClient(),
+            workspaceId: input.ctx.workspaceId,
+            ownerId: input.ctx.userId,
+            runId: null,
+            proposal: validated.proposal,
+          })
+          return {
+            ok: true,
+            status: "staged_for_approval",
+            ...staged,
+            note: "Staged in /inbox (and sent to Dinghy iMessage if paired) for Y/N approval.",
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Could not stage x402 endpoint",
           }
         }
       },

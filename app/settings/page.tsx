@@ -8,6 +8,7 @@ import InvitesSection from "@/components/settings/InvitesSection"
 import ConnectDinghyCard from "@/components/settings/ConnectDinghyCard"
 import ShipyardConnectCard from "@/components/settings/ShipyardConnectCard"
 import GitHubConnectCard from "@/components/settings/GitHubConnectCard"
+import CommerceConnectCard from "@/components/settings/CommerceConnectCard"
 import ListenersPanel from "@/components/settings/ListenersPanel"
 
 type SettingsTab = "connections" | "billing" | "automation" | "workspace"
@@ -70,6 +71,50 @@ interface ScheduleItem {
   nextRunAt?: string | null
 }
 
+interface PnlWindowView {
+  earnedUsdc: number
+  agentSpendUsd: number
+  netUsd: number
+  roiMultiple: number | null
+  paymentCount: number
+  moonpayCommerceUsdc: number
+  x402Usdc: number
+  solanaUsdc: number
+  baseUsdc: number
+}
+
+interface VenturePnlApiResponse {
+  pnl: {
+    sevenDay: PnlWindowView
+    allTime: PnlWindowView
+  }
+  endpoints: Array<{
+    id: string
+    slug: string
+    title: string
+    priceUsdc: number
+    callCount: number
+    earnedUsdc: number
+    buoyListed: boolean
+    status: "active" | "paused"
+    publicUrl: string
+  }>
+  recentInflows: Array<{
+    id: string
+    source: "moonpay_commerce" | "x402"
+    network: "solana" | "base"
+    amountUsdc: number
+    memo: string | null
+    occurredAt: string
+  }>
+}
+
+function signedUsd(raw: unknown): string {
+  const n = typeof raw === "number" && Number.isFinite(raw) ? raw : 0
+  const prefix = n > 0 ? "+" : n < 0 ? "-" : ""
+  return `${prefix}$${Math.abs(n).toFixed(2)}`
+}
+
 function BillingAndUsageTab() {
   const [loading, setLoading] = useState(true)
   const [wallet, setWallet] = useState<string | null>(null)
@@ -77,6 +122,7 @@ function BillingAndUsageTab() {
   const [briefs, setBriefs] = useState<SwarmBriefSpendItem[]>([])
   const [economics, setEconomics] = useState<WorkspaceEconomicsView | null>(null)
   const [shipyardSpendUsd, setShipyardSpendUsd] = useState<number | null>(null)
+  const [venturePnl, setVenturePnl] = useState<VenturePnlApiResponse | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -85,7 +131,8 @@ function BillingAndUsageTab() {
       fetch("/api/agents", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])),
       fetch("/api/swarm", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
       fetch("/api/costs/shipyard", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
-    ]).then(([statusRes, agentsRes, swarmRes, syCostRes]) => {
+      fetch("/api/pnl", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+    ]).then(([statusRes, agentsRes, swarmRes, syCostRes, pnlRes]) => {
       if (cancelled) return
       if (statusRes.status === "fulfilled" && statusRes.value && typeof statusRes.value === "object") {
         const w = (statusRes.value as { payboxWallet?: unknown }).payboxWallet
@@ -109,6 +156,9 @@ function BillingAndUsageTab() {
           setShipyardSpendUsd(raw)
         }
       }
+      if (pnlRes.status === "fulfilled" && pnlRes.value && typeof pnlRes.value === "object" && "pnl" in (pnlRes.value as Record<string, unknown>)) {
+        setVenturePnl(pnlRes.value as VenturePnlApiResponse)
+      }
       setLoading(false)
     })
     return () => {
@@ -129,6 +179,148 @@ function BillingAndUsageTab() {
 
   return (
     <div className="space-y-6">
+      {/* Closed-Loop Venture P&L: Earned USDC vs. Agent Spend */}
+      <section
+        className="rounded-[10px] border p-5"
+        style={{
+          backgroundColor: "var(--dock-panel)",
+          borderColor: "var(--dock-line-2)",
+        }}
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 className="text-[15px] font-medium" style={{ color: "var(--dock-ink)" }}>
+              Venture P&amp;L — Earned USDC vs. Agent Spend
+            </h2>
+            <p className="mt-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
+              Settled MoonPay Commerce paylinks and x402 seller endpoints minus metered Shipyard Inference spend.
+            </p>
+          </div>
+          {venturePnl && (
+            <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+              All-time net: {signedUsd(venturePnl.pnl.allTime.netUsd)}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <div
+            className="rounded-[8px] border p-3.5"
+            style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+          >
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em]" style={{ color: "#6b6b73" }}>
+              7d Earned (USDC)
+            </div>
+            <div className="mt-1.5 font-mono text-[20px] font-medium tabular-nums" style={{ color: "var(--dock-ink)" }}>
+              {loading ? "—" : safeUsd(venturePnl?.pnl.sevenDay.earnedUsdc ?? 0)}
+            </div>
+            <div className="mt-1 text-[11.5px] tabular-nums" style={{ color: "var(--dock-ink-2)" }}>
+              {loading
+                ? "Loading…"
+                : `${venturePnl?.pnl.sevenDay.paymentCount ?? 0} settled payment${
+                    (venturePnl?.pnl.sevenDay.paymentCount ?? 0) === 1 ? "" : "s"
+                  }`}
+            </div>
+          </div>
+
+          <div
+            className="rounded-[8px] border p-3.5"
+            style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+          >
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em]" style={{ color: "#6b6b73" }}>
+              7d Agent Spend
+            </div>
+            <div className="mt-1.5 font-mono text-[20px] font-medium tabular-nums" style={{ color: "var(--dock-ink)" }}>
+              {loading ? "—" : safeUsd(venturePnl?.pnl.sevenDay.agentSpendUsd ?? 0)}
+            </div>
+            <div className="mt-1 text-[11.5px]" style={{ color: "var(--dock-ink-2)" }}>
+              Metered swarm &amp; worker runs
+            </div>
+          </div>
+
+          <div
+            className="rounded-[8px] border p-3.5"
+            style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+          >
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em]" style={{ color: "#6b6b73" }}>
+              7d Net Margin
+            </div>
+            <div
+              className="mt-1.5 font-mono text-[20px] font-medium tabular-nums"
+              style={{
+                color:
+                  (venturePnl?.pnl.sevenDay.netUsd ?? 0) >= 0 ? "var(--dock-ink)" : "#f0b9b9",
+              }}
+            >
+              {loading ? "—" : signedUsd(venturePnl?.pnl.sevenDay.netUsd ?? 0)}
+            </div>
+            <div className="mt-1 text-[11.5px] tabular-nums" style={{ color: "var(--dock-ink-2)" }}>
+              {venturePnl?.pnl.sevenDay.roiMultiple !== null &&
+              venturePnl?.pnl.sevenDay.roiMultiple !== undefined
+                ? `${venturePnl.pnl.sevenDay.roiMultiple.toFixed(2)}x return on spend`
+                : "Solana + Base USDC"}
+            </div>
+          </div>
+
+          <div
+            className="rounded-[8px] border p-3.5"
+            style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
+          >
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.04em]" style={{ color: "#6b6b73" }}>
+              Seller x402 APIs
+            </div>
+            <div className="mt-1.5 font-mono text-[20px] font-medium tabular-nums" style={{ color: "var(--dock-ink)" }}>
+              {loading ? "—" : venturePnl?.endpoints.length ?? 0}
+            </div>
+            <div className="mt-1 text-[11.5px]" style={{ color: "var(--dock-ink-2)" }}>
+              Hosted paid endpoints
+            </div>
+          </div>
+        </div>
+
+        {venturePnl && venturePnl.endpoints.length > 0 && (
+          <div className="mt-4 overflow-x-auto rounded-[8px] border" style={{ borderColor: "var(--dock-line)" }}>
+            <table className="w-full min-w-[540px] text-left text-[12.5px]">
+              <thead style={{ backgroundColor: "var(--dock-canvas)", color: "#6b6b73" }}>
+                <tr>
+                  <th className="px-3.5 py-2 font-mono text-[10.5px] font-normal uppercase">Endpoint</th>
+                  <th className="px-3.5 py-2 font-mono text-[10.5px] font-normal uppercase">Price</th>
+                  <th className="px-3.5 py-2 font-mono text-[10.5px] font-normal uppercase">Calls</th>
+                  <th className="px-3.5 py-2 font-mono text-[10.5px] font-normal uppercase">Earned</th>
+                  <th className="px-3.5 py-2 font-mono text-[10.5px] font-normal uppercase">Buoy</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: "var(--dock-line)" }}>
+                {venturePnl.endpoints.map((ep) => (
+                  <tr key={ep.id}>
+                    <td className="px-3.5 py-2.5">
+                      <div className="font-medium" style={{ color: "var(--dock-ink)" }}>
+                        {ep.title}
+                      </div>
+                      <div className="font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+                        {ep.publicUrl}
+                      </div>
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono tabular-nums" style={{ color: "var(--dock-ink)" }}>
+                      ${ep.priceUsdc} USDC
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono tabular-nums" style={{ color: "var(--dock-ink-2)" }}>
+                      {ep.callCount}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono tabular-nums" style={{ color: "var(--dock-ink)" }}>
+                      {safeUsd(ep.earnedUsdc)}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+                      {ep.buoyListed ? "Listed" : "Private"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       {/* Spend overview */}
       <section
         className="rounded-[10px] border p-5"
@@ -520,6 +712,7 @@ function SettingsInner() {
 
       {activeTab === "connections" && (
         <div className="space-y-8 pt-1">
+          <CommerceConnectCard />
           <ShipyardConnectCard />
           <ConnectDinghyCard />
           <GitHubConnectCard />

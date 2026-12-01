@@ -71,6 +71,9 @@ export async function GET(request: NextRequest) {
     briefs,
     taskRuns,
     memoryItems,
+    commerceConnections,
+    x402Endpoints,
+    revenueEvents,
     upstreamGateway,
   ] = await Promise.all([
     probeTable(
@@ -102,6 +105,21 @@ export async function GET(request: NextRequest) {
     ),
     probeTable(admin, "task_runs", "id,workspace_id,owner_id,agent_key,status,payload,spent_cents"),
     probeTable(admin, "memory_items", "id,workspace_id,owner_id,scope,type,content,created_at"),
+    probeTable(
+      admin,
+      "workspace_commerce_connections",
+      "id,workspace_id,owner_id,workspace_slug,solana_usdc_address,base_usdc_address,revoked_at",
+    ),
+    probeTable(
+      admin,
+      "x402_product_endpoints",
+      "id,workspace_id,slug,title,price_micro_usdc,networks,status,call_count,earned_micro_usdc",
+    ),
+    probeTable(
+      admin,
+      "workspace_revenue_events",
+      "id,workspace_id,source,network,asset,amount_micro_usdc,external_event_id,occurred_at",
+    ),
     (async () => {
       try {
         const res = await fetch(`${inferenceOrigin()}/healthz?deep=1`, {
@@ -125,6 +143,9 @@ export async function GET(request: NextRequest) {
     briefs,
     taskRuns,
     memoryItems,
+    commerceConnections,
+    x402Endpoints,
+    revenueEvents,
   }
   const storesOk = Object.values(stores).every((s) => s.ok)
   const allOk = authConfigured && githubCryptoConfigured && storesOk && upstreamGateway.ok

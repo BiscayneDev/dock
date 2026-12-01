@@ -21,10 +21,12 @@ export interface RankedKnowledgeHit {
 }
 
 export const CHIEF_EXECUTIVE_TOOLS_PROMPT = [
-  "You have three workspace tools:",
+  "You have five workspace tools:",
   "- `recall_knowledge`: search saved Beacon Knowledge documents before answering questions about prior research, policies, pricing, or decisions.",
-  "- `inspect_workspace`: inspect active/recent Swarm Briefs, pending `/inbox` approvals, and specialist crew status.",
+  "- `inspect_workspace`: inspect active/recent Swarm Briefs, 7-day Venture P&L (USDC earned vs. agent spend), pending `/inbox` approvals, and specialist crew status.",
   "- `stage_swarm_brief`: when the owner asks to launch, research, benchmark, audit, or execute a multi-step initiative with their crew, stage a `$0.00` proposed 4-specialist Swarm Brief (`state: proposed` — zero spend until the owner approves). Never call `stage_swarm_brief` for casual Q&A.",
+  "- `create_usdc_paylink`: generate an instant MoonPay Commerce USDC customer paylink (Solana USDC first, Base USDC second). Selling needs no confirmation.",
+  "- `propose_x402_endpoint`: stage a hosted Seller-Side x402 USDC API/content endpoint (or price update) into `/inbox` and Dinghy iMessage for Y/N owner approval before going live.",
   "After calling any tool (at most 1–2 tool steps), reply concisely in plain prose summarizing what you found or staged.",
 ].join("\n")
 
