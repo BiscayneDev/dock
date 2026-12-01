@@ -95,7 +95,7 @@ export async function addSpecialistCraftLesson(
       owner_id: input.ownerId,
       workspace_id: input.workspaceId,
       project_id: null,
-      scope: "workspace",
+      scope: "fact",
       type: "preference",
       content: formatted,
       conversation_id: null,
