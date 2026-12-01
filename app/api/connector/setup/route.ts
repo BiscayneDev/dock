@@ -3,7 +3,11 @@ import { assistantContext } from "@/lib/assistant-store"
 import { adminClient } from "@/lib/tenancy"
 import { connectionStatus, createConnectorPairing, revokeWorkspaceConnection } from "@/lib/connector"
 import { CONNECTOR_PAIRING_TTL_MS } from "@/lib/connector-rules"
-import { buildDinghyConnectUrl } from "@/lib/connector-url"
+import {
+  buildDinghyConnectUrl,
+  buildDinghyOAuthCallbackUrl,
+  isValidDinghyOAuthState,
+} from "@/lib/connector-url"
 
 export const dynamic = "force-dynamic"
 
@@ -25,9 +29,18 @@ export async function GET() {
  * hint is signed with the shared webhook secret when one is configured; without a secret the link still
  * works, Dinghy just always shows its consent page (no auto-reconnect).
  */
-export async function POST() {
+export async function POST(request: Request) {
   const ctx = await assistantContext()
   if (!ctx) return NextResponse.json({ error: "Sign in required" }, { status: 401 })
+  let oauthState: string | null = null
+  try {
+    const rawBody = (await request.json().catch(() => null)) as { state?: unknown } | null
+    if (rawBody && isValidDinghyOAuthState(rawBody.state)) {
+      oauthState = rawBody.state.trim()
+    }
+  } catch {
+    // Empty POST body from Settings card is expected
+  }
   try {
     const pairing = await createConnectorPairing(adminClient(), { workspaceId: ctx.workspaceId, ownerId: ctx.userId })
     const connectUrl = buildDinghyConnectUrl({
@@ -36,12 +49,22 @@ export async function POST() {
       base: process.env.DINGHY_CONNECT_URL,
       secret: process.env.DINGHY_WEBHOOK_SECRET,
     })
+    const callbackUrl = oauthState
+      ? buildDinghyOAuthCallbackUrl({
+          code: pairing.code,
+          workspaceId: ctx.workspaceId,
+          state: oauthState,
+          callbackBase: process.env.DINGHY_OAUTH_CALLBACK_URL,
+          secret: process.env.DINGHY_WEBHOOK_SECRET,
+        })
+      : null
     return NextResponse.json(
       {
         code: pairing.code,
         expiresAt: pairing.expiresAt,
         ttlSeconds: Math.round(CONNECTOR_PAIRING_TTL_MS / 1000),
         connectUrl,
+        ...(callbackUrl ? { callbackUrl } : {}),
       },
       { status: 201 },
     )

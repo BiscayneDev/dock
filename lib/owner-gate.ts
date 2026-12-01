@@ -17,8 +17,9 @@ export function isInstanceOwnerEmail(
  * and admin invite-minting (`/api/invites`) remains owner-only (only `/api/invites/redeem` is allowed).
  */
 export const BETA_ALLOWED_PREFIXES: readonly string[] = [
-  // Primary 6 surfaces + onboarding
+  // Primary 6 surfaces + onboarding + 1-tap Dinghy OAuth consent
   "/onboarding",
+  "/connect/dinghy",
   "/work",
   "/inbox",
   "/assistant",
