@@ -188,6 +188,7 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
     capture.calls.push(record)
 
     let nextInit = init
+    let autoBodyObj: Record<string, unknown> | null = null
     if (init && typeof init.body === "string" && (init.method ?? "POST").toUpperCase() === "POST") {
       try {
         const bodyObj = JSON.parse(init.body) as Record<string, unknown>
@@ -211,11 +212,13 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
             const reqHeaders = new Headers(init.headers)
             const isWorkerRun = reqHeaders.get("x-dock-run") === "worker"
             const hasTools = Array.isArray(bodyObj.tools) && bodyObj.tools.length > 0
+            // Prefer Hopscotch (serves live Claude Haiku 4.5 + Sonnet 5 + GPT-5 + Gemini) and OpenAI
+            // so retired bare direct-Anthropic IDs (`claude-sonnet-4-5`) never 404 a live chat or worker run.
             const providers = rawProviders
               ? rawProviders.split(",").map((s) => s.trim()).filter(Boolean)
               : hasTools || isWorkerRun
-                ? ["hopscotch", "anthropic", "openai", "nous", "openrouter"]
-                : undefined
+                ? ["hopscotch", "openai", "nous", "openrouter"]
+                : ["hopscotch", "openai", "nous", "openrouter"]
             const rawMaxTier = (process.env.DOCK_MAX_TIER ?? "").trim().toLowerCase()
             const max_tier =
               rawMaxTier === "economy" || rawMaxTier === "standard" || rawMaxTier === "frontier"
@@ -226,6 +229,7 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
               ...(providers && providers.length > 0 ? { providers } : {}),
               ...(max_tier ? { max_tier } : {}),
             }
+            autoBodyObj = bodyObj
             mutated = true
           }
 
@@ -238,7 +242,22 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
       }
     }
 
-    const res = await fetch(input, nextInit)
+    let res = await fetch(input, nextInit)
+    if ((res.status === 404 || res.status >= 500) && autoBodyObj && init) {
+      try {
+        const fallbackBody = {
+          ...autoBodyObj,
+          shipyard: {
+            ...(typeof autoBodyObj.shipyard === "object" && autoBodyObj.shipyard ? autoBodyObj.shipyard : {}),
+            providers: ["openai", "hopscotch"],
+          },
+        }
+        res = await fetch(input, { ...init, body: JSON.stringify(fallbackBody) })
+        record.failover = true
+      } catch {
+        // Keep original response if fallback attempt throws
+      }
+    }
     try {
       record.httpStatus = res.status
       record.model = res.headers.get("x-shipyard-model")

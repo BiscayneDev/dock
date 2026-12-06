@@ -20,12 +20,20 @@ import {
   normalizeChiefSwarmGoal,
   rankKnowledgeDocsForQuery,
 } from "@/lib/chief-chat-tools-pure"
+import { executePublicWebSearch } from "@/lib/worker-tools"
+
+export interface ChiefToolSpan {
+  toolName: string
+  startedAt: string
+  completedAt: string
+}
 
 export interface ChiefExecutiveToolBundle {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tools: Record<string, any>
   stagedBriefIds: string[]
   usedTools: string[]
+  toolSpans: ChiefToolSpan[]
 }
 
 export function buildChiefExecutiveTools(input: {
@@ -37,13 +45,39 @@ export function buildChiefExecutiveTools(input: {
 }): ChiefExecutiveToolBundle {
   const stagedBriefIds: string[] = []
   const usedTools: string[] = []
+  const toolSpans: ChiefToolSpan[] = []
 
   const recordTool = (name: string) => {
     if (!usedTools.includes(name)) usedTools.push(name)
   }
 
+  const withSpan = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+    recordTool(name)
+    const startedAt = new Date().toISOString()
+    try {
+      return await fn()
+    } finally {
+      toolSpans.push({ toolName: name, startedAt, completedAt: new Date().toISOString() })
+    }
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const tools: Record<string, any> = {
+    web_search: tool({
+      description:
+        "Search the live web for current products, AI assistants, competitors, pricing, news, or documentation.",
+      inputSchema: jsonSchema<{ query: string; limit?: number }>({
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search query terms." },
+          limit: { type: "number", description: "Max results (1-8, default 5)." },
+        },
+        required: ["query"],
+      }),
+      execute: async ({ query, limit }) =>
+        withSpan("web_search", () => executePublicWebSearch(query, limit ?? 5)),
+    }),
+
     recall_knowledge: tool({
       description:
         "Search the workspace's saved Beacon Knowledge documents (prior swarm findings, domain specs, verified policies).",
@@ -317,5 +351,5 @@ export function buildChiefExecutiveTools(input: {
     }),
   }
 
-  return { tools, stagedBriefIds, usedTools }
+  return { tools, stagedBriefIds, usedTools, toolSpans }
 }

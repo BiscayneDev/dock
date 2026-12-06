@@ -188,6 +188,27 @@ async function searchPublicJsonFallbacks(
   }
 
   // Optional keyed web search providers when configured in env
+  const tavilyKey = (process.env.TAVILY_API_KEY ?? "").trim()
+  if (tavilyKey) {
+    try {
+      const r = await fetchFn("https://api.tavily.com/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ api_key: tavilyKey, query, max_results: limit }),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      })
+      if (r.ok) {
+        const j = (await r.json()) as { results?: Array<{ title?: string; url?: string; content?: string }> }
+        for (const item of j.results ?? []) {
+          if (item.url) push(item.title ?? "", item.url, item.content ?? "")
+        }
+        if (out.length > 0) return out
+      }
+    } catch {
+      // fall through
+    }
+  }
+
   const braveKey = (process.env.BRAVE_SEARCH_API_KEY ?? "").trim()
   if (braveKey) {
     try {
@@ -267,6 +288,56 @@ async function searchPublicJsonFallbacks(
   }
 
   return out.slice(0, limit)
+}
+
+export async function executePublicWebSearch(
+  query: string,
+  limit = 5,
+  fetchOverride?: typeof fetch,
+): Promise<{ results: Array<{ title: string; url: string; snippet: string }>; note?: string }> {
+  const trimmed = typeof query === "string" ? query.trim() : ""
+  if (!trimmed) {
+    return { results: [], note: "Empty search query." }
+  }
+  const capped =
+    typeof limit === "number" && Number.isFinite(limit)
+      ? Math.max(1, Math.min(8, Math.floor(limit)))
+      : 5
+  const fetchFn = fetchOverride ?? fetch
+
+  try {
+    try {
+      const url = `${DUCKDUCKGO_HTML_ENDPOINT}?q=${encodeURIComponent(trimmed)}`
+      const res = await fetchFn(url, {
+        method: "GET",
+        headers: {
+          "User-Agent": WORKER_USER_AGENT,
+          Accept: "text/html,application/xhtml+xml",
+        },
+        signal: AbortSignal.timeout(fetchOverride ? FETCH_TIMEOUT_MS : 2_500),
+      })
+      if (res.status === 200) {
+        const html = await readResponseBounded(res, MAX_FETCH_BYTES)
+        const results = parseDuckDuckGoHtml(html, capped)
+        if (results.length > 0 || fetchOverride) {
+          return { results }
+        }
+      } else if (fetchOverride) {
+        return { results: [], note: SEARCH_FALLBACK_NOTE }
+      }
+    } catch {
+      if (fetchOverride) {
+        return { results: [], note: SEARCH_FALLBACK_NOTE }
+      }
+    }
+    const fallbackResults = await searchPublicJsonFallbacks(fetchFn, trimmed, capped)
+    if (fallbackResults.length > 0) {
+      return { results: fallbackResults }
+    }
+    return { results: [], note: SEARCH_FALLBACK_NOTE }
+  } catch {
+    return { results: [], note: SEARCH_FALLBACK_NOTE }
+  }
 }
 
 function tokenizeQuery(query: string): string[] {

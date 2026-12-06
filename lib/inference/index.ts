@@ -88,6 +88,7 @@ export async function inferenceStream({
   tools,
   maxSteps,
   maxOutputTokens,
+  onError,
 }: InferenceChatParams & {
   override?: ResolvedModel | null
   /** Earlier turns of the same conversation, oldest first. The new message is appended after them. */
@@ -96,6 +97,7 @@ export async function inferenceStream({
   tools?: Record<string, any>
   maxSteps?: number
   maxOutputTokens?: number
+  onError?: (event: { error: unknown }) => void
 }) {
   // A per-request override (chosen in the composer) wins over the agent default.
   const resolved = override ?? resolveModel(agent)
@@ -107,6 +109,7 @@ export async function inferenceStream({
     ...(turns ? { messages: turns } : { prompt: message }),
     ...(system ? { system } : {}),
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
+    ...(onError ? { onError } : {}),
     ...(hasTools
       ? {
           tools,

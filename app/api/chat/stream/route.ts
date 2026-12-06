@@ -13,7 +13,15 @@ import {
   resolveModelRef,
   type ResolvedModel,
 } from "@/lib/inference"
-import { appendEvent, appendMessage, ensureConversation, finishRun, startRun } from "@/lib/conversations"
+import {
+  appendEvent,
+  appendMessage,
+  ensureConversation,
+  finishRun,
+  startRun,
+  type ConversationEvent,
+  type ConversationRun,
+} from "@/lib/conversations"
 import {
   appendAssistantMessage,
   assistantContext,
@@ -246,6 +254,8 @@ export async function POST(request: Request) {
     }).catch(() => null)
   }
 
+  const runStartedAt = new Date().toISOString()
+
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
       const textId = randomUUID()
@@ -254,6 +264,7 @@ export async function POST(request: Request) {
 
       try {
         let reply = ""
+        let upstreamStreamError: unknown = null
 
         const chiefToolBundle =
           isChiefWithWorkspace && ctx
@@ -282,8 +293,11 @@ export async function POST(request: Request) {
           system: system ?? undefined,
           history: history.length > 0 ? history : undefined,
           tools: chiefToolBundle?.tools,
-          maxSteps: 3,
-          maxOutputTokens: chiefToolBundle ? 1200 : undefined,
+          maxSteps: 4,
+          maxOutputTokens: chiefToolBundle ? 1500 : undefined,
+          onError: ({ error }) => {
+            upstreamStreamError = error
+          },
         })
 
         let telemetry: ReturnType<typeof collectRunTelemetry> = null
@@ -302,34 +316,43 @@ export async function POST(request: Request) {
           }
 
           // AI SDK v6 safeguard: if Chief spent its steps executing tools without a final prose step,
-          // synthesize a concise plain-text reply over the serialized tool results.
-          if (!reply.trim() && steps.length > 0 && resolvedModel) {
+          // or if an upstream stream attempt closed empty, synthesize/recover via a plain generateText turn.
+          if (!reply.trim() && resolvedModel) {
             const evidence = steps
               .flatMap((s) => s.toolResults ?? [])
               .map((tr) => `[${tr.toolName}] ${JSON.stringify("output" in tr ? tr.output : tr)}`)
               .join("\n\n")
               .slice(0, 8000)
-            if (evidence) {
-              try {
-                const synth = await generateText({
-                  model: resolvedModel.model,
-                  system: system ?? undefined,
-                  prompt: `${modelPrompt}\n\n---\nTOOL RESULTS:\n${evidence}\n\n---\nSummarize what you found or staged for the owner in 2–4 concise sentences.`,
-                  maxOutputTokens: 500,
-                })
-                if (synth.text.trim()) {
-                  reply = synth.text.trim()
-                  writer.write({ type: "text-delta", id: textId, delta: reply })
-                }
-              } catch {
-                // Fall back to deterministic summary below if synthesis call fails
+            try {
+              const synth = await generateText({
+                model: resolvedModel.model,
+                system: system ?? undefined,
+                prompt: evidence
+                  ? `${modelPrompt}\n\n---\nTOOL RESULTS:\n${evidence}\n\n---\nAnswer the user's question directly and concisely using these findings.`
+                  : modelPrompt,
+                maxOutputTokens: 900,
+              })
+              if (synth.text.trim()) {
+                reply = synth.text.trim()
+                writer.write({ type: "text-delta", id: textId, delta: reply })
               }
+            } catch (fallbackErr) {
+              upstreamStreamError = upstreamStreamError ?? fallbackErr
             }
+
             if (!reply.trim() && chiefToolBundle && chiefToolBundle.stagedBriefIds.length > 0) {
               reply =
                 "Staged a $0.00 proposed 4-specialist Swarm Brief below. Review the assignments and approve inline or open Work to stream all four specialists live."
               writer.write({ type: "text-delta", id: textId, delta: reply })
             }
+          }
+
+          if (!reply.trim()) {
+            const errMsg =
+              upstreamStreamError instanceof Error
+                ? upstreamStreamError.message
+                : "Chief could not complete that response right now. Please hit Regenerate."
+            throw new Error(errMsg)
           }
         } else {
           reply = await runtime.chat({ message: prompt, sessionId })
@@ -373,6 +396,94 @@ export async function POST(request: Request) {
             new Set([...(chiefToolBundle?.stagedBriefIds ?? []), ...fencedBriefIds]),
           )
           const toolsUsed = chiefToolBundle?.usedTools ?? []
+          const toolSpans = chiefToolBundle?.toolSpans ?? []
+          const runCompletedAt = new Date().toISOString()
+
+          // Fallback telemetry from captured Shipyard HTTP headers/frames when SDK steps were empty
+          const effectiveTelemetry =
+            telemetry ??
+            (capture.calls.length > 0
+              ? {
+                  calls: capture.calls.map((c, idx) => ({
+                    index: idx,
+                    model: c.model,
+                    provider: c.provider,
+                    startedAt: c.startedAt,
+                    endedAt: c.endedAt ?? runCompletedAt,
+                    inputTokens: c.inputTokens,
+                    outputTokens: c.outputTokens,
+                    cachedInputTokens: c.cachedInputTokens,
+                    routingTier: c.routingTier,
+                    routingTokens: c.routingTokens,
+                    failover: c.failover,
+                    costUsd: c.costUsd,
+                  })),
+                  inputTokens: capture.calls.every((c) => c.inputTokens !== null)
+                    ? capture.calls.reduce((s, c) => s + (c.inputTokens ?? 0), 0)
+                    : null,
+                  outputTokens: capture.calls.every((c) => c.outputTokens !== null)
+                    ? capture.calls.reduce((s, c) => s + (c.outputTokens ?? 0), 0)
+                    : null,
+                  costUsd: capture.calls.every((c) => c.costUsd !== null)
+                    ? capture.calls.reduce((s, c) => s + (c.costUsd ?? 0), 0)
+                    : null,
+                }
+              : undefined)
+
+          const traceRun: ConversationRun = {
+            id: runId,
+            conversationId,
+            agent,
+            runtime: resolvedModel ? `inference:${resolvedModel.label}` : runtime.name,
+            status: "completed",
+            startedAt: runStartedAt,
+            completedAt: runCompletedAt,
+            ...(taskId ? { taskId } : {}),
+            ...(effectiveTelemetry ? { telemetry: effectiveTelemetry } : {}),
+          }
+
+          const traceEvents: ConversationEvent[] = [
+            {
+              id: `${runId}-u`,
+              conversationId,
+              type: "message.user",
+              timestamp: runStartedAt,
+              agent,
+              runId,
+              summary: `User sent message to ${agent}`,
+            },
+            ...toolSpans.flatMap((sp, idx): ConversationEvent[] => [
+              {
+                id: `${runId}-ts-${idx}`,
+                conversationId,
+                type: "activity.started",
+                timestamp: sp.startedAt,
+                agent,
+                runId,
+                summary: `Tool · ${sp.toolName}`,
+                data: { activityId: `tool_${idx}` },
+              },
+              {
+                id: `${runId}-tc-${idx}`,
+                conversationId,
+                type: "activity.completed",
+                timestamp: sp.completedAt,
+                agent,
+                runId,
+                summary: `Completed ${sp.toolName}`,
+                data: { activityId: `tool_${idx}` },
+              },
+            ]),
+            {
+              id: `${runId}-a`,
+              conversationId,
+              type: "message.assistant",
+              timestamp: runCompletedAt,
+              agent,
+              runId,
+              summary: `${agent} replied`,
+            },
+          ]
 
           await appendAssistantMessage(ctx, conversationId, {
             role: "assistant",
@@ -383,6 +494,7 @@ export async function POST(request: Request) {
               projectId,
               ...(allBriefIds.length > 0 ? { briefIds: allBriefIds } : {}),
               ...(toolsUsed.length > 0 ? { toolsUsed } : {}),
+              trace: { run: traceRun, events: traceEvents },
             },
           })
 

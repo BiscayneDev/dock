@@ -71,6 +71,7 @@ export const BETA_ALLOWED_PREFIXES: readonly string[] = [
   "/api/connect/commerce",
   "/api/connect/readiness",
   "/api/pnl",
+  "/api/runs",
   "/api/connector/setup",
   "/api/models",
   "/api/audit",
