@@ -12,6 +12,7 @@ import GitHubConnectCard from "@/components/settings/GitHubConnectCard"
 import PayBoxConnectCard from "@/components/settings/PayBoxConnectCard"
 import CommerceConnectCard from "@/components/settings/CommerceConnectCard"
 import ListenersPanel from "@/components/settings/ListenersPanel"
+import AgentAccessCard from "@/components/settings/AgentAccessCard"
 
 type SettingsTab = "connections" | "billing" | "automation" | "workspace"
 
@@ -729,6 +730,7 @@ function SettingsInner() {
           <PayBoxConnectCard />
           <CommerceConnectCard />
           <ConnectDinghyCard />
+          <AgentAccessCard />
         </div>
       )}
 
