@@ -1,0 +1,65 @@
+# Connect an agent over MCP
+
+Dock exposes a workspace-scoped MCP endpoint at `POST /api/mcp`. Any MCP client — Hermes, Claude Code, Codex, Cursor — can read the decision queue and file budgeted runs without a browser.
+
+## 1. Mint a token
+
+Signed in as the workspace owner:
+
+```bash
+curl -s -X POST https://dock-harness.vercel.app/api/agent-tokens \
+  -H 'content-type: application/json' \
+  -H 'cookie: <your session cookie>' \
+  -d '{"label":"hermes","scopes":["read","file_run"]}'
+```
+
+The response contains the plaintext `dock_…` token once. Only its sha256 digest is stored (`workspace_agent_tokens`). Revoke with `DELETE /api/agent-tokens?id=<id>`.
+
+Scopes:
+
+| Scope | Grants |
+|---|---|
+| `read` (default) | All read tools |
+| `file_run` | `dock_file_run` — enqueue a budgeted run |
+| `approve` | Reserved; not exposed yet |
+
+## 2. Point a client at it
+
+Hermes (`~/.hermes/config.yaml`):
+
+```yaml
+mcp_servers:
+  dock:
+    transport: http
+    url: https://dock-harness.vercel.app/api/mcp
+    headers:
+      Authorization: "Bearer dock_…"
+```
+
+Claude Code:
+
+```bash
+claude mcp add --transport http dock https://dock-harness.vercel.app/api/mcp \
+  --header "Authorization: Bearer dock_…"
+```
+
+## 3. Tools
+
+| Tool | Scope | What it returns |
+|---|---|---|
+| `dock_today` | read | Pending decisions, active briefs, live run count |
+| `dock_list_decisions` | read | Inbox decisions (`status`, `limit`) |
+| `dock_get_brief` | read | One brief plus its specialist runs |
+| `dock_search_knowledge` | read | Active OKF knowledge documents matching a query |
+| `dock_list_agents` | read | Roster with runtime keys |
+| `dock_file_run` | file_run | Enqueues a run (`agentKey`, `prompt`, `mode`, `budgetCents`, `briefId?`) |
+
+Every call is bound to the token's workspace; the client cannot name another workspace. `dock_file_run` goes through the same queue, budget, ledger and approval path as the UI.
+
+## Protocol notes
+
+- JSON-RPC 2.0 over HTTP POST, one message per request. `GET`/`DELETE` return `405`.
+- `initialize` returns protocol `2025-06-18`, tools capability, and short instructions.
+- Notifications (`notifications/initialized`) return `202`.
+- No SSE stream, no session id — the endpoint is stateless by design.
+- Tool failures return a normal result with `isError: true` and a message; protocol failures use JSON-RPC error codes.

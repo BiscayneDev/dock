@@ -106,6 +106,12 @@ npm run build                       # Next.js production build
 
 <br>
 
+## Connect an agent (MCP)
+
+Dock is the control plane, not the only agent. Mint a workspace-scoped token (`POST /api/agent-tokens`) and point any MCP client at `POST /api/mcp` — Hermes, Claude Code, Codex, Cursor. It can read today's decisions, open a brief, search knowledge, and file budgeted runs through the same queue and approval path as the UI. See [docs/mcp.md](docs/mcp.md).
+
+<br>
+
 ## Stack & Ecosystem
 
 Dock is part of the [Open Shipyard](https://openshipyard.xyz) family alongside [Dinghy](https://getdinghy.sh) (iMessage personal agent), [Shipyard Inference](https://shipyard-inference.vercel.app) (zero-markup OpenAI-compatible router with Jev auto-tiering and x402 USDC channels), and [Buoy](https://openshipyard.xyz/buoy) (x402 API proxy & marketplace).

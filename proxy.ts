@@ -38,6 +38,10 @@ const CONNECTOR_BEARER_PATTERNS = [
   /^\/api\/connector\/approvals\/[^/]+\/decision$/,
 ]
 
+// MCP endpoint authenticates per-route with a workspace-scoped `dock_…` agent token
+// (workspace_agent_tokens, minted at /api/agent-tokens). No browser session.
+const AGENT_BEARER_PATTERNS = [/^\/api\/mcp$/]
+
 // Public read-only swarm receipts (/s/<38-char-base64url-token>), hosted Seller-Side x402 USDC
 // product endpoints (/api/x402/<workspaceSlug>/<endpointSlug>), and HMAC-verified MoonPay Commerce
 // webhooks (/api/webhooks/commerce/<workspaceUuid>). Anchored exact patterns only.
@@ -52,6 +56,7 @@ function isPublic(pathname: string): boolean {
   if (PUBLIC_RECEIPT_PATTERNS.some((re) => re.test(pathname))) return true
   if (DEVICE_BEARER_PATTERNS.some((re) => re.test(pathname))) return true
   if (CONNECTOR_BEARER_PATTERNS.some((re) => re.test(pathname))) return true
+  if (AGENT_BEARER_PATTERNS.some((re) => re.test(pathname))) return true
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
 }
 
