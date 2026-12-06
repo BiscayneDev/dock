@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server"
 import { getRun, type ConversationEvent, type ConversationRun } from "@/lib/conversations"
-import { assistantContext, getAssistantConversation } from "@/lib/assistant-store"
+import {
+  assistantContext,
+  getAssistantConversation,
+  listAssistantMessages,
+} from "@/lib/assistant-store"
 
 interface Context {
   params: Promise<{ id: string; runId: string }>
@@ -14,21 +18,8 @@ export async function GET(_: Request, context: Context) {
   if (ctx) {
     const conv = await getAssistantConversation(ctx, conversationId).catch(() => null)
     if (conv) {
-      const { data: msgRows } = await ctx.supabase
-        .from("messages")
-        .select("id, role, agent_id, content, meta, created_at")
-        .eq("conversation_id", conversationId)
-        .eq("workspace_id", ctx.workspaceId)
-        .contains("meta", { runId })
-        .order("created_at", { ascending: true })
-
-      const rows = (msgRows ?? []) as Array<{
-        id: string
-        role: string
-        content: string
-        meta: Record<string, unknown> | null
-        created_at: string
-      }>
+      const allMsgs = await listAssistantMessages(ctx, conversationId, 250).catch(() => [])
+      const rows = allMsgs.filter((m) => String(m.meta?.runId ?? "") === runId)
 
       if (rows.length > 0) {
         const assistantRow = [...rows].reverse().find((r) => r.role === "assistant")
@@ -52,13 +43,14 @@ export async function GET(_: Request, context: Context) {
         }
 
         // Graceful fallback for historical messages created before `meta.trace` existed
-        const startedAt = userRow?.created_at ?? assistantRow?.created_at ?? new Date().toISOString()
-        const completedAt = assistantRow?.created_at ?? startedAt
+        const startedAt = userRow?.createdAt ?? assistantRow?.createdAt ?? new Date().toISOString()
+        const completedAt = assistantRow?.createdAt ?? startedAt
         const emptyReply = assistantRow ? !String(assistantRow.content ?? "").trim() : true
+        const agentName = assistantRow?.agent || userRow?.agent || conv.agent || "chief"
         const fallbackRun: ConversationRun = {
           id: runId,
           conversationId,
-          agent: "chief",
+          agent: agentName,
           runtime: "inference:shipyard/auto",
           status: emptyReply ? "failed" : "completed",
           startedAt,
@@ -73,7 +65,7 @@ export async function GET(_: Request, context: Context) {
             conversationId,
             type: "message.user",
             timestamp: startedAt,
-            agent: "chief",
+            agent: agentName,
             runId,
             summary: "User sent message",
           },
@@ -84,9 +76,9 @@ export async function GET(_: Request, context: Context) {
                   conversationId,
                   type: "message.assistant" as const,
                   timestamp: completedAt,
-                  agent: "chief",
+                  agent: agentName,
                   runId,
-                  summary: "Chief replied",
+                  summary: `${agentName} replied`,
                 },
               ]
             : []),
@@ -97,7 +89,7 @@ export async function GET(_: Request, context: Context) {
           conversation: {
             id: conv.id,
             title: conv.title,
-            agent: "chief",
+            agent: agentName,
           },
           events: fallbackEvents,
           messages: [],
