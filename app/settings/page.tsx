@@ -7,7 +7,9 @@ import DevicesSection from "@/components/settings/DevicesSection"
 import InvitesSection from "@/components/settings/InvitesSection"
 import ConnectDinghyCard from "@/components/settings/ConnectDinghyCard"
 import ShipyardConnectCard from "@/components/settings/ShipyardConnectCard"
+import GoogleConnectCard from "@/components/settings/GoogleConnectCard"
 import GitHubConnectCard from "@/components/settings/GitHubConnectCard"
+import PayBoxConnectCard from "@/components/settings/PayBoxConnectCard"
 import CommerceConnectCard from "@/components/settings/CommerceConnectCard"
 import ListenersPanel from "@/components/settings/ListenersPanel"
 
@@ -134,9 +136,18 @@ function BillingAndUsageTab() {
       fetch("/api/pnl", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
     ]).then(([statusRes, agentsRes, swarmRes, syCostRes, pnlRes]) => {
       if (cancelled) return
-      if (statusRes.status === "fulfilled" && statusRes.value && typeof statusRes.value === "object") {
-        const w = (statusRes.value as { payboxWallet?: unknown }).payboxWallet
-        if (typeof w === "string" && w.trim()) setWallet(w.trim())
+      if (statusRes.status === "fulfilled" && statusRes.value) {
+        if (Array.isArray(statusRes.value)) {
+          const pb = statusRes.value.find(
+            (x) => x && typeof x === "object" && (x as { id?: string }).id === "paybox",
+          ) as { walletAddress?: unknown } | undefined
+          if (typeof pb?.walletAddress === "string" && pb.walletAddress.trim()) {
+            setWallet(pb.walletAddress.trim())
+          }
+        } else if (typeof statusRes.value === "object") {
+          const w = (statusRes.value as { payboxWallet?: unknown }).payboxWallet
+          if (typeof w === "string" && w.trim()) setWallet(w.trim())
+        }
       }
       if (agentsRes.status === "fulfilled" && Array.isArray(agentsRes.value)) {
         setAgents(agentsRes.value as AgentItem[])
@@ -712,10 +723,12 @@ function SettingsInner() {
 
       {activeTab === "connections" && (
         <div className="space-y-8 pt-1">
-          <CommerceConnectCard />
           <ShipyardConnectCard />
-          <ConnectDinghyCard />
+          <GoogleConnectCard />
           <GitHubConnectCard />
+          <PayBoxConnectCard />
+          <CommerceConnectCard />
+          <ConnectDinghyCard />
         </div>
       )}
 

@@ -2,16 +2,33 @@ import { NextResponse } from "next/server";
 import { assistantContext } from "@/lib/assistant-store";
 import { adminClient } from "@/lib/tenancy";
 import { finishShipyardConnect, type ConnectError } from "@/lib/shipyard-connect-server";
+import { appendQueryFlag, sanitizeReturnTo } from "@/lib/oauth-pkce";
+import { SHIPYARD_RETURN_COOKIE } from "../start/route";
 
 export const dynamic = "force-dynamic";
 
-// Gateway redirect target. Validates state (bound to this user), exchanges the code server to server,
-// seals the key, then sends the owner back to Settings. Errors carry a generic reason only.
+function readReturnCookie(request: Request): string {
+  const raw = request.headers.get("cookie") ?? "";
+  for (const part of raw.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(`${SHIPYARD_RETURN_COOKIE}=`)) {
+      return sanitizeReturnTo(decodeURIComponent(trimmed.slice(SHIPYARD_RETURN_COOKIE.length + 1)), "/settings");
+    }
+  }
+  return "/settings";
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const back = (params: string) => NextResponse.redirect(`${url.origin}/settings?${params}`, { headers: { "Cache-Control": "no-store" } });
+  const returnTo = readReturnCookie(request);
+  const back = (status: string, reason?: string) => {
+    const dest = appendQueryFlag(returnTo, "shipyard", status, reason);
+    const res = NextResponse.redirect(`${url.origin}${dest}`, { headers: { "Cache-Control": "no-store" } });
+    res.cookies.set(SHIPYARD_RETURN_COOKIE, "", { httpOnly: true, maxAge: 0, path: "/" });
+    return res;
+  };
   const ctx = await assistantContext();
-  if (!ctx) return back("shipyard=error&reason=sign_in");
+  if (!ctx) return back("error", "sign_in");
   const result = await finishShipyardConnect(adminClient(), {
     userId: ctx.userId,
     state: url.searchParams.get("state"),
@@ -22,7 +39,7 @@ export async function GET(request: Request) {
   if (!result.ok) {
     const reason: ConnectError | "sign_in" = result.error;
     console.warn(`shipyard connect callback failed: ${reason}`);
-    return back(`shipyard=error&reason=${reason}`);
+    return back("error", reason);
   }
-  return back("shipyard=connected");
+  return back("connected");
 }

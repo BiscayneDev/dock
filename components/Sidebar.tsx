@@ -56,8 +56,16 @@ export function Sidebar() {
   useEffect(() => {
     fetch("/api/settings/status")
       .then((r) => r.json())
-      .then((d: { payboxWallet?: string }) => {
-        if (d.payboxWallet) setWallet(d.payboxWallet);
+      .then((d: unknown) => {
+        if (Array.isArray(d)) {
+          const pb = d.find((item) => item && typeof item === "object" && (item as { id?: string }).id === "paybox") as
+            | { walletAddress?: string | null }
+            | undefined;
+          if (pb?.walletAddress) setWallet(pb.walletAddress);
+        } else if (d && typeof d === "object" && "payboxWallet" in d) {
+          const w = (d as { payboxWallet?: string }).payboxWallet;
+          if (w) setWallet(w);
+        }
       })
       .catch(() => null);
   }, []);

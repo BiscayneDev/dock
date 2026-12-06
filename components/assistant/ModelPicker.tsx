@@ -25,6 +25,12 @@ export const AUTO_CHOICE = "auto"
  *  - stored `provider/id` -> that model
  *  - nothing stored     -> catalog defaultModel (Shipyard when configured), else null (Auto)
  */
+const RETIRED_STORED_MODELS = new Set([
+  "shipyard/claude-sonnet-4-5",
+  "anthropic/claude-sonnet-4-5",
+  "shipyard/auto",
+])
+
 export function readStoredModel(defaultModel: string | null): ModelRef {
   let raw: string | null = null
   try {
@@ -33,7 +39,7 @@ export function readStoredModel(defaultModel: string | null): ModelRef {
     raw = null
   }
   if (!raw) return defaultModel
-  if (raw === AUTO_CHOICE) return null
+  if (raw === AUTO_CHOICE || RETIRED_STORED_MODELS.has(raw)) return null
   return raw
 }
 

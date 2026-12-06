@@ -11,6 +11,10 @@ export interface IntegrationStatus {
   name: string
   description?: string
   connected: boolean
+  account?: string | null
+  connectUrl?: string
+  manageUrl?: string
+  walletAddress?: string | null
   error?: string
 }
 
@@ -97,7 +101,7 @@ export function IntegrationPicker({ integrations }: { integrations: IntegrationS
         {integrations.length ? `${connected} of ${integrations.length} connected` : "Connect apps"}
       </button>
       {open && (
-        <div className={`${pop} bottom-full right-0 mb-2 w-72 p-2`} style={popStyle}>
+        <div className={`${pop} bottom-full right-0 mb-2 w-80 p-2`} style={popStyle}>
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -105,21 +109,40 @@ export function IntegrationPicker({ integrations }: { integrations: IntegrationS
             className="mb-2 w-full rounded-[10px] bg-black/20 px-3 py-2 text-[13px] outline-none"
             style={{ color: "var(--ink)", border: "1px solid var(--line)" }}
           />
-          <div className="max-h-72 space-y-0.5 overflow-y-auto">
+          <div className="max-h-80 space-y-0.5 overflow-y-auto">
             {filtered.map((i) => (
               <div key={i.id} className="flex items-center justify-between gap-3 rounded-[10px] px-3 py-2">
-                <div className="min-w-0">
-                  <p className="truncate text-[13px]" style={{ color: "var(--ink)" }}>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-medium" style={{ color: "var(--ink)" }}>
                     {i.name}
                   </p>
                   <p className="truncate text-[11px]" style={{ color: "var(--ink-3)" }}>
-                    {i.connected ? i.description ?? "Connected" : i.error ?? "Not connected"}
+                    {i.connected ? i.description ?? "Connected" : i.description ?? i.error ?? "Not connected"}
                   </p>
                 </div>
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ background: i.connected ? "#22c55e" : "var(--line-strong)" }}
-                />
+                {i.connected ? (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    title="Connected"
+                    style={{ background: "#22c55e" }}
+                  />
+                ) : i.connectUrl ? (
+                  <a
+                    href={i.connectUrl}
+                    className="shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/10"
+                    style={{
+                      borderColor: "var(--line-strong)",
+                      color: "var(--ink)",
+                    }}
+                  >
+                    Connect
+                  </a>
+                ) : (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ background: "var(--line-strong)" }}
+                  />
+                )}
               </div>
             ))}
             {filtered.length === 0 && (

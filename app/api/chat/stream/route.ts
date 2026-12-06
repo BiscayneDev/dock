@@ -170,7 +170,7 @@ export async function POST(request: Request) {
   // Resolve model: prefer explicit composer override, then Shipyard auto (`x-dock-run: worker` when Chief tools
   // are attached so tiny 3B local dev models do not stall tool calls), then per-agent env model.
   let resolvedModel = override
-  if (!resolvedModel) {
+  if (!resolvedModel || resolvedModel.provider === "shipyard") {
     const configuredRef = resolveModelRef(agent)
     const isTinyLocalDev = Boolean(configuredRef && /^ollama\/.*:3b/i.test(configuredRef))
     let shipyardKey: string | null = null
@@ -188,7 +188,24 @@ export async function POST(request: Request) {
     }
     const shipyardAvailable = Boolean(process.env.SHIPYARD_INFERENCE_URL || shipyardKey)
 
-    if (shipyardAvailable && (!configuredRef || (isChiefWithWorkspace && isTinyLocalDev))) {
+    if (resolvedModel?.provider === "shipyard" && shipyardAvailable) {
+      const origin = inferenceOrigin()
+      const baseURL = `${origin}/v1`
+      const normalizedModelId =
+        resolvedModel.modelId === "claude-sonnet-4-5" ? "auto" : resolvedModel.modelId
+      const shipyard = createOpenAI({
+        apiKey: shipyardKey ?? "dev-key",
+        baseURL,
+        ...(isChiefWithWorkspace ? { headers: { "x-dock-run": "worker" } } : {}),
+        fetch: createCapturingFetch(baseURL, capture),
+      })
+      resolvedModel = {
+        model: shipyard.chat(normalizedModelId),
+        label: `shipyard/${normalizedModelId}`,
+        provider: "shipyard",
+        modelId: normalizedModelId,
+      }
+    } else if (!resolvedModel && shipyardAvailable && (!configuredRef || (isChiefWithWorkspace && isTinyLocalDev))) {
       const origin = inferenceOrigin()
       const baseURL = `${origin}/v1`
       const shipyard = createOpenAI({
@@ -203,7 +220,7 @@ export async function POST(request: Request) {
         provider: "shipyard",
         modelId: "auto",
       }
-    } else {
+    } else if (!resolvedModel) {
       resolvedModel = resolveModel(agent, capture)
     }
   }

@@ -21,6 +21,12 @@ import {
   rankKnowledgeDocsForQuery,
 } from "@/lib/chief-chat-tools-pure"
 import { executePublicWebSearch } from "@/lib/worker-tools"
+import {
+  listGoogleCalendarEvents,
+  resolveWorkspaceGoogleAccessToken,
+  searchGmailMessages,
+} from "@/lib/google-connect-server"
+import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
 
 export interface ChiefToolSpan {
   toolName: string
@@ -76,6 +82,174 @@ export function buildChiefExecutiveTools(input: {
       }),
       execute: async ({ query, limit }) =>
         withSpan("web_search", () => executePublicWebSearch(query, limit ?? 5)),
+    }),
+
+    google_calendar_events: tool({
+      description:
+        "List upcoming events on the owner's connected Google Calendar for the next N days (default 7).",
+      inputSchema: jsonSchema<{ daysAhead?: number; maxResults?: number }>({
+        type: "object",
+        properties: {
+          daysAhead: { type: "number", description: "Number of days ahead (1-30, default 7)." },
+          maxResults: { type: "number", description: "Max events to return (1-20, default 10)." },
+        },
+      }),
+      execute: async ({ daysAhead, maxResults }) =>
+        withSpan("google_calendar_events", async () => {
+          const auth = await resolveWorkspaceGoogleAccessToken(adminClient(), {
+            workspaceId: input.ctx.workspaceId,
+          })
+          if (!auth) {
+            return {
+              ok: false,
+              connected: false,
+              connectUrl: "/api/connect/google/start?returnTo=/assistant",
+              message:
+                "Google Calendar is not connected yet. Click 'Connect' next to Google Calendar & Gmail in the composer integrations menu (or Settings -> Connections).",
+            }
+          }
+          try {
+            const events = await listGoogleCalendarEvents(auth.accessToken, {
+              daysAhead,
+              maxResults,
+            })
+            return { ok: true, googleEmail: auth.googleEmail, count: events.length, events }
+          } catch (err) {
+            return {
+              ok: false,
+              error: err instanceof Error ? err.message : "Could not read Google Calendar",
+            }
+          }
+        }),
+    }),
+
+    gmail_search: tool({
+      description:
+        "Search or list recent messages from the owner's connected Gmail inbox (metadata + snippet).",
+      inputSchema: jsonSchema<{ query?: string; maxResults?: number }>({
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Optional Gmail search query (e.g. 'is:unread', 'from:stripe', 'subject:invoice').",
+          },
+          maxResults: { type: "number", description: "Max messages (1-10, default 5)." },
+        },
+      }),
+      execute: async ({ query, maxResults }) =>
+        withSpan("gmail_search", async () => {
+          const auth = await resolveWorkspaceGoogleAccessToken(adminClient(), {
+            workspaceId: input.ctx.workspaceId,
+          })
+          if (!auth) {
+            return {
+              ok: false,
+              connected: false,
+              connectUrl: "/api/connect/google/start?returnTo=/assistant",
+              message:
+                "Gmail is not connected yet. Click 'Connect' next to Google Calendar & Gmail in the composer integrations menu (or Settings -> Connections).",
+            }
+          }
+          try {
+            const messages = await searchGmailMessages(auth.accessToken, { query, maxResults })
+            return { ok: true, googleEmail: auth.googleEmail, count: messages.length, messages }
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : "Could not search Gmail" }
+          }
+        }),
+    }),
+
+    github_activity: tool({
+      description:
+        "List repositories, open pull requests, or open issues from the owner's connected GitHub account.",
+      inputSchema: jsonSchema<{ repo?: string; kind?: "repos" | "pulls" | "issues" }>({
+        type: "object",
+        properties: {
+          repo: {
+            type: "string",
+            description: "Optional owner/repo slug (uses workspace default repo if omitted).",
+          },
+          kind: {
+            type: "string",
+            enum: ["repos", "pulls", "issues"],
+            description: "Whether to list recent repos, open PRs, or open issues.",
+          },
+        },
+      }),
+      execute: async ({ repo, kind }) =>
+        withSpan("github_activity", async () => {
+          const gh = await resolveWorkspaceGithubRuntimeConfig(adminClient(), {
+            workspaceId: input.ctx.workspaceId,
+            ownerId: input.ctx.userId,
+            isOwnerHint: Boolean(input.ctx.isOwner),
+          })
+          if (!gh.token) {
+            return {
+              ok: false,
+              connected: false,
+              connectUrl: "/api/connect/github/start?returnTo=/assistant",
+              message:
+                "GitHub is not connected yet. Click 'Connect' next to GitHub in the composer integrations menu (or Settings -> Connections).",
+            }
+          }
+          const targetRepo = (repo?.trim() || gh.defaultRepo || "").trim()
+          const headers = {
+            Authorization: `Bearer ${gh.token}`,
+            Accept: "application/vnd.github+json",
+            "User-Agent": "Dock-Chief/1.0",
+          }
+          try {
+            if (!targetRepo || kind === "repos") {
+              const r = await fetch(
+                "https://api.github.com/user/repos?sort=updated&per_page=8",
+                { headers, signal: AbortSignal.timeout(10_000) },
+              )
+              if (!r.ok) return { ok: false, error: `GitHub API HTTP ${r.status}` }
+              const repos = (await r.json()) as Array<{
+                full_name?: string
+                private?: boolean
+                updated_at?: string
+                open_issues_count?: number
+              }>
+              return {
+                ok: true,
+                githubLogin: gh.githubLogin,
+                repos: repos.map((x) => ({
+                  repo: x.full_name,
+                  private: x.private,
+                  updatedAt: x.updated_at,
+                  openIssuesCount: x.open_issues_count,
+                })),
+              }
+            }
+            const endpoint =
+              kind === "issues"
+                ? `https://api.github.com/repos/${targetRepo}/issues?state=open&per_page=8`
+                : `https://api.github.com/repos/${targetRepo}/pulls?state=open&per_page=8`
+            const r = await fetch(endpoint, { headers, signal: AbortSignal.timeout(10_000) })
+            if (!r.ok) return { ok: false, error: `GitHub API HTTP ${r.status} for ${targetRepo}` }
+            const items = (await r.json()) as Array<{
+              number?: number
+              title?: string
+              html_url?: string
+              user?: { login?: string }
+              updated_at?: string
+            }>
+            return {
+              ok: true,
+              repo: targetRepo,
+              items: items.map((i) => ({
+                number: i.number,
+                title: i.title,
+                url: i.html_url,
+                author: i.user?.login,
+                updatedAt: i.updated_at,
+              })),
+            }
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : "GitHub request failed" }
+          }
+        }),
     }),
 
     recall_knowledge: tool({

@@ -37,6 +37,13 @@ export default function GitHubConnectCard() {
   }, [])
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get("github") === "connected") {
+      setNotice("GitHub account connected for this workspace.")
+    } else if (params.get("github") === "error") {
+      const reason = params.get("reason")
+      setError(reason ? `Could not connect GitHub (${reason}).` : "Could not connect GitHub.")
+    }
     void load()
   }, [load])
 
@@ -146,21 +153,30 @@ export default function GitHubConnectCard() {
                   : "Not connected."}
               </p>
               <p className="text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-                Connect a fine-grained token to scope Builder to your private repositories and set a default repo.
+                Connect with GitHub OAuth in one click, or paste a fine-grained repository token.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowConnectForm(true)}
-              disabled={busy}
-              className="inline-flex min-h-[36px] items-center rounded-[8px] border px-3.5 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] [@media(pointer:coarse)]:min-h-[44px]"
-              style={{
-                borderColor: "var(--dock-line-2, rgba(255,255,255,0.14))",
-                color: "var(--dock-ink, #f4f4f6)",
-              }}
-            >
-              Connect GitHub
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/api/connect/github/start?returnTo=/settings"
+                className="inline-flex min-h-[36px] items-center rounded-[8px] border px-3.5 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] [@media(pointer:coarse)]:min-h-[44px]"
+                style={{
+                  borderColor: "var(--dock-line-2, rgba(255,255,255,0.14))",
+                  color: "var(--dock-ink, #f4f4f6)",
+                }}
+              >
+                Connect with GitHub
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowConnectForm(true)}
+                disabled={busy}
+                className="inline-flex min-h-[36px] items-center rounded-[8px] px-3 py-1.5 text-xs [@media(pointer:coarse)]:min-h-[44px]"
+                style={{ color: "var(--dock-ink-2, #9b9ba4)" }}
+              >
+                Use token instead
+              </button>
+            </div>
           </div>
         )}
 
