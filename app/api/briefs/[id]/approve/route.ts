@@ -1,8 +1,11 @@
-import { NextResponse } from "next/server"
+import { after, NextResponse } from "next/server"
 import { assistantContext, isUuid } from "@/lib/assistant-store"
+import { adminClient } from "@/lib/tenancy"
+import { executeApprovedBrief } from "@/lib/brief-runner"
 import { approveBrief, BriefConflictError, CapExceededError, maxBriefBudgetCents } from "@/lib/briefs-store"
 
 export const dynamic = "force-dynamic"
+export const maxDuration = 300
 
 /** The owner's approval is the only thing that turns a brief into a run. */
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -12,7 +15,26 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   if (!isUuid(id)) return NextResponse.json({ error: "Not found" }, { status: 404 })
   try {
     const { brief, runs } = await approveBrief(ctx.supabase, { workspaceId: ctx.workspaceId, ownerId: ctx.userId }, id, maxBriefBudgetCents())
-    return NextResponse.json({ brief, runIds: runs.map((r) => r.id) }, { status: 201 })
+    const runIds = runs.map((r) => r.id)
+    // Approval must kick execution server-side: the browser stream or the 3-runs/min cron is not
+    // guaranteed. after() runs the durable brief runner post-response; a scheduling failure falls
+    // back to a detached call so the approval itself never fails because of the kick.
+    try {
+      after(() =>
+        executeApprovedBrief(adminClient(), {
+          briefId: brief.id,
+          workspaceId: ctx.workspaceId,
+          ownerId: ctx.userId,
+        }),
+      )
+    } catch {
+      void executeApprovedBrief(adminClient(), {
+        briefId: brief.id,
+        workspaceId: ctx.workspaceId,
+        ownerId: ctx.userId,
+      }).catch(() => null)
+    }
+    return NextResponse.json({ brief, runIds }, { status: 201 })
   } catch (error) {
     if (error instanceof BriefConflictError || error instanceof CapExceededError) {
       return NextResponse.json({ error: error.message }, { status: 409 })

@@ -1,8 +1,11 @@
-import { NextResponse } from "next/server"
+import { after, NextResponse } from "next/server"
 import { assistantContext, isUuid } from "@/lib/assistant-store"
+import { adminClient } from "@/lib/tenancy"
+import { executeQueuedRunById } from "@/lib/worker"
 import { recordRunVerdict } from "../../../decisions/store"
 
 export const dynamic = "force-dynamic"
+export const maxDuration = 300
 
 interface Context {
   params: Promise<{ id: string }>
@@ -38,5 +41,14 @@ export async function POST(request: Request, context: Context) {
     artifactHash,
   })
   if (!result.ok) return NextResponse.json({ error: result.reason }, { status: result.httpStatus })
+  // An approval re-queues the run. Kick it server-side with after() instead of waiting for the
+  // 3-runs/min cron; the kick is best-effort and never changes the verdict response.
+  if (result.runStatus === "queued") {
+    try {
+      after(() => executeQueuedRunById(adminClient(), id).catch(() => null))
+    } catch {
+      void executeQueuedRunById(adminClient(), id).catch(() => null)
+    }
+  }
   return NextResponse.json({ id, status: result.runStatus, decisionId: result.decisionId })
 }
