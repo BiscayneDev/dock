@@ -28,12 +28,11 @@ test("composeLaunchSwarmBrief: returns null when goal is missing or blank (never
   assert.equal(composeLaunchSwarmBrief({ goal: "   \n\t  " }), null)
 })
 
-test("composeLaunchSwarmBrief: minimal goal produces 4 specialist assignments, $0.40 default budget, and [] riskFlags", () => {
-  const brief = composeLaunchSwarmBrief({
-    goal: "Instant USDC paylinks and x402 API metering for solo AI toolmakers",
-  })
+test("composeLaunchSwarmBrief: launch goal produces the full 4-specialist set, $0.40 default budget, [] riskFlags", () => {
+  const goal = "Launch a booking app that fills empty chairs for independent barbers"
+  const brief = composeLaunchSwarmBrief({ goal })
   assert.ok(brief)
-  assert.equal(brief.goal, "Instant USDC paylinks and x402 API metering for solo AI toolmakers")
+  assert.equal(brief.goal, goal)
   assert.equal(brief.budgetCents, 40)
   assert.equal(brief.agentKey, "scout")
   assert.deepEqual(brief.riskFlags, [])
@@ -50,7 +49,7 @@ test("composeLaunchSwarmBrief: minimal goal produces 4 specialist assignments, $
 
   for (const a of brief.assignments) {
     assert.ok(a.prompt.length > 50 && a.prompt.length <= 1500, `prompt length out of range for ${a.agentKey}: ${a.prompt.length}`)
-    assert.match(a.prompt, /Instant USDC paylinks/)
+    assert.match(a.prompt, /booking app/)
     assert.match(a.prompt, /web_search|webfetch|write_deliverable/)
     assert.match(a.prompt, /table|checklist/i)
     assert.doesNotMatch(a.prompt, /\bvic\b/i)
@@ -58,6 +57,14 @@ test("composeLaunchSwarmBrief: minimal goal produces 4 specialist assignments, $
   }
   assert.doesNotMatch(brief.context, /\bvic\b/i)
   assert.doesNotMatch(brief.context, /\bstripe\b/i)
+})
+
+test("composeLaunchSwarmBrief: a bugfix gets one builder, not a growth plan", () => {
+  const brief = composeLaunchSwarmBrief({ goal: "Fix the crash in the billing webhook" })
+  assert.ok(brief)
+  assert.deepEqual(brief.assignments.map((a) => a.agentKey), ["builder"])
+  assert.equal(brief.deliverables.length, 1)
+  assert.match(brief.assignments[0].prompt, /Fix the crash/)
 })
 
 test("composeLaunchSwarmBrief: clamps goal to 280 chars and budgetCents to 4..2000", () => {

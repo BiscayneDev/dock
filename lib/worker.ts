@@ -69,10 +69,10 @@ import {
   type DeviceHeartbeatSample,
 } from "@/lib/run-economics"
 
-export const MAX_WORKER_STEPS = 4
+export const MAX_WORKER_STEPS = 8
 
 const TOOL_DISCIPLINE_INSTRUCTION =
-  "TOOL BUDGET: Run at most 1-3 targeted tool rounds (github_list_files, github_read_file, web_search, webfetch, memory, buoy_discover, buoy_call) to inspect real repo files or gather verified facts, " +
+  "TOOL BUDGET: Run at most 1-5 targeted tool rounds (github_list_files, github_read_file, web_search, webfetch, memory, buoy_discover, buoy_call) to inspect real repo files or gather verified facts, " +
   "stage any requested code changes via propose_github_pr using surgical `edits`, and write your complete structured markdown deliverable in your final response (or via write_deliverable). " +
   "Never guess file paths — inspect with github_list_files and github_read_file first."
 

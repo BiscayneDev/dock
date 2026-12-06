@@ -2,9 +2,11 @@
  * Launch Swarm Brief composer.
  *
  * Pure module: ZERO runtime imports and no I/O so `node --test` loads it directly under Node 25
- * native type-stripping. Produces a `BriefProposal`-compatible 4-specialist proposal that starts in
+ * native type-stripping. Produces a `BriefProposal`-compatible proposal that starts in
  * `proposed` ($0 spent, 0 runs created until owner approval).
  */
+
+import { planSwarm } from "./swarm-plan.ts"
 
 export const LAUNCH_SPECIALIST_KEYS = ["scout", "builder", "deal-flow", "baron"] as const
 export type LaunchSpecialistKey = (typeof LAUNCH_SPECIALIST_KEYS)[number]
@@ -153,7 +155,8 @@ function clipPrompt(text: string): string {
 }
 
 /**
- * Composes a 4-specialist Launch Swarm Brief from saved venture/workspace profile answers.
+ * Composes a goal-sized Launch Swarm Brief from saved venture/workspace profile answers.
+ * The specialist set comes from `planSwarm` (a bugfix gets one builder, a launch gets four).
  * Returns `null` if `goal` is empty or whitespace — never invents a goal.
  */
 export function composeLaunchSwarmBrief(input: LaunchSwarmInput): LaunchSwarmProposal | null {
@@ -246,19 +249,30 @@ export function composeLaunchSwarmBrief(input: LaunchSwarmInput): LaunchSwarmPro
     ].join("\n"),
   )
 
-  const assignments: LaunchAssignment[] = [
-    { agentKey: keys.scout, prompt: scoutPrompt, skills: [] },
-    { agentKey: keys.builder, prompt: builderPrompt, skills: [] },
-    { agentKey: keys["deal-flow"], prompt: growthPrompt, skills: [] },
-    { agentKey: keys.baron, prompt: baronPrompt, skills: [] },
-  ]
+  const planned = planSwarm(goal)
 
-  const deliverables = [
-    "Competitor & market matrix (top 5 live alternatives, pricing, and wedge)".slice(0, LAUNCH_DELIVERABLE_MAX),
-    "MVP technical spec (core user loop, checkout architecture, first milestone)".slice(0, LAUNCH_DELIVERABLE_MAX),
-    "First-10-customers distribution plan (channels, positioning, 3 experiments)".slice(0, LAUNCH_DELIVERABLE_MAX),
-    "Unit economics & risk guardrails (cost floor, margin table, spend caps)".slice(0, LAUNCH_DELIVERABLE_MAX),
-  ]
+  const keyOrder: LaunchSpecialistKey[] = ["scout", "builder", "deal-flow", "baron"]
+  const promptByKey: Record<LaunchSpecialistKey, string> = {
+    scout: scoutPrompt,
+    builder: builderPrompt,
+    "deal-flow": growthPrompt,
+    baron: baronPrompt,
+  }
+  const deliverableByKey: Record<LaunchSpecialistKey, string> = {
+    scout: "Competitor & market matrix (top 5 live alternatives, pricing, and wedge)",
+    builder: "MVP technical spec (core user loop, checkout architecture, first milestone)",
+    "deal-flow": "First-10-customers distribution plan (channels, positioning, 3 experiments)",
+    baron: "Unit economics & risk guardrails (cost floor, margin table, spend caps)",
+  }
+
+  const selected = keyOrder.filter((key) => (planned.keys as string[]).includes(key))
+  const assignments: LaunchAssignment[] = selected.map((key) => ({
+    agentKey: keys[key],
+    prompt: promptByKey[key],
+    skills: [],
+  }))
+
+  const deliverables = selected.map((key) => deliverableByKey[key].slice(0, LAUNCH_DELIVERABLE_MAX))
 
   return {
     goal,
