@@ -196,6 +196,54 @@ test("assignments: an empty prompt, a bad key, or too many entries reject the bl
   assert.equal(typeof validateBrief({ goal: "x", deliverables: ["y"], assignments: many }, MAX), "string")
 })
 
+test("assignments: id and dependsOn are preserved through validation", () => {
+  const p = validateBrief(
+    {
+      goal: "Launch the waitlist page",
+      deliverables: ["page"],
+      assignments: [
+        { id: "research", agent: "scout", prompt: "Research." },
+        { id: "build", agent: "builder", prompt: "Build.", dependsOn: ["research"] },
+      ],
+    },
+    MAX,
+  )
+  assert.equal(typeof p, "object")
+  assert.equal(p.assignments[0].id, "research")
+  assert.equal(p.assignments[0].dependsOn, undefined)
+  assert.deepEqual(p.assignments[1].dependsOn, ["research"])
+})
+
+test("assignments: unknown or cyclic dependencies reject the block", () => {
+  const unknown = validateBrief(
+    {
+      goal: "x",
+      deliverables: ["y"],
+      assignments: [
+        { id: "a", agent: "scout", prompt: "p" },
+        { id: "b", agent: "builder", prompt: "p", dependsOn: ["ghost"] },
+      ],
+    },
+    MAX,
+  )
+  assert.equal(typeof unknown, "string")
+  assert.match(unknown, /unknown dependency/)
+
+  const cyclic = validateBrief(
+    {
+      goal: "x",
+      deliverables: ["y"],
+      assignments: [
+        { id: "a", agent: "scout", prompt: "p", dependsOn: ["b"] },
+        { id: "b", agent: "builder", prompt: "p", dependsOn: ["a"] },
+      ],
+    },
+    MAX,
+  )
+  assert.equal(typeof cyclic, "string")
+  assert.match(cyclic, /cycle detected/)
+})
+
 test("assignments: run prompt carries skills, budget and the report contract", () => {
   const text = assignmentRunPrompt({ prompt: "Do X.", skills: ["summarize"] }, 250, ["spends_money"])
   assert.match(text, /^Do X\./)

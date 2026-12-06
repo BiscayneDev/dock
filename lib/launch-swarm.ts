@@ -58,6 +58,10 @@ export interface LaunchAssignment {
   agentKey: string
   prompt: string
   skills: string[]
+  /** Stable step id (s1..sn) used for dependency wiring. */
+  id?: string
+  /** Upstream step ids that must succeed first. */
+  dependsOn?: string[]
 }
 
 export interface LaunchSwarmProposal {
@@ -266,11 +270,22 @@ export function composeLaunchSwarmBrief(input: LaunchSwarmInput): LaunchSwarmPro
   }
 
   const selected = keyOrder.filter((key) => (planned.keys as string[]).includes(key))
-  const assignments: LaunchAssignment[] = selected.map((key) => ({
-    agentKey: keys[key],
-    prompt: promptByKey[key],
-    skills: [],
-  }))
+  // Stable step ids in canonical key order. Researcher is the root; every other specialist
+  // depends on it when present, so the DAG runner executes research before build/growth/ops.
+  const stepIdByKey = new Map<LaunchSpecialistKey, string>(
+    selected.map((key, index) => [key, `s${index + 1}`]),
+  )
+  const scoutStepId = stepIdByKey.get("scout")
+  const assignments: LaunchAssignment[] = selected.map((key, index) => {
+    const assignment: LaunchAssignment = {
+      agentKey: keys[key],
+      prompt: promptByKey[key],
+      skills: [],
+      id: `s${index + 1}`,
+    }
+    if (scoutStepId && key !== "scout") assignment.dependsOn = [scoutStepId]
+    return assignment
+  })
 
   const deliverables = selected.map((key) => deliverableByKey[key].slice(0, LAUNCH_DELIVERABLE_MAX))
 

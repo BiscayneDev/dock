@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { enqueueRun, type TaskRun } from "@/lib/queue"
+import { topoWaves } from "@/lib/swarm-dag"
 import { resolveAgentExplore } from "@/lib/agent-flags"
 import { resolveModelRef } from "@/lib/inference"
 import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
@@ -184,7 +185,13 @@ export async function createBriefs(
         goal: p.goal,
         context: p.context,
         deliverables: p.deliverables,
-        assignments: p.assignments.map((a) => ({ agentKey: a.agentKey ?? p.agentKey ?? input.defaultAgentKey, prompt: a.prompt, skills: a.skills })),
+        assignments: p.assignments.map((a) => ({
+          agentKey: a.agentKey ?? p.agentKey ?? input.defaultAgentKey,
+          prompt: a.prompt,
+          skills: a.skills,
+          ...(a.id ? { id: a.id } : {}),
+          ...(a.dependsOn && a.dependsOn.length > 0 ? { dependsOn: a.dependsOn } : {}),
+        })),
         budget_cents: p.budgetCents,
         risk_flags: p.riskFlags,
         state: "proposed",
@@ -324,6 +331,19 @@ export async function approveBrief(
   if (!current) throw new Error("not_found")
   if (!canApprove(current.state)) throw new BriefConflictError(`brief is ${current.state}`)
 
+  // One run per assignment. Each gets an equal share of the brief's budget, so the total never exceeds the cap.
+  const total = Math.min(current.budgetCents, maxBudgetCents)
+  const assignments = current.assignments.length > 0 ? current.assignments : [{ agentKey: current.agentKey, prompt: composeRunPrompt({ goal: current.goal, context: current.context, deliverables: current.deliverables, budgetCents: total, riskFlags: current.riskFlags }), skills: [] }]
+  const share = Math.max(1, Math.floor(total / assignments.length))
+  // Stable step ids: explicit ids win, otherwise s1..sn in assignment order.
+  const stepAssignments = assignments.map((a, index) => ({
+    id: a.id ?? `s${index + 1}`,
+    agentKey: a.agentKey ?? current.agentKey,
+    dependsOn: a.dependsOn ?? [],
+  }))
+  const dag = topoWaves(stepAssignments)
+  if (dag.errors.length > 0) throw new Error(`brief dependency error: ${dag.errors[0]}`)
+
   const { data: claimed, error: claimError } = await client
     .from("project_briefs")
     .update({ state: "approved", decided_at: new Date().toISOString(), updated_at: new Date().toISOString() })
@@ -346,10 +366,7 @@ export async function approveBrief(
     }
   }
 
-  // One run per assignment. Each gets an equal share of the brief's budget, so the total never exceeds the cap.
-  const total = Math.min(current.budgetCents, maxBudgetCents)
-  const assignments = current.assignments.length > 0 ? current.assignments : [{ agentKey: current.agentKey, prompt: composeRunPrompt({ goal: current.goal, context: current.context, deliverables: current.deliverables, budgetCents: total, riskFlags: current.riskFlags }), skills: [] }]
-  const share = Math.max(1, Math.floor(total / assignments.length))
+  // Insert runs in dependency order (roots first) so each dependent can reference upstream run ids.
   const runs: TaskRun[] = []
   try {
     const shipyardReady = Boolean(
@@ -359,26 +376,33 @@ export async function approveBrief(
         process.env.SHIPYARD_CONNECT_ENC_KEY,
     )
     const fallbackChiefModel = resolveModelRef(current.agentKey)
-    for (const a of assignments) {
+    const runIdByStepId = new Map<string, string>()
+    for (const node of dag.waves.flat()) {
+      const a = assignments[node.index]
       const agentKey = a.agentKey ?? current.agentKey
       const model = resolveModelRef(agentKey) ?? (shipyardReady ? SHIPYARD_AUTO_MODEL : fallbackChiefModel)
       if (!model) throw new Error(`No model configured for ${agentKey}`)
-      runs.push(
-        await enqueueRun(client, {
-          workspaceId: scope.workspaceId,
-          ownerId: scope.ownerId,
-          projectId: current.projectId,
-          agentId: null,
-          agentKey,
-          target: "cloud",
-          prompt: assignmentRunPrompt(a, share, current.riskFlags),
-          model,
-          budgetCents: share,
-          briefId: current.id,
-          mode: "build",
-          explore: await resolveAgentExplore(agentKey),
-        }),
-      )
+      const run = await enqueueRun(client, {
+        workspaceId: scope.workspaceId,
+        ownerId: scope.ownerId,
+        projectId: current.projectId,
+        agentId: null,
+        agentKey,
+        target: "cloud",
+        prompt: assignmentRunPrompt(a, share, current.riskFlags),
+        model,
+        budgetCents: share,
+        briefId: current.id,
+        mode: "build",
+        explore: await resolveAgentExplore(agentKey),
+      })
+      const dependsOnStepIds = (stepAssignments[node.index].dependsOn ?? []).filter((id) => runIdByStepId.has(id))
+      const dependsOnRunIds = dependsOnStepIds.map((id) => runIdByStepId.get(id) as string)
+      const payload = { ...run.payload, stepId: node.id, dependsOnStepIds, dependsOnRunIds }
+      const { error: stampError } = await client.from("task_runs").update({ payload }).eq("id", run.id)
+      if (stampError) throw new Error(`runs: ${stampError.message}`)
+      runs.push({ ...run, payload })
+      runIdByStepId.set(node.id, run.id)
     }
   } catch (error) {
     // Partial failure: cancel what was queued, put the brief back to proposed, and surface the error.
@@ -485,7 +509,7 @@ export async function recordRunOutcome(
     // The task settles only when every run it spawned has finished.
     const { data: runRows, error } = await admin
       .from("task_runs")
-      .select("id, agent_key, status, output, error")
+      .select("id, agent_key, status, output, error, payload")
       .contains("payload", { briefId })
       .order("created_at", { ascending: true })
     if (error) return
@@ -495,7 +519,78 @@ export async function recordRunOutcome(
       status: string
       output: string | null
       error: string | null
+      payload: Record<string, unknown> | null
     }>
+
+    // A terminal failure blocks every transitive downstream run of this brief: cancel the queued
+    // ones with a clear reason and a task_run_event. Best-effort; never throws into the worker.
+    if (status !== "succeeded") {
+      try {
+        const rowById = new Map(rows.map((r) => [r.id, r]))
+        const failedStepId =
+          typeof rowById.get(run.id)?.payload?.stepId === "string"
+            ? (rowById.get(run.id)?.payload?.stepId as string)
+            : run.id
+        const blockedError = `blocked: upstream ${run.agentKey} (${failedStepId}) failed`
+
+        const dependents = new Map<string, string[]>()
+        for (const row of rows) {
+          const deps = Array.isArray(row.payload?.dependsOnRunIds) ? row.payload?.dependsOnRunIds : []
+          for (const dep of deps) {
+            if (typeof dep !== "string") continue
+            const list = dependents.get(dep)
+            if (list) list.push(row.id)
+            else dependents.set(dep, [row.id])
+          }
+        }
+
+        const seen = new Set<string>([run.id])
+        const queue: string[] = [run.id]
+        const toCancel: string[] = []
+        while (queue.length > 0) {
+          const current = queue.shift() as string
+          for (const childId of dependents.get(current) ?? []) {
+            if (seen.has(childId)) continue
+            seen.add(childId)
+            queue.push(childId)
+            if (rowById.get(childId)?.status === "queued") toCancel.push(childId)
+          }
+        }
+
+        if (toCancel.length > 0) {
+          const now = new Date().toISOString()
+          const { error: cancelError } = await admin
+            .from("task_runs")
+            .update({ status: "cancelled", error: blockedError, finished_at: now, updated_at: now })
+            .in("id", toCancel)
+            .eq("status", "queued")
+          if (!cancelError) {
+            await admin.from("task_run_events").insert(
+              toCancel.map((runId) => ({
+                run_id: runId,
+                kind: "cancelled",
+                data: {
+                  reason: "blocked_upstream_failed",
+                  upstreamRunId: run.id,
+                  upstreamStepId: failedStepId,
+                  upstreamAgentKey: run.agentKey,
+                },
+              })),
+            )
+            for (const runId of toCancel) {
+              const row = rowById.get(runId)
+              if (row) {
+                row.status = "cancelled"
+                row.error = blockedError
+              }
+            }
+          }
+        }
+      } catch {
+        // Blocking dependents must never throw back into the worker.
+      }
+    }
+
     const terminal = new Set(["succeeded", "failed", "cancelled"])
     if (rows.length === 0 || !rows.every((r) => terminal.has(r.status))) return
 

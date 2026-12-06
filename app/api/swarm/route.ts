@@ -30,14 +30,10 @@ import {
   getBrief,
   listBriefsForWorkspace,
   maxBriefBudgetCents,
-  recordRunOutcome,
   type Brief,
 } from "@/lib/briefs-store"
 import { composeLaunchSwarmBrief, type LaunchSwarmInput } from "@/lib/launch-swarm"
 import {
-  addEvent,
-  complete,
-  DEFAULT_LEASE_SECONDS,
   listEventsForRuns,
   normalizeActorKind,
   normalizeActorRef,
@@ -66,7 +62,7 @@ import {
   rollupRunEventsEconomics,
   type EventEconomicsRollup,
 } from "@/lib/run-economics"
-import { processRun } from "@/lib/worker"
+import { executeQueuedRunById } from "@/lib/worker"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -592,68 +588,57 @@ export async function POST(request: Request) {
       }
 
       const admin = adminClient()
-      const { data: queuedRows, error: queuedErr } = await admin
-        .from("task_runs")
-        .select("*")
-        .eq("workspace_id", workspaceId)
-        .eq("status", "queued")
-        .contains("payload", { briefId })
-        .order("created_at", { ascending: true })
-        .limit(4)
-      if (queuedErr) throw new Error(`task_runs: ${queuedErr.message}`)
-
-      const workerId = `swarm-${process.env.VERCEL_DEPLOYMENT_ID ?? "local"}-${process.pid}-${Date.now()}`.slice(0, 200)
-      const candidates = (queuedRows ?? []) as unknown as RawRow[]
+      const MAX_RUNS = 4
       const deadlineMs = Date.now() + 240_000
+      const outcomes: Array<{ runId: string; agentKey: string; outcome: string }> = []
+      const attempted = new Set<string>()
 
-      const claimAndRunOne = async (
-        candidate: RawRow,
-      ): Promise<{ runId: string; agentKey: string; outcome: string } | null> => {
-        const candidateId = candidate.id as string
-        const prevAttempts = typeof candidate.attempts === "number" ? candidate.attempts : 0
-        const prevStartedAt = (candidate.started_at as string | null) ?? null
-        const claimNowIso = new Date().toISOString()
-        const leaseUntilIso = new Date(Date.now() + DEFAULT_LEASE_SECONDS * 1000).toISOString()
-
-        const { data: leased, error: leaseErr } = await admin
-          .from("task_runs")
-          .update({
-            status: "leased",
-            lease_owner: workerId,
-            lease_until: leaseUntilIso,
-            attempts: prevAttempts + 1,
-            started_at: prevStartedAt ?? claimNowIso,
-            updated_at: claimNowIso,
-          })
-          .eq("id", candidateId)
-          .eq("workspace_id", workspaceId)
-          .eq("status", "queued")
-          .select("*")
-          .maybeSingle()
-
-        if (leaseErr || !leased) return null
-        const run = toTaskRun(leased as unknown as RawRow)
-        await addEvent(admin, run.id, "leased", { worker: workerId, attempt: run.attempts }).catch(() => null)
-
-        try {
-          const outcome = await processRun(admin, run, {
-            workerId,
-            maxRuns: 1,
-            deadlineMs,
-          })
-          return { runId: run.id, agentKey: run.agentKey, outcome }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : "worker error"
-          await complete(admin, run.id, workerId, { status: "failed", error: message.slice(0, 1000) }).catch(() => null)
-          await recordRunOutcome(admin, run, briefId, "failed", { error: message.slice(0, 1000) }).catch(() => null)
-          return { runId: run.id, agentKey: run.agentKey, outcome: `error:${message.slice(0, 200)}` }
-        }
+      // Only a run whose every upstream run has succeeded is ready. Legacy runs without
+      // dependsOnRunIds have no upstream and are immediately ready.
+      const dependenciesMet = (payload: Record<string, unknown> | null, statusById: Map<string, string>): boolean => {
+        const raw = payload?.dependsOnRunIds
+        if (!Array.isArray(raw) || raw.length === 0) return true
+        return raw.every((dep) => typeof dep === "string" && statusById.get(dep) === "succeeded")
       }
 
-      const rawOutcomes = await Promise.all(candidates.map((candidate) => claimAndRunOne(candidate)))
-      const outcomes = rawOutcomes.filter(
-        (item): item is { runId: string; agentKey: string; outcome: string } => item !== null,
-      )
+      // Wave by wave: execute the ready set, then re-read statuses so the next wave becomes ready.
+      while (outcomes.length < MAX_RUNS && Date.now() < deadlineMs) {
+        const { data: runRows, error: queuedErr } = await admin
+          .from("task_runs")
+          .select("id, agent_key, status, payload, created_at")
+          .eq("workspace_id", workspaceId)
+          .contains("payload", { briefId })
+          .order("created_at", { ascending: true })
+          .limit(20)
+        if (queuedErr) throw new Error(`task_runs: ${queuedErr.message}`)
+
+        const rows = (runRows ?? []) as unknown as RawRow[]
+        const statusById = new Map<string, string>(rows.map((row) => [row.id as string, row.status as string]))
+        const ready = rows.filter((row) => {
+          const id = row.id as string
+          return row.status === "queued" && !attempted.has(id) && dependenciesMet((row.payload as Record<string, unknown>) ?? null, statusById)
+        })
+        if (ready.length === 0) break
+
+        const batch = ready.slice(0, MAX_RUNS - outcomes.length)
+        for (const row of batch) attempted.add(row.id as string)
+
+        const results = await Promise.all(
+          batch.map(async (row): Promise<{ runId: string; agentKey: string; outcome: string } | null> => {
+            const runId = row.id as string
+            const agentKey = row.agent_key as string
+            try {
+              const outcome = await executeQueuedRunById(admin, runId)
+              if (outcome === "not_found" || outcome === "not_queued_cloud" || outcome === "already_claimed") return null
+              return { runId, agentKey, outcome }
+            } catch (err) {
+              const message = err instanceof Error ? err.message : "worker error"
+              return { runId, agentKey, outcome: `error:${message.slice(0, 200)}` }
+            }
+          }),
+        )
+        for (const result of results) if (result) outcomes.push(result)
+      }
 
       await runAndPersistChiefSynthesis({
         admin,

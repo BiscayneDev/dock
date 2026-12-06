@@ -1,12 +1,15 @@
 /**
- * Project briefs and the work ledger (central thread spec, v1). Pure functions only: no I/O and no
- * imports, so the node tests can load this file directly (see test/briefs.test.mjs).
+ * Project briefs and the work ledger (central thread spec, v1). Pure functions only: no I/O, so the
+ * node tests can load this file directly (see test/briefs.test.mjs). The one import is another pure
+ * module (swarm-dag) used to validate assignment dependencies.
  *
  * Rules enforced here:
  *  - Only an approved brief can create a run. Chat text, @mentions and model output never spawn work.
  *  - The chief of staff proposes work by emitting a fenced ```brief JSON block. The server validates it.
  *  - Every brief has a hard budget cap; the run inherits it.
  */
+
+import { topoWaves } from "./swarm-dag.ts"
 
 export const BRIEF_STATES = ["proposed", "approved", "running", "succeeded", "failed", "cancelled"] as const
 export type BriefState = (typeof BRIEF_STATES)[number]
@@ -29,6 +32,7 @@ export const BRIEF_DELIVERABLES_MAX = 8
 export const BRIEF_DELIVERABLE_MAX = 200
 export const DEFAULT_BRIEF_BUDGET_CENTS = 100
 const AGENT_KEY = /^[a-z0-9_-]{1,64}$/
+const STEP_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 /** One subagent's share of a task: who does it and the self-contained prompt it receives. */
 export interface Assignment {
@@ -37,6 +41,10 @@ export interface Assignment {
   prompt: string
   /** Skill names the chief expects this subagent to use. Free text, capped; resolved against the skill library later. */
   skills: string[]
+  /** Stable step id within the brief. Generated as s1..sn when omitted. */
+  id?: string
+  /** Step ids that must succeed before this assignment may run. */
+  dependsOn?: string[]
 }
 
 export const MAX_SKILLS_PER_ASSIGNMENT = 8
@@ -118,11 +126,37 @@ function parseAssignments(raw: unknown): Assignment[] | string {
       if (typeof a.agent !== "string" || !AGENT_KEY.test(a.agent)) return "assignment agent is not a valid key"
       agentKey = a.agent
     }
+    let id: string | undefined
+    if (a.id !== undefined && a.id !== null) {
+      if (typeof a.id !== "string" || !STEP_ID.test(a.id.trim())) return "assignment id is not a valid step id"
+      id = a.id.trim()
+    }
+    let dependsOn: string[] | undefined
+    if (a.dependsOn !== undefined && a.dependsOn !== null) {
+      if (!Array.isArray(a.dependsOn)) return "assignment dependsOn must be a list of step ids"
+      const deps: string[] = []
+      for (const dep of a.dependsOn) {
+        if (typeof dep !== "string" || !STEP_ID.test(dep.trim())) return "assignment dependsOn must be a list of step ids"
+        const key = dep.trim()
+        if (!deps.includes(key)) deps.push(key)
+      }
+      if (deps.length > MAX_ASSIGNMENTS) return "an assignment has too many dependencies"
+      dependsOn = deps
+    }
     const skills = Array.isArray(a.skills)
       ? a.skills.filter((x): x is string => typeof x === "string").map((x) => x.trim().slice(0, 80)).filter(Boolean).slice(0, MAX_SKILLS_PER_ASSIGNMENT)
       : []
-    out.push({ agentKey, prompt, skills })
+    const assignment: Assignment = { agentKey, prompt, skills }
+    if (id) assignment.id = id
+    if (dependsOn && dependsOn.length > 0) assignment.dependsOn = dependsOn
+    out.push(assignment)
   }
+
+  // Fail closed: unknown dependency ids and cycles reject the whole brief.
+  const dag = topoWaves(
+    out.map((a) => ({ id: a.id, agentKey: a.agentKey ?? "", dependsOn: a.dependsOn })),
+  )
+  if (dag.errors.length > 0) return dag.errors[0]
   return out
 }
 

@@ -56,3 +56,19 @@ test("word boundaries: 'prefix' is not a fix, 'shipping' is not a build", () => 
 test("every archetype has a user-facing label", () => {
   for (const value of Object.values(ARCHETYPE_LABEL)) assert.ok(value.length > 0)
 })
+
+test("waves: scout runs first, the rest run after it", () => {
+  assert.deepEqual(planSwarm("Research competitors and their pricing for AI notetakers").waves, [
+    ["scout"],
+    ["baron"],
+  ])
+  assert.deepEqual(planSwarm("Launch a booking app for independent barbers").waves, [
+    ["scout"],
+    ["builder", "deal-flow", "baron"],
+  ])
+  assert.deepEqual(planSwarm("").waves, [["scout"], ["builder", "deal-flow", "baron"]])
+})
+
+test("waves: no scout means a single parallel wave", () => {
+  assert.deepEqual(planSwarm("Fix the crash in the billing webhook").waves, [["builder"]])
+})

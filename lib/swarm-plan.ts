@@ -17,6 +17,11 @@ export type SwarmArchetype = "fix" | "launch" | "ops" | "growth" | "research" | 
 export interface SwarmPlan {
   archetype: SwarmArchetype
   keys: SwarmSpecialistKey[]
+  /**
+   * Dependency waves. The researcher (scout) runs first; every other specialist receives the
+   * research as upstream context and runs in the second wave.
+   */
+  waves: SwarmSpecialistKey[][]
   /** Short, user-facing reason shown in the brief. */
   rationale: string
 }
@@ -71,7 +76,24 @@ const RULES: ArchetypeRule[] = [
 export const VENTURE_PLAN: SwarmPlan = {
   archetype: "venture",
   keys: ["scout", "builder", "deal-flow", "baron"],
+  waves: [["scout"], ["builder", "deal-flow", "baron"]],
   rationale: "A company-level goal: the full four-specialist venture sweep.",
+}
+
+/** Scout is the research root; the remaining specialists run after it. No scout means one parallel wave. */
+function wavesFor(keys: SwarmSpecialistKey[]): SwarmSpecialistKey[][] {
+  if (!keys.includes("scout")) return [[...keys]]
+  const rest = keys.filter((key) => key !== "scout")
+  return rest.length > 0 ? [["scout"], rest] : [["scout"]]
+}
+
+function clonePlan(plan: SwarmPlan): SwarmPlan {
+  return {
+    archetype: plan.archetype,
+    keys: [...plan.keys],
+    waves: plan.waves.map((wave) => [...wave]),
+    rationale: plan.rationale,
+  }
 }
 
 export const ARCHETYPE_LABEL: Record<SwarmArchetype, string> = {
@@ -96,13 +118,14 @@ function keywordHits(text: string, keywords: string[]): number {
 /** Deterministic plan for a goal. Never returns zero specialists. */
 export function planSwarm(goal: string): SwarmPlan {
   const text = typeof goal === "string" ? goal.trim().replace(/\s+/g, " ") : ""
-  if (!text) return { ...VENTURE_PLAN, keys: [...VENTURE_PLAN.keys] }
+  if (!text) return clonePlan(VENTURE_PLAN)
 
   let best: { rule: ArchetypeRule; score: number } | null = null
   for (const rule of RULES) {
     const score = keywordHits(text, rule.keywords)
     if (score > 0 && (!best || score > best.score)) best = { rule, score }
   }
-  if (!best) return { ...VENTURE_PLAN, keys: [...VENTURE_PLAN.keys] }
-  return { archetype: best.rule.archetype, keys: [...best.rule.keys], rationale: best.rule.rationale }
+  if (!best) return clonePlan(VENTURE_PLAN)
+  const keys = [...best.rule.keys]
+  return { archetype: best.rule.archetype, keys, waves: wavesFor(keys), rationale: best.rule.rationale }
 }

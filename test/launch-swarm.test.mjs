@@ -67,6 +67,23 @@ test("composeLaunchSwarmBrief: a bugfix gets one builder, not a growth plan", ()
   assert.match(brief.assignments[0].prompt, /Fix the crash/)
 })
 
+test("composeLaunchSwarmBrief: stable step ids and scout-first dependencies", () => {
+  const brief = composeLaunchSwarmBrief({ goal: "Launch a booking app for independent barbers" })
+  assert.ok(brief)
+  assert.deepEqual(brief.assignments.map((a) => a.id), ["s1", "s2", "s3", "s4"])
+  assert.deepEqual(brief.assignments.map((a) => a.dependsOn ?? []), [[], ["s1"], ["s1"], ["s1"]])
+
+  const research = composeLaunchSwarmBrief({ goal: "Research competitors and their pricing for AI notetakers" })
+  assert.ok(research)
+  assert.deepEqual(research.assignments.map((a) => a.agentKey), ["scout", "baron"])
+  assert.deepEqual(research.assignments.map((a) => a.dependsOn ?? []), [[], ["s1"]])
+
+  const fix = composeLaunchSwarmBrief({ goal: "Fix the crash in the billing webhook" })
+  assert.ok(fix)
+  assert.deepEqual(fix.assignments.map((a) => a.id), ["s1"])
+  assert.deepEqual(fix.assignments[0].dependsOn ?? [], [])
+})
+
 test("composeLaunchSwarmBrief: clamps goal to 280 chars and budgetCents to 4..2000", () => {
   const longGoal = "Ship ".repeat(80)
   const low = composeLaunchSwarmBrief({ goal: longGoal, budgetCents: 1 })
