@@ -572,6 +572,73 @@ create policy workspace_revenue_events_select_member on public.workspace_revenue
   for select to authenticated
   using (public.is_workspace_member(workspace_id));
 
+-- ---------------------------------------------------------------------------
+-- 8. Child tables and the workspace row itself
+--    These have no workspace_id column, so they are scoped through their parent.
+-- ---------------------------------------------------------------------------
+
+-- workspaces: any member may read the workspace; owner/admin may update it.
+drop policy if exists workspaces_select_owner on public.workspaces;
+drop policy if exists workspaces_select_member on public.workspaces;
+create policy workspaces_select_member on public.workspaces
+  for select to authenticated
+  using (public.is_workspace_member(id));
+
+drop policy if exists workspaces_update_owner on public.workspaces;
+drop policy if exists workspaces_update_admin on public.workspaces;
+create policy workspaces_update_admin on public.workspaces
+  for update to authenticated
+  using (public.workspace_role(id) in ('owner', 'admin'))
+  with check (public.workspace_role(id) in ('owner', 'admin'));
+
+-- task_run_events: run telemetry follows the run's workspace, not the run's owner.
+drop policy if exists task_run_events_select_owner on public.task_run_events;
+drop policy if exists task_run_events_select_member on public.task_run_events;
+create policy task_run_events_select_member on public.task_run_events
+  for select to authenticated
+  using (
+    run_id in (
+      select r.id from public.task_runs r
+       where public.is_workspace_member(r.workspace_id)
+    )
+  );
+
+-- messages: conversation threads follow the conversation's workspace.
+drop policy if exists messages_all_owner on public.messages;
+drop policy if exists messages_select_member on public.messages;
+drop policy if exists messages_insert_member on public.messages;
+drop policy if exists messages_update_member on public.messages;
+create policy messages_select_member on public.messages
+  for select to authenticated
+  using (
+    conversation_id in (
+      select c.id from public.conversations c
+       where public.is_workspace_member(c.workspace_id)
+    )
+  );
+create policy messages_insert_member on public.messages
+  for insert to authenticated
+  with check (
+    conversation_id in (
+      select c.id from public.conversations c
+       where public.is_workspace_member(c.workspace_id)
+    )
+  );
+create policy messages_update_member on public.messages
+  for update to authenticated
+  using (
+    conversation_id in (
+      select c.id from public.conversations c
+       where public.is_workspace_member(c.workspace_id)
+    )
+  )
+  with check (
+    conversation_id in (
+      select c.id from public.conversations c
+       where public.is_workspace_member(c.workspace_id)
+    )
+  );
+
 commit;
 
 notify pgrst, 'reload schema';
