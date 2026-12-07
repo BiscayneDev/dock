@@ -201,6 +201,21 @@ export const MCP_TOOLS: ToolDefinition[] = [
     },
     scope: "file_run",
   },
+  {
+    name: "dock_ingest_email",
+    description:
+      "Pull recent Gmail messages into workspace Knowledge as OKF domain documents (deduped). " +
+      "Requires the workspace Google connection and the file_run scope.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Gmail search query (default: in:inbox newer_than:7d)" },
+        max: { type: "number", description: "1-10, default 10" },
+      },
+      additionalProperties: false,
+    },
+    scope: "file_run",
+  },
 ]
 
 export function toolsFor(scopes: readonly string[]): Array<Omit<ToolDefinition, "scope">> {

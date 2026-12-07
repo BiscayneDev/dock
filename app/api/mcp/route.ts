@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
 import { enqueueRun } from "@/lib/queue"
+import { ingestEmailToKnowledge } from "@/lib/email-ingest-server"
 import { chiefKey, createBriefs, loadRoster } from "@/lib/briefs-store"
 import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
 import { readStoredCrossModelCritique } from "@/lib/critic-gate"
@@ -390,6 +391,16 @@ async function callTool(
         specialists: proposal.assignments.map((a) => a.agentKey),
         note: "Staged in state 'proposed' ($0.00 spent). Runs start only after human approval in Dock /work or /inbox.",
       }
+    }
+
+    case "dock_ingest_email": {
+      const query = readString(args, "query")
+      const max = clampLimit(args.max, 10, 10)
+      const ownerId = token.createdBy ?? (await workspaceOwner(admin, workspaceId))
+      if (!ownerId) throw new Error("Workspace has no owner to attribute ingested knowledge to")
+      const result = await ingestEmailToKnowledge({ admin, workspaceId, ownerId, query, max })
+      if (!result.ok) throw new Error(result.error ?? "Email ingest failed")
+      return { query: result.query, ingested: result.ingested, skipped: result.skipped }
     }
 
     default:

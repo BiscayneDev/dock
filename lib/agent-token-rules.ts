@@ -48,7 +48,7 @@ export function allowedToolNames(scopes: readonly string[]): string[] {
     "dock_export_workspace",
   ]
   if (hasScope(scopes, "file_run")) {
-    names.push("dock_file_run", "dock_stage_brief")
+    names.push("dock_file_run", "dock_stage_brief", "dock_ingest_email")
   }
   return names
 }
