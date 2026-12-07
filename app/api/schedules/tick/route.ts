@@ -7,7 +7,6 @@ import { calculateNextRun, dueSchedules, scheduleFeedId, type AgentSchedule } fr
 import { adminClient } from "@/lib/tenancy"
 import { enqueueRun } from "@/lib/queue"
 import { resolveModelRef } from "@/lib/inference"
-import { resolveAgentExplore } from "@/lib/agent-flags"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 import { getWatermark, setWatermark } from "@/lib/watermark-store"
 import { nextWatermark, shouldProcess, NO_WATERMARK, type Watermark } from "@/lib/watermarks"
@@ -100,7 +99,7 @@ export async function POST(request: Request) {
         prompt: schedule.prompt,
         model,
         budgetCents: DEFAULT_BUDGET_CENTS,
-        explore: await resolveAgentExplore(agentKey),
+        mode: "build",
       })
 
       // Mark the run so the intel feed can badge it as scheduled, and attach

@@ -9,6 +9,61 @@
   font-family: var(--font-geist-sans, system-ui), -apple-system, sans-serif;
 }
 
+.agentBanner {
+  width: 100%;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #0e0e10;
+}
+
+.agentBannerInner {
+  max-width: 1160px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 8px 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  font-size: 12.5px;
+  color: #a1a1a8;
+}
+
+.agentBannerLabel {
+  font-family: var(--font-geist-mono, ui-monospace), monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: #ededef;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
+.agentBannerCopy {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.agentBannerCode {
+  font-family: var(--font-geist-mono, ui-monospace), monospace;
+  font-size: 11.5px;
+  color: #ededef;
+}
+
+.agentBannerLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  font-family: var(--font-geist-mono, ui-monospace), monospace;
+  font-size: 12px;
+  color: #ededef;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.agentBannerLink:hover {
+  color: #ffffff;
+}
+
 .nav {
   display: flex;
   align-items: center;
@@ -641,6 +696,7 @@
 }
 
 @media (max-width: 768px) {
+  .agentBannerLink,
   .navLink,
   .ctaGhost,
   .scenarioTab,

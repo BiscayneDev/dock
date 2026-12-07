@@ -129,6 +129,11 @@ export interface WorkerToolsContext {
     checkoutBaseUrl: string | null
   } | null
   stageCommerceProposal?: StageCommerceProposalCaller
+  googleEnabled?: boolean
+  googleRuntime?: {
+    listCalendarEvents: (opts?: { daysAhead?: number; maxResults?: number }) => Promise<unknown>
+    searchGmail: (opts?: { query?: string; maxResults?: number }) => Promise<unknown>
+  } | null
 }
 
 async function readResponseBounded(res: Response, maxBytes = MAX_FETCH_BYTES): Promise<string> {
@@ -1586,6 +1591,64 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         },
       })
     }
+  }
+
+  if (ctx.googleEnabled && ctx.googleRuntime) {
+    const googleRt = ctx.googleRuntime
+    candidates.google_calendar_events = tool({
+      description:
+        "List upcoming events on the creator's connected Google Calendar for the next N days (default 7).",
+      inputSchema: jsonSchema<{ daysAhead?: number; maxResults?: number }>({
+        type: "object",
+        properties: {
+          daysAhead: { type: "number", description: "Number of days ahead (1-30, default 7)." },
+          maxResults: { type: "number", description: "Max events to return (1-20, default 10)." },
+        },
+        additionalProperties: false,
+      }),
+      execute: async ({ daysAhead, maxResults }) => {
+        if (!isToolAllowed("google_calendar_events")) {
+          return { ok: false, error: "Tool google_calendar_events is not permitted in this run mode." }
+        }
+        try {
+          return await googleRt.listCalendarEvents({ daysAhead, maxResults })
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Could not read Google Calendar",
+          }
+        }
+      },
+    })
+
+    candidates.gmail_search = tool({
+      description:
+        "Search or list recent messages from the creator's connected Gmail inbox (metadata + snippet).",
+      inputSchema: jsonSchema<{ query?: string; maxResults?: number }>({
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Optional Gmail search query (e.g. 'is:unread', 'subject:invoice').",
+          },
+          maxResults: { type: "number", description: "Max messages (1-10, default 5)." },
+        },
+        additionalProperties: false,
+      }),
+      execute: async ({ query, maxResults }) => {
+        if (!isToolAllowed("gmail_search")) {
+          return { ok: false, error: "Tool gmail_search is not permitted in this run mode." }
+        }
+        try {
+          return await googleRt.searchGmail({ query, maxResults })
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Could not search Gmail",
+          }
+        }
+      },
+    })
   }
 
   const permitted: ToolSet = {}

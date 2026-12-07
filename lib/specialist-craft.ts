@@ -301,6 +301,9 @@ export function buildSpecialistSystemBlock(input: {
   }
 
   parts.push(SPECIALIST_CHARTERS[archetype])
+  parts.push(
+    "PERMISSION MODEL — CREATOR INHERITANCE: You act with the workspace permissions and connected integrations of the user who spawned you — there are no per-specialist tool restrictions. External mutations that spend funds, open GitHub PRs/issues, publish x402 endpoints, or change payout wallets still pass through Dock's budget and Inbox confirmation gates.",
+  )
 
   const selectedLessons = selectRelevantCraftLessons(
     input.lessons ?? [],

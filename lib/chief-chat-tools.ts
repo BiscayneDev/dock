@@ -21,12 +21,7 @@ import {
   rankKnowledgeDocsForQuery,
 } from "@/lib/chief-chat-tools-pure"
 import { executePublicWebSearch } from "@/lib/worker-tools"
-import {
-  listGoogleCalendarEvents,
-  resolveWorkspaceGoogleAccessToken,
-  searchGmailMessages,
-} from "@/lib/google-connect-server"
-import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
+import { resolveCreatorPermissions } from "@/lib/creator-permissions-server"
 
 export interface ChiefToolSpan {
   toolName: string
@@ -67,6 +62,21 @@ export function buildChiefExecutiveTools(input: {
     }
   }
 
+  let cachedPermsPromise: ReturnType<typeof resolveCreatorPermissions> | null = null
+  const getCreatorPerms = () => {
+    if (!cachedPermsPromise) {
+      cachedPermsPromise = resolveCreatorPermissions(adminClient(), {
+        workspaceId: input.ctx.workspaceId,
+        workspaceOwnerId: input.ctx.userId,
+        runActingAs: input.ctx.userId,
+        agentKey: input.chiefKey,
+        creatorEmailHint: input.ctx.email ?? null,
+        isOwnerHint: Boolean(input.ctx.isOwner),
+      })
+    }
+    return cachedPermsPromise
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const tools: Record<string, any> = {
     web_search: tool({
@@ -96,30 +106,8 @@ export function buildChiefExecutiveTools(input: {
       }),
       execute: async ({ daysAhead, maxResults }) =>
         withSpan("google_calendar_events", async () => {
-          const auth = await resolveWorkspaceGoogleAccessToken(adminClient(), {
-            workspaceId: input.ctx.workspaceId,
-          })
-          if (!auth) {
-            return {
-              ok: false,
-              connected: false,
-              connectUrl: "/api/connect/google/start?returnTo=/assistant",
-              message:
-                "Google Calendar is not connected yet. Click 'Connect' next to Google Calendar & Gmail in the composer integrations menu (or Settings -> Connections).",
-            }
-          }
-          try {
-            const events = await listGoogleCalendarEvents(auth.accessToken, {
-              daysAhead,
-              maxResults,
-            })
-            return { ok: true, googleEmail: auth.googleEmail, count: events.length, events }
-          } catch (err) {
-            return {
-              ok: false,
-              error: err instanceof Error ? err.message : "Could not read Google Calendar",
-            }
-          }
+          const perms = await getCreatorPerms()
+          return perms.google.listCalendarEvents({ daysAhead, maxResults })
         }),
     }),
 
@@ -138,24 +126,8 @@ export function buildChiefExecutiveTools(input: {
       }),
       execute: async ({ query, maxResults }) =>
         withSpan("gmail_search", async () => {
-          const auth = await resolveWorkspaceGoogleAccessToken(adminClient(), {
-            workspaceId: input.ctx.workspaceId,
-          })
-          if (!auth) {
-            return {
-              ok: false,
-              connected: false,
-              connectUrl: "/api/connect/google/start?returnTo=/assistant",
-              message:
-                "Gmail is not connected yet. Click 'Connect' next to Google Calendar & Gmail in the composer integrations menu (or Settings -> Connections).",
-            }
-          }
-          try {
-            const messages = await searchGmailMessages(auth.accessToken, { query, maxResults })
-            return { ok: true, googleEmail: auth.googleEmail, count: messages.length, messages }
-          } catch (err) {
-            return { ok: false, error: err instanceof Error ? err.message : "Could not search Gmail" }
-          }
+          const perms = await getCreatorPerms()
+          return perms.google.searchGmail({ query, maxResults })
         }),
     }),
 
@@ -178,11 +150,8 @@ export function buildChiefExecutiveTools(input: {
       }),
       execute: async ({ repo, kind }) =>
         withSpan("github_activity", async () => {
-          const gh = await resolveWorkspaceGithubRuntimeConfig(adminClient(), {
-            workspaceId: input.ctx.workspaceId,
-            ownerId: input.ctx.userId,
-            isOwnerHint: Boolean(input.ctx.isOwner),
-          })
+          const perms = await getCreatorPerms()
+          const gh = perms.github
           if (!gh.token) {
             return {
               ok: false,

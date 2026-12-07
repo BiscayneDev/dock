@@ -90,7 +90,7 @@ async function insertSeedRowsSafely(
 }
 
 async function requireAuthedWorkspace(): Promise<
-  | { ok: true; supabase: SupabaseClient; workspaceId: string }
+  | { ok: true; supabase: SupabaseClient; workspaceId: string; userId: string }
   | { ok: false; response: NextResponse }
 > {
   const supabase = await sessionClient()
@@ -102,7 +102,7 @@ async function requireAuthedWorkspace(): Promise<
     }
   }
   const ws = await ensureWorkspace(supabase, user)
-  return { ok: true, supabase, workspaceId: ws.id }
+  return { ok: true, supabase, workspaceId: ws.id, userId: user.id }
 }
 
 // ── File fallback helpers (used ONLY when Supabase env vars are absent) ──────
@@ -339,6 +339,7 @@ export async function POST(request: Request) {
     const config: Record<string, unknown> = {
       tags: validated.value.tags,
       monogram,
+      createdBy: auth.userId,
     }
     if (validated.value.budget !== undefined) {
       config.budget = validated.value.budget

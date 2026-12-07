@@ -1,9 +1,15 @@
-import { createHash } from "crypto"
 import { NextResponse } from "next/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
 import { enqueueRun } from "@/lib/queue"
-import { hasScope, isAgentTokenFormat, normalizeScopes } from "@/lib/agent-token-rules"
+import { resolveModelRef } from "@/lib/inference"
+import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
+import { hasScope } from "@/lib/agent-token-rules"
+import {
+  authenticateWorkspaceAgentToken,
+  type AuthenticatedAgentToken,
+} from "@/lib/agent-token-auth"
+import { resolveCreatorUserId } from "@/lib/creator-permissions"
 import {
   clampLimit,
   findTool,
@@ -27,51 +33,15 @@ export const dynamic = "force-dynamic"
 /**
  * MCP endpoint. One POST per JSON-RPC message, no session, no SSE.
  * Auth: `Authorization: Bearer dock_…` (or `x-dock-agent-token`), a workspace-scoped
- * token minted in Dock Settings. Every call is reads the workspace it was minted for;
- * nothing here accepts a workspace id from the client.
+ * token minted via `/api/agents/signup` or Dock Settings (`/api/agent-tokens`).
+ * Every call reads and writes strictly within the workspace the token was minted for.
  */
-
-interface TokenRow {
-  id: string
-  workspace_id: string
-  label: string | null
-  scopes: string[] | null
-  created_by: string | null
-}
 
 function json(body: string, status = 200) {
   return new NextResponse(body, {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   })
-}
-
-function readToken(request: Request): string {
-  const authorization = request.headers.get("authorization") ?? ""
-  const bearer = authorization.toLowerCase().startsWith("bearer ") ? authorization.slice(7).trim() : ""
-  return bearer || (request.headers.get("x-dock-agent-token") ?? "").trim()
-}
-
-async function authenticate(request: Request): Promise<TokenRow | null> {
-  const token = readToken(request)
-  if (!isAgentTokenFormat(token)) return null
-  const digest = createHash("sha256").update(token, "utf8").digest("hex")
-  const admin = adminClient()
-  const { data } = await admin
-    .from("workspace_agent_tokens")
-    .select("id, workspace_id, label, scopes, created_by")
-    .eq("token_hash", digest)
-    .is("revoked_at", null)
-    .maybeSingle()
-  if (!data) return null
-  const row = data as TokenRow
-  const tokenId = row.id
-  void admin
-    .from("workspace_agent_tokens")
-    .update({ last_used_at: new Date().toISOString() })
-    .eq("id", tokenId)
-    .then(() => undefined)
-  return { ...row, scopes: normalizeScopes(row.scopes) }
 }
 
 async function workspaceOwner(admin: SupabaseClient, workspaceId: string): Promise<string | null> {
@@ -82,10 +52,10 @@ async function workspaceOwner(admin: SupabaseClient, workspaceId: string): Promi
 async function callTool(
   toolName: string,
   args: Record<string, unknown>,
-  token: TokenRow,
+  token: AuthenticatedAgentToken,
 ): Promise<unknown> {
   const admin = adminClient()
-  const workspaceId = token.workspace_id
+  const workspaceId = token.workspaceId
   const scopes = token.scopes ?? ["read"]
   const definition = findTool(toolName)
   if (!definition) throw new Error(`Unknown tool: ${toolName}`)
@@ -183,17 +153,33 @@ async function callTool(
     case "dock_list_agents": {
       const { data, error } = await admin
         .from("agents")
-        .select("id, kind, display_name, role, runtime_agent")
+        .select("id, kind, display_name, role, runtime_agent, config")
         .eq("workspace_id", workspaceId)
         .order("kind", { ascending: true })
       if (error) throw new Error(error.message)
-      return { agents: data ?? [] }
+      const agents = (data ?? []).map((row) => {
+        const cfg =
+          row.config && typeof row.config === "object" && !Array.isArray(row.config)
+            ? (row.config as Record<string, unknown>)
+            : {}
+        return {
+          id: row.id,
+          kind: row.kind,
+          display_name: row.display_name,
+          role: row.role,
+          runtime_agent: row.runtime_agent,
+          externalAgent: Boolean(cfg.externalAgent),
+          client: typeof cfg.client === "string" ? cfg.client : null,
+          isCaller: Boolean(token.agent && token.agent.id === row.id),
+        }
+      })
+      return { agents }
     }
 
     case "dock_file_run": {
-      const agentKey = readString(args, "agentKey").slice(0, 64)
+      const requestedKey = readString(args, "agentKey").slice(0, 64)
+      const fallbackKey = token.agent?.runtimeKey ?? ""
       const prompt = readString(args, "prompt")
-      if (!agentKey) throw new Error("agentKey is required")
       if (prompt.length < 5) throw new Error("prompt must be at least 5 characters")
       if (prompt.length > 2000) throw new Error("prompt must be at most 2000 characters")
       const modeInput = readString(args, "mode") || "plan"
@@ -202,33 +188,71 @@ async function callTool(
       const briefId = readString(args, "briefId") || null
       if (briefId && !isUuid(briefId)) throw new Error("briefId must be a uuid")
 
-      const { data: agent } = await admin
+      const targetKey = requestedKey || fallbackKey
+      let agentQuery = admin
         .from("agents")
-        .select("id, agent_key, runtime_agent")
+        .select("id, runtime_agent, config")
         .eq("workspace_id", workspaceId)
-        .eq("runtime_agent", agentKey)
-        .maybeSingle()
-      if (!agent) throw new Error(`No agent with runtime key "${agentKey}" in this workspace`)
 
-      const ownerId = token.created_by ?? (await workspaceOwner(admin, workspaceId))
-      if (!ownerId) throw new Error("Workspace has no owner to attribute the run to")
+      if (targetKey) {
+        agentQuery = agentQuery.eq("runtime_agent", targetKey)
+      } else {
+        agentQuery = agentQuery.eq("kind", "chief_of_staff")
+      }
+
+      const { data: agent } = await agentQuery.maybeSingle()
+      if (!agent) {
+        throw new Error(
+          targetKey
+            ? `No agent with runtime key "${targetKey}" in this workspace`
+            : "No Chief of Staff configured in this workspace",
+        )
+      }
+
+      const wsOwner = await workspaceOwner(admin, workspaceId)
+      if (!wsOwner) throw new Error("Workspace has no owner to attribute the run to")
+      const agentCfg =
+        agent.config && typeof agent.config === "object" && !Array.isArray(agent.config)
+          ? (agent.config as Record<string, unknown>)
+          : null
+      const creatorId = resolveCreatorUserId({
+        agentCreatedBy: typeof agentCfg?.createdBy === "string" ? agentCfg.createdBy : null,
+        tokenCreatedBy: token.createdBy,
+        workspaceOwnerId: wsOwner,
+      })
+      const resolvedAgentKey = String(agent.runtime_agent)
+
+      const shipyardReady = Boolean(
+        process.env.SHIPYARD_INFERENCE_URL ||
+          process.env.SHIPYARD_INFERENCE_API_KEY ||
+          process.env.SHIPYARD_ROUTE_KEY ||
+          process.env.SHIPYARD_CONNECT_ENC_KEY,
+      )
+      const resolvedModel =
+        resolveModelRef(resolvedAgentKey) ?? (shipyardReady ? SHIPYARD_AUTO_MODEL : null)
 
       const run = await enqueueRun(admin, {
         workspaceId,
-        ownerId,
+        ownerId: creatorId,
         projectId: null,
         agentId: (agent.id as string | null) ?? null,
-        agentKey: (agent.agent_key as string | null) ?? agentKey,
+        agentKey: resolvedAgentKey,
         target: "cloud",
         prompt,
-        model: null,
+        model: resolvedModel,
         budgetCents,
         briefId,
         mode,
         actorKind: "agent_token",
         actorRef: token.id,
       })
-      return { runId: run.id, status: run.status, agentKey, mode, budgetCents }
+      return {
+        runId: run.id,
+        status: run.status,
+        agentKey: resolvedAgentKey,
+        mode,
+        budgetCents,
+      }
     }
 
     default:
@@ -237,7 +261,7 @@ async function callTool(
 }
 
 export async function POST(request: Request) {
-  const token = await authenticate(request)
+  const token = await authenticateWorkspaceAgentToken(request)
   if (!token) {
     return new NextResponse(JSON.stringify({ error: "unauthorized" }), {
       status: 401,

@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { enqueueRun, type TaskRun } from "@/lib/queue"
 import { topoWaves } from "@/lib/swarm-dag"
-import { resolveAgentExplore } from "@/lib/agent-flags"
 import { resolveModelRef } from "@/lib/inference"
 import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
 import {
@@ -394,7 +393,6 @@ export async function approveBrief(
         budgetCents: share,
         briefId: current.id,
         mode: "build",
-        explore: await resolveAgentExplore(agentKey),
       })
       const dependsOnStepIds = (stepAssignments[node.index].dependsOn ?? []).filter((id) => runIdByStepId.has(id))
       const dependsOnRunIds = dependsOnStepIds.map((id) => runIdByStepId.get(id) as string)

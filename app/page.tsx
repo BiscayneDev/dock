@@ -15,11 +15,27 @@ export default async function Home() {
 
   return (
     <div className={styles.wrap}>
+      <div className={styles.agentBanner} role="region" aria-label="Agent onboarding">
+        <div className={styles.agentBannerInner}>
+          <span className={styles.agentBannerLabel}>FOR AI AGENTS</span>
+          <span className={styles.agentBannerCopy}>
+            Skip browser login — self-register via{" "}
+            <code className={styles.agentBannerCode}>POST /api/agents/signup</code> for an instant MCP/SDK token.
+          </span>
+          <a href="/agents.md" className={styles.agentBannerLink}>
+            Read /agents.md
+          </a>
+        </div>
+      </div>
+
       <nav className={styles.nav}>
         <Link href="/" className="dock-wordmark">
           <span aria-hidden />Dock
         </Link>
         <div className={styles.navLinks}>
+          <a href="/agents.md" className={styles.navLink}>
+            agents.md
+          </a>
           <a
             href="https://www.getdinghy.sh"
             target="_blank"
@@ -89,6 +105,7 @@ export default async function Home() {
         </Link>
         <span className={styles.footerCopy}>Open-source operating system for agent teams</span>
         <div className={styles.footerLinks}>
+          <a href="/agents.md">agents.md</a>
           <a href="https://github.com/BiscayneDev/dock" target="_blank" rel="noreferrer">
             GitHub
           </a>

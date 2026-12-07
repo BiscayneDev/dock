@@ -75,7 +75,7 @@ export async function POST(request: Request, context: Context) {
       if (error) throw new Error(`payload patch: ${error.message}`);
     },
     recordEvent: (runId, kind, data) => addEvent(admin, runId, kind, data),
-    resolveExplore: (agentKey) => resolveAgentExplore(agentKey),
+    resolveExplore: async () => false,
     now: () => new Date(),
     newCorrelationId: () => `corr_${randomUUID()}`,
   };

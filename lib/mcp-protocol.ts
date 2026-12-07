@@ -148,17 +148,20 @@ export const MCP_TOOLS: ToolDefinition[] = [
     name: "dock_file_run",
     description:
       "File a budgeted run for an agent. Queued, audited and approval-gated like any other Dock run. " +
-      "Requires the file_run scope.",
+      "If agentKey is omitted, defaults to your own registered agent identity (or workspace Chief of Staff). Requires the file_run scope.",
     inputSchema: {
       type: "object",
       properties: {
-        agentKey: { type: "string", description: "Runtime key from dock_list_agents, e.g. scout" },
+        agentKey: {
+          type: "string",
+          description: "Optional runtime key from dock_list_agents (defaults to your own registered agent key).",
+        },
         prompt: { type: "string", description: "What the agent should do. Be specific." },
         mode: { type: "string", description: "plan | build | explore (default plan)" },
         budgetCents: { type: "number", description: "1-5000, default 100" },
         briefId: { type: "string", description: "Optional brief this run belongs to" },
       },
-      required: ["agentKey", "prompt"],
+      required: ["prompt"],
       additionalProperties: false,
     },
     scope: "file_run",

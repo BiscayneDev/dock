@@ -12,7 +12,8 @@ import {
   type RouteMessage,
 } from "@/lib/route-preview"
 import { previewTargetFromRun } from "@/lib/preview-guard"
-import { inferenceOrigin, resolveRuntimeShipyardKey, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { inferenceOrigin, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { resolveCreatorPermissions } from "@/lib/creator-permissions-server"
 import { loadSpecialistPromptInjection } from "@/lib/specialist-craft-server"
 import { buildChiefPrompt, loadProfile, loadRules, loadVentureProfile } from "@/lib/onboarding-server"
 import {
@@ -50,12 +51,7 @@ import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
 import { stageGithubProposalDecision } from "@/lib/github-proposals-server"
-import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
-import {
-  loadActiveCommerceRow,
-  stageCommerceProposalDecision,
-} from "@/lib/commerce-rail-server"
-import { deriveWorkspaceCommerceSlug } from "@/lib/commerce-rail"
+import { stageCommerceProposalDecision } from "@/lib/commerce-rail-server"
 import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
 import { CHIEF_EXECUTIVE_TOOLS_PROMPT } from "@/lib/chief-chat-tools-pure"
 import type { RunStatus, RunTarget } from "@/lib/task-runs"
@@ -336,14 +332,20 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   const remaining = opts.deadlineMs - Date.now()
   if (remaining < 20_000) return "deferred"
 
-  // 4. Model call through the inference layer, metered from the gateway's cost telemetry.
+  // 4. Central creator-permission inheritance: resolve the spawning user's permissions and
+  // connected workspace integrations ONCE so every specialist acts with its creator's exact envelope.
+  const creatorPerms = await resolveCreatorPermissions(admin, {
+    workspaceId: run.workspaceId,
+    workspaceOwnerId: run.ownerId,
+    runActingAs: run.actingAs,
+    agentKey: run.agentKey,
+  })
+
+  // 5. Model call through the inference layer, metered from the gateway's cost telemetry.
   const capture = createShipyardCapture()
   let model: ResolvedModel | null = run.model ? buildModel(run.model, capture) : resolveModel(run.agentKey, capture)
   if (model?.provider === "shipyard") {
-    const wsKey = await resolveRuntimeShipyardKey(admin, {
-      workspaceId: run.workspaceId,
-      ownerId: run.ownerId,
-    }).catch(() => ({ source: "none" as const }))
+    const wsKey = creatorPerms.shipyard
     if (wsKey.source === "connection" || wsKey.source === "owner_env") {
       const baseURL = (process.env.SHIPYARD_INFERENCE_URL?.trim() || `${inferenceOrigin()}/v1`).replace(/\/+$/, "")
       const shipyard = createOpenAI({
@@ -403,18 +405,12 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   }
   // Plan mode also asks for a machine-readable plan graph the review card can parse.
   const graphInstruction = isPlan ? PLAN_GRAPH_INSTRUCTION : null
-  const [ghRuntime, specialistCraftBlock, commerceRow] = await Promise.all([
-    resolveWorkspaceGithubRuntimeConfig(admin, {
-      workspaceId: run.workspaceId,
-      ownerId: run.ownerId,
-    }),
-    loadSpecialistPromptInjection(admin, {
-      workspaceId: run.workspaceId,
-      agentKey: run.agentKey,
-      isChief: isChiefRun,
-    }),
-    loadActiveCommerceRow(admin, run.workspaceId).catch(() => null),
-  ])
+  const ghRuntime = creatorPerms.github
+  const specialistCraftBlock = await loadSpecialistPromptInjection(admin, {
+    workspaceId: run.workspaceId,
+    agentKey: run.agentKey,
+    isChief: isChiefRun,
+  })
   const systemParts = [
     system,
     specialistCraftBlock,
@@ -434,97 +430,91 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   const midRunBudgetAbort = new AbortController()
   const perStepEstimateCents = Math.max(1, Math.ceil(estimate / MAX_WORKER_STEPS))
 
+  // Central creator permission inheritance: every specialist spawned by `creatorPerms.creatorUserId`
+  // receives the exact same workspace tools & connected integrations for this execution mode —
+  // no Chief-only or per-specialist tool ACLs.
   const tools = buildWorkerTools({
     admin,
     workspaceId: run.workspaceId,
-    ownerId: run.ownerId,
+    ownerId: creatorPerms.creatorUserId,
     runId: run.id,
     agentKey: run.agentKey,
     mode,
     githubEnabled: true,
     githubToken: ghRuntime.token,
-    allowGithubEnvFallback: false,
+    allowGithubEnvFallback: creatorPerms.isInstanceOwner,
     defaultGithubRepo: ghRuntime.defaultRepo,
-    buoyEnabled: true,
+    googleEnabled: true,
+    googleRuntime: creatorPerms.google,
+    buoyEnabled: creatorPerms.buoyEnabled,
     buoyMaxSpendCents: Math.max(0, (run.budgetCents ?? 25) - (run.spentCents ?? 0)),
     commerceEnabled: true,
-    commerceConfig: commerceRow
-      ? {
-          workspaceSlug: commerceRow.workspace_slug,
-          solanaUsdcAddress: commerceRow.solana_usdc_address,
-          baseUsdcAddress: commerceRow.base_usdc_address,
-          checkoutBaseUrl: commerceRow.commerce_checkout_base_url,
-        }
-      : {
-          workspaceSlug: deriveWorkspaceCommerceSlug(run.workspaceId),
-          solanaUsdcAddress: null,
-          baseUsdcAddress: null,
-          checkoutBaseUrl: null,
-        },
+    commerceConfig: {
+      workspaceSlug: creatorPerms.commerce.workspaceSlug,
+      solanaUsdcAddress: creatorPerms.commerce.solanaUsdcAddress,
+      baseUsdcAddress: creatorPerms.commerce.baseUsdcAddress,
+      checkoutBaseUrl: creatorPerms.commerce.checkoutBaseUrl,
+    },
     onDeliverable: (d) => {
       deliverables.push(d)
     },
     callFlagKnowledge: callFlagKnowledgeTool,
     stageGithubProposal: stageGithubProposalDecision,
     stageCommerceProposal: stageCommerceProposalDecision,
-    ...(isChiefRun
-      ? {
-          inspectWorkspace: async ({ admin: db, workspaceId }) => {
-            const [{ data: briefRows }, { count: pendingApprovals }] = await Promise.all([
-              db
-                .from("project_briefs")
-                .select("id, goal, state, budget_cents, output_summary, updated_at")
-                .eq("workspace_id", workspaceId)
-                .order("updated_at", { ascending: false })
-                .limit(8),
-              db
-                .from("decisions")
-                .select("id", { count: "exact", head: true })
-                .eq("workspace_id", workspaceId)
-                .eq("status", "pending"),
-            ])
-            return {
-              ok: true,
-              pendingInboxApprovals: pendingApprovals ?? 0,
-              recentBriefs: ((briefRows ?? []) as Array<Record<string, unknown>>).map((b) => ({
-                id: String(b.id ?? ""),
-                goal: String(b.goal ?? ""),
-                state: String(b.state ?? ""),
-                budgetCents: Number(b.budget_cents ?? 0),
-                outputSummary: String(b.output_summary ?? "").slice(0, 220),
-              })),
-            }
-          },
-          stageSwarmBrief: async ({ admin: db, workspaceId, ownerId, goal, context, budgetCents }) => {
-            const roster = await loadRoster(db, workspaceId).catch(() => [])
-            const proposal = composeLaunchSwarmBrief({
-              goal,
-              story: context,
-              budgetCents,
-              roster: roster.map((r) => ({ key: r.key, displayName: r.displayName, isChief: r.isChief })),
-            })
-            if (!proposal) throw new Error("Could not compose swarm brief")
-            const created = await createBriefs(
-              db,
-              { workspaceId, ownerId },
-              {
-                projectId: run.projectId,
-                conversationId: null,
-                proposals: [proposal],
-                defaultAgentKey: resolvedChiefKey,
-              },
-            )
-            const brief = created[0]
-            if (!brief) throw new Error("Could not persist swarm brief")
-            return {
-              briefId: brief.id,
-              goal: brief.goal,
-              budgetCents: brief.budgetCents,
-              specialists: proposal.assignments.map((a) => a.agentKey),
-            }
-          },
-        }
-      : {}),
+    inspectWorkspace: async ({ admin: db, workspaceId }) => {
+      const [{ data: briefRows }, { count: pendingApprovals }] = await Promise.all([
+        db
+          .from("project_briefs")
+          .select("id, goal, state, budget_cents, output_summary, updated_at")
+          .eq("workspace_id", workspaceId)
+          .order("updated_at", { ascending: false })
+          .limit(8),
+        db
+          .from("decisions")
+          .select("id", { count: "exact", head: true })
+          .eq("workspace_id", workspaceId)
+          .eq("status", "pending"),
+      ])
+      return {
+        ok: true,
+        pendingInboxApprovals: pendingApprovals ?? 0,
+        recentBriefs: ((briefRows ?? []) as Array<Record<string, unknown>>).map((b) => ({
+          id: String(b.id ?? ""),
+          goal: String(b.goal ?? ""),
+          state: String(b.state ?? ""),
+          budgetCents: Number(b.budget_cents ?? 0),
+          outputSummary: String(b.output_summary ?? "").slice(0, 220),
+        })),
+      }
+    },
+    stageSwarmBrief: async ({ admin: db, workspaceId, ownerId, goal, context, budgetCents }) => {
+      const roster = await loadRoster(db, workspaceId).catch(() => [])
+      const proposal = composeLaunchSwarmBrief({
+        goal,
+        story: context,
+        budgetCents,
+        roster: roster.map((r) => ({ key: r.key, displayName: r.displayName, isChief: r.isChief })),
+      })
+      if (!proposal) throw new Error("Could not compose swarm brief")
+      const created = await createBriefs(
+        db,
+        { workspaceId, ownerId },
+        {
+          projectId: run.projectId,
+          conversationId: null,
+          proposals: [proposal],
+          defaultAgentKey: resolvedChiefKey ?? run.agentKey,
+        },
+      )
+      const brief = created[0]
+      if (!brief) throw new Error("Could not persist swarm brief")
+      return {
+        briefId: brief.id,
+        goal: brief.goal,
+        budgetCents: brief.budgetCents,
+        specialists: proposal.assignments.map((a) => a.agentKey),
+      }
+    },
     recordEvent: (kind, data) => addEvent(admin, run.id, kind, data),
   })
   const hasTools = Object.keys(tools).length > 0

@@ -19,7 +19,15 @@ const PUBLIC_PATHS = [
   "/api/connect/shipyard/callback",
   "/api/worker/tick",
 ]
-const PUBLIC_EXACT_PATHS = ["/", "/api/notify", "/api/health", "/api/x402/directory"]
+const PUBLIC_EXACT_PATHS = [
+  "/",
+  "/agents.md",
+  "/llms.txt",
+  "/api/agents/signup",
+  "/api/notify",
+  "/api/health",
+  "/api/x402/directory",
+]
 
 // Signed-in users who are not yet allowed in may still reach these (redeeming an invite).
 const SIGNED_IN_PATHS = ["/api/invites/redeem"]
@@ -38,9 +46,9 @@ const CONNECTOR_BEARER_PATTERNS = [
   /^\/api\/connector\/approvals\/[^/]+\/decision$/,
 ]
 
-// MCP endpoint authenticates per-route with a workspace-scoped `dock_…` agent token
-// (workspace_agent_tokens, minted at /api/agent-tokens). No browser session.
-const AGENT_BEARER_PATTERNS = [/^\/api\/mcp$/]
+// MCP & agent identity endpoints authenticate per-route with a workspace-scoped `dock_…`
+// agent token (workspace_agent_tokens, minted at /api/agents/signup or /api/agent-tokens).
+const AGENT_BEARER_PATTERNS = [/^\/api\/mcp$/, /^\/api\/agents\/me$/]
 
 // Public read-only swarm receipts (/s/<38-char-base64url-token>), hosted Seller-Side x402 USDC
 // product endpoints (/api/x402/<workspaceSlug>/<endpointSlug>), and HMAC-verified MoonPay Commerce

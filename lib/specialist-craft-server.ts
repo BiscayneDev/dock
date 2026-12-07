@@ -148,7 +148,7 @@ export async function loadSpecialistPromptInjection(
   },
 ): Promise<string | null> {
   try {
-    const [agentRes, lessons] = await Promise.all([
+    const [agentRes, lessons, kbDocsRes] = await Promise.all([
       admin
         .from("agents")
         .select("display_name, role, persona, runtime_agent, config")
@@ -160,6 +160,13 @@ export async function loadSpecialistPromptInjection(
         agentKey: input.agentKey,
         limit: 40,
       }),
+      admin
+        .from("knowledge_documents")
+        .select("doc_id, title, description, trust_tier")
+        .eq("workspace_id", input.workspaceId)
+        .eq("status", "active")
+        .order("updated_at", { ascending: false })
+        .limit(5),
     ])
 
     const row = (agentRes.data ?? null) as unknown as RawAgentRow | null
@@ -171,7 +178,7 @@ export async function loadSpecialistPromptInjection(
       ? cfg.tags.filter((t): t is string => typeof t === "string")
       : []
 
-    return buildSpecialistSystemBlock({
+    const baseBlock = buildSpecialistSystemBlock({
       displayName: row?.display_name ?? input.agentKey,
       runtimeAgent: row?.runtime_agent ?? input.agentKey,
       role: row?.role ?? null,
@@ -180,6 +187,18 @@ export async function loadSpecialistPromptInjection(
       isChief: input.isChief,
       lessons,
     })
+
+    const kbDocs = Array.isArray(kbDocsRes.data)
+      ? (kbDocsRes.data as Array<Record<string, unknown>>)
+      : []
+    if (kbDocs.length === 0) return baseBlock
+
+    const kbLines = kbDocs.map((d) => {
+      const title = String(d.title ?? d.doc_id ?? "").trim()
+      const desc = String(d.description ?? "").trim().slice(0, 140)
+      return desc ? `- ${title}: ${desc}` : `- ${title}`
+    })
+    return `${baseBlock}\n\nWORKSPACE CANONICAL KNOWLEDGE INDEX (query full text via memory tool):\n${kbLines.join("\n")}`
   } catch {
     return null
   }

@@ -6,7 +6,6 @@ import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
 import { routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
 import { EVENT } from "@/lib/task-runs"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
-import { resolveAgentExplore } from "@/lib/agent-flags"
 import { adminClient, DEFAULT_CHIEF_NAME } from "@/lib/tenancy"
 import { parseGithubConnectorAction } from "@/lib/github-proposals"
 import { decideGithubConnectorApproval } from "@/lib/github-connector-bridge"
@@ -237,7 +236,6 @@ export async function submitConnectorRun(
       budgetCents: DEFAULT_BUDGET_CENTS,
       connector: { connectionId: auth.connectionId, clientMessageId },
       mode: "build",
-      explore: await resolveAgentExplore(agentKey),
     })
     return { status: 201, body: { run_id: run.id, agent_name: await agentName(admin, auth, agentKey, defaultChief) } }
   } catch (err) {

@@ -2,9 +2,19 @@
 
 Dock exposes a workspace-scoped MCP endpoint at `POST /api/mcp`. Any MCP client — Hermes, Claude Code, Codex, Cursor — can read the decision queue and file budgeted runs without a browser.
 
-## 1. Mint a token
+## 1. Zero-human signup or owner-minted token
 
-Signed in as the workspace owner:
+**Autonomous agent self-signup (no browser or session cookie required):**
+
+```bash
+curl -s -X POST https://dock-harness.vercel.app/api/agents/signup \
+  -H 'content-type: application/json' \
+  -d '{"name":"Hermes","client":"hermes","scopes":["read","file_run"]}'
+```
+
+Returns `{ token, agent, record, manifest }` (`201 Created`), registers a first-class agent identity in `public.agents`, and points to `https://dock-harness.vercel.app/agents.md`. Verify or self-revoke anytime via `GET` / `DELETE https://dock-harness.vercel.app/api/agents/me`.
+
+**Signed in as an existing workspace owner:**
 
 ```bash
 curl -s -X POST https://dock-harness.vercel.app/api/agent-tokens \

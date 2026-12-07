@@ -57,6 +57,7 @@ export const BETA_ALLOWED_PREFIXES: readonly string[] = [
   "/api/approvals",
   "/api/knowledge",
   "/api/agents",
+  "/api/agent-tokens",
   "/api/conversations",
   "/api/chat/stream",
   "/api/tasks",

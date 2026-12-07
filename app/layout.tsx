@@ -15,7 +15,12 @@ const instrumentSerif = Instrument_Serif({
 export const metadata: Metadata = {
   title: "Dock",
   description: "The open-source Agent OS for solo founders",
-  metadataBase: new URL("https://shipyard-teal.vercel.app"),
+  metadataBase: new URL("https://dock-harness.vercel.app"),
+  alternates: {
+    types: {
+      "text/markdown": "/agents.md",
+    },
+  },
   keywords: [
     "ai agents",
     "agent os",

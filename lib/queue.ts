@@ -177,10 +177,11 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   if (input.briefId) payload.briefId = input.briefId
   if (input.conversationId) payload.conversationId = input.conversationId
   if (input.modelReason) payload.modelReason = input.modelReason
-  // Single source of truth for mode at runtime: payload.mode. Explore agents are
-  // forced read-only here at enqueue time (overrides any later column mapping).
-  if (input.explore) payload.mode = resolveRunMode({ explore: true })
-  else if (input.mode) payload.mode = resolveRunMode({ mode: input.mode })
+  // Single source of truth for mode at runtime: payload.mode. Explicit `input.mode` wins
+  // over `explore` so approved `build` briefs never get demoted by per-agent flags.
+  if (input.mode || input.explore) {
+    payload.mode = resolveRunMode({ mode: input.mode, explore: input.explore })
+  }
   if (input.connector) {
     payload.connector = { connection_id: input.connector.connectionId, client_message_id: input.connector.clientMessageId }
   }
