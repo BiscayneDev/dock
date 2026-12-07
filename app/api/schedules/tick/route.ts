@@ -9,7 +9,9 @@ import { enqueueRun } from "@/lib/queue"
 import { resolveModelRef } from "@/lib/inference"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 import { getWatermark, setWatermark } from "@/lib/watermark-store"
-import { nextWatermark, shouldProcess, NO_WATERMARK, type Watermark } from "@/lib/watermarks"
+import { nextWatermark, shouldProcess, type Watermark } from "@/lib/watermarks"
+import { listSchedules, supabaseConfigured, updateSchedule } from "@/lib/schedule-store"
+import type { SupabaseClient } from "@supabase/supabase-js"
 
 const DATA_PATH = join(process.cwd(), "data", "schedules.json")
 const AGENT_KEY = /^[a-z0-9_-]{1,64}$/
@@ -18,6 +20,14 @@ const DEFAULT_BUDGET_CENTS = 100
 interface WorkspaceRow {
   id: string
   owner_id: string
+}
+
+interface TickResult {
+  workspaceId?: string
+  id: string
+  name: string
+  status: "executed" | "skipped" | "error"
+  error?: string
 }
 
 async function readSchedules(): Promise<AgentSchedule[]> {
@@ -41,10 +51,15 @@ async function writeSchedules(schedules: AgentSchedule[]): Promise<void> {
  * Each schedule has a watermark (`schedule:<id>`) recording its last successful
  * tick; a tick that errors does not advance the watermark. Duplicate cron
  * firings are deduped via shouldProcess against that watermark.
+ *
+ * Multi-workspace: schedules live in public.agent_schedules (migration 0024), so the tick
+ * sweeps every workspace and runs each workspace's schedules under that workspace's owner_id
+ * (run owner + watermark key). The old single-workspace / JSON behavior is kept when Supabase
+ * is not configured.
  */
 /**
  * Gate: allow either a signed-in browser session or a valid agent token
- * (DOCK_AGENT_TOKEN via Authorization: Bearer / x-dock-agent-token).
+ * (DOCK_AGENT_TOKEN via Authorization: Bearer *** x-dock-agent-token).
  * Anonymous callers must not be able to force paid runs.
  */
 async function authorized(request: Request): Promise<boolean> {
@@ -58,29 +73,28 @@ async function authorized(request: Request): Promise<boolean> {
   }
 }
 
-export async function POST(request: Request) {
-  if (!(await authorized(request))) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  }
-  const now = new Date()
-  const schedules = await readSchedules()
-  const results: Array<{ id: string; name: string; status: "executed" | "skipped" | "error"; error?: string }> = []
-
-  const admin = adminClient()
-  const { data: wsData } = await admin.from("workspaces").select("id, owner_id").limit(1)
-  const workspace = (wsData as WorkspaceRow[] | null)?.[0]
-  if (!workspace) {
-    return NextResponse.json({ executed: 0, total: schedules.length, results: [], error: "no workspace" }, { status: 503 })
-  }
-
-  let changed = false
+/**
+ * Run every due schedule in one workspace. Mutates each schedule it touches (lastRunAt,
+ * lastStatus, nextRunAt) and returns the ones that need to be persisted.
+ */
+async function runWorkspaceSchedules(
+  admin: SupabaseClient,
+  workspace: WorkspaceRow,
+  schedules: AgentSchedule[],
+  now: Date,
+  includeWorkspaceId: boolean,
+): Promise<{ results: TickResult[]; changed: AgentSchedule[] }> {
+  const results: TickResult[] = []
+  const changed: AgentSchedule[] = []
+  const base = (r: TickResult): TickResult =>
+    includeWorkspaceId ? { ...r, workspaceId: workspace.id } : r
 
   for (const schedule of dueSchedules(now, schedules)) {
     const feedId = scheduleFeedId(schedule.id)
-    const current: Watermark = workspace ? await getWatermark(workspace.owner_id, feedId) : NO_WATERMARK
+    const current: Watermark = await getWatermark(workspace.owner_id, feedId)
     const tickItem = { id: schedule.id, createdAt: now.toISOString() }
     if (!shouldProcess(tickItem, current)) {
-      results.push({ id: schedule.id, name: schedule.name, status: "skipped" })
+      results.push(base({ id: schedule.id, name: schedule.name, status: "skipped" }))
       continue
     }
 
@@ -120,23 +134,95 @@ export async function POST(request: Request) {
       schedule.lastStatus = "success"
       schedule.lastError = null
       schedule.nextRunAt = calculateNextRun(schedule).toISOString()
-      changed = true
+      changed.push(schedule)
 
-      results.push({ id: schedule.id, name: schedule.name, status: "executed" })
+      results.push(base({ id: schedule.id, name: schedule.name, status: "executed" }))
     } catch (err) {
       schedule.lastStatus = "error"
       schedule.lastError = err instanceof Error ? err.message : "Unknown error"
       schedule.nextRunAt = calculateNextRun(schedule).toISOString()
-      changed = true
+      changed.push(schedule)
 
-      results.push({ id: schedule.id, name: schedule.name, status: "error", error: schedule.lastError ?? undefined })
+      results.push(
+        base({
+          id: schedule.id,
+          name: schedule.name,
+          status: "error",
+          error: schedule.lastError ?? undefined,
+        }),
+      )
     }
   }
 
-  if (changed) {
+  return { results, changed }
+}
+
+export async function POST(request: Request) {
+  if (!(await authorized(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
+  const now = new Date()
+  const admin = adminClient()
+
+  // ---- Multi-workspace path: one sweep per workspace, schedules from Supabase. ----
+  if (supabaseConfigured()) {
+    const { data: wsData, error: wsError } = await admin
+      .from("workspaces")
+      .select("id, owner_id")
+      .order("created_at", { ascending: true })
+    if (wsError) {
+      return NextResponse.json(
+        { executed: 0, total: 0, results: [], error: "workspaces unavailable" },
+        { status: 503 },
+      )
+    }
+    const workspaces = (wsData as WorkspaceRow[] | null) ?? []
+    if (workspaces.length === 0) {
+      return NextResponse.json({ executed: 0, total: 0, results: [], error: "no workspace" }, { status: 503 })
+    }
+
+    const results: TickResult[] = []
+    let total = 0
+
+    for (const workspace of workspaces) {
+      let schedules: AgentSchedule[]
+      try {
+        schedules = await listSchedules(admin, workspace.id)
+      } catch (err) {
+        console.error(`schedules tick: workspace ${workspace.id} load failed:`, (err as Error).message)
+        continue
+      }
+      if (schedules.length === 0) continue
+      total += schedules.length
+
+      const run = await runWorkspaceSchedules(admin, workspace, schedules, now, true)
+      results.push(...run.results)
+      for (const schedule of run.changed) {
+        try {
+          await updateSchedule(admin, workspace.id, schedule.id, schedule)
+        } catch (err) {
+          console.error(`schedules tick: persist ${schedule.id} failed:`, (err as Error).message)
+        }
+      }
+    }
+
+    const executed = results.filter((r) => r.status === "executed").length
+    return NextResponse.json({ executed, total, results })
+  }
+
+  // ---- Legacy path: local JSON file, single workspace. ----
+  const schedules = await readSchedules()
+  const { data: wsData } = await admin.from("workspaces").select("id, owner_id").limit(1)
+  const workspace = (wsData as WorkspaceRow[] | null)?.[0]
+  if (!workspace) {
+    return NextResponse.json({ executed: 0, total: schedules.length, results: [], error: "no workspace" }, { status: 503 })
+  }
+
+  const run = await runWorkspaceSchedules(admin, workspace, schedules, now, false)
+  if (run.changed.length > 0) {
     await writeSchedules(schedules)
   }
 
-  const executed = results.filter((r) => r.status === "executed").length
-  return NextResponse.json({ executed, total: schedules.length, results })
+  const executed = run.results.filter((r) => r.status === "executed").length
+  return NextResponse.json({ executed, total: schedules.length, results: run.results })
 }
