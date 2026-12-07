@@ -134,8 +134,22 @@ export function parseRules(body: Body): { rules: Array<{ preset_key: string | nu
   return { rules: out }
 }
 
-export async function loadWorkspaceId(supabase: SupabaseClient, ownerId: string): Promise<string | null> {
-  const { data } = await supabase.from("workspaces").select("id").eq("owner_id", ownerId).maybeSingle()
+export async function loadWorkspaceId(supabase: SupabaseClient, userId: string): Promise<string | null> {
+  // Members first: a shared workspace resolves the same way as an owned one. Degrades to the
+  // owner lookup when workspace_members is absent (pre-migration deployments).
+  try {
+    const { data: member } = await supabase
+      .from("workspace_members")
+      .select("workspace_id")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle()
+    if (member?.workspace_id) return member.workspace_id as string
+  } catch {
+    // Fall through to the owner lookup.
+  }
+  const { data } = await supabase.from("workspaces").select("id").eq("owner_id", userId).maybeSingle()
   return (data?.id as string | undefined) ?? null
 }
 
