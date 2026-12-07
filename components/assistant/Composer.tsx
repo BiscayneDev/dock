@@ -326,8 +326,8 @@ export function Composer({
           className="w-full resize-none bg-transparent text-[15px] leading-relaxed outline-none"
           style={{ color: "var(--ink)" }}
         />
-        <div className="mt-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             <input
               ref={fileInput}
               type="file"
@@ -342,7 +342,7 @@ export function Composer({
             <button
               type="button"
               onClick={() => fileInput.current?.click()}
-              className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/5"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/5 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10"
               style={{ color: "var(--ink-2)" }}
               aria-label="Attach text files"
             >
@@ -402,7 +402,7 @@ export function Composer({
             type="submit"
             disabled={busy || !value.trim()}
             aria-label="Send"
-            className="flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-30"
+            className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full disabled:opacity-30 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10"
             style={{ background: "var(--ink)", color: "var(--surface-0)" }}
           >
             <ArrowUp size={16} />

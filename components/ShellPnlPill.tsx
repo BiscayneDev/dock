@@ -6,6 +6,7 @@ import {
   computeShellSpendState,
   formatCompactSignedUsd,
   formatSpendVsCapLabel,
+  formatUnsignedUsd,
   parseShellPnlApiPayload,
   type ShellSpendState,
 } from "@/lib/shell-pnl-pure"
@@ -80,7 +81,10 @@ export function useShellPnlState(): { state: ShellSpendState; loaded: boolean } 
 export function DesktopRailPnlMeter() {
   const { state } = useShellPnlState()
   const netLabel = formatCompactSignedUsd(state.net7dUsd)
-  const spendLabel = formatSpendVsCapLabel(state, "desktop")
+  const isUncapped = state.capUsd === null || state.capStatus === "uncapped"
+  const spendValueLabel = isUncapped
+    ? formatUnsignedUsd(state.committedMonthUsd, false)
+    : formatSpendVsCapLabel(state, "desktop")
   const isPaused = state.capStatus === "cap_paused"
   const isNegative = state.net7dUsd < 0
 
@@ -100,12 +104,19 @@ export function DesktopRailPnlMeter() {
         <span style={{ color: isNegative ? "#f0b9b9" : "var(--dock-ink)" }}>{netLabel}</span>
       </div>
       <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums">
-        <span style={{ color: "var(--dock-ink-2)" }}>Spend</span>
+        <span style={{ color: "var(--dock-ink-2)" }}>
+          Spend{" "}
+          {isUncapped && (
+            <span className="underline underline-offset-[2px]" style={{ color: "var(--dock-ink)" }}>
+              set cap
+            </span>
+          )}
+        </span>
         <span
           className="truncate"
-          style={{ color: isPaused ? "#f0b9b9" : "var(--dock-ink-2)" }}
+          style={{ color: isPaused ? "#f0b9b9" : "var(--dock-ink)" }}
         >
-          {spendLabel}
+          {spendValueLabel}
         </span>
       </div>
     </Link>
