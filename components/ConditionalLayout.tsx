@@ -1,6 +1,7 @@
 "use client"
 import { usePathname } from "next/navigation"
 import { Sidebar } from "@/components/Sidebar"
+import { MobileTopStatusStrip } from "@/components/ShellPnlPill"
 import { ToastProvider } from "@/components/ToastProvider"
 import { CommandPalette } from "@/components/CommandPalette"
 
@@ -18,9 +19,14 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      <div className="dock-workspace flex min-h-screen">
+      <div className="dock-workspace flex min-h-[100dvh]">
         <Sidebar />
-        <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-24 md:pb-6">{children}</main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <MobileTopStatusStrip />
+          <main className="min-w-0 flex-1 overflow-y-auto p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:p-6 md:pb-6">
+            {children}
+          </main>
+        </div>
       </div>
       <CommandPalette />
       <ToastProvider />

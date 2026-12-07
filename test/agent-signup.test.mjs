@@ -2,9 +2,13 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   AGENT_SIGNUP_INPUT_SCHEMA,
+  AUTONOMOUS_GLOBAL_LIMIT_PER_HOUR,
+  AUTONOMOUS_IP_LIMIT_PER_HOUR,
   buildAgentOnboardingManifest,
+  buildRateLimitHeaders,
   buildSyntheticAgentOwnerEmail,
   checkAgentSignupRateLimit,
+  evaluateDurableAutonomousRateLimit,
   normalizeSignupDisplayName,
   normalizeSignupScopes,
   validateAgentSignupInput,
@@ -134,4 +138,61 @@ test("buildAgentOnboardingManifest & /agents.md & /llms.txt expose complete disc
   const llms = renderLlmsTxt("https://dock-harness.vercel.app")
   assert.ok(llms.includes("https://dock-harness.vercel.app/agents.md"))
   assert.ok(llms.includes("https://dock-harness.vercel.app/api/agents/signup"))
+})
+
+test("evaluateDurableAutonomousRateLimit enforces durable 5/hr per-IP, 60/hr global, and emits RateLimit-* headers", () => {
+  assert.equal(AUTONOMOUS_IP_LIMIT_PER_HOUR, 5)
+  assert.equal(AUTONOMOUS_GLOBAL_LIMIT_PER_HOUR, 60)
+  const now = 1_750_000_000_000
+
+  // 4 prior signups from same IP -> 5th allowed with remaining=0
+  const fourRows = Array.from({ length: 4 }, (_, i) => ({
+    ipHash: "ip_hash_alpha",
+    createdAtMs: now - (40 - i) * 60_000,
+  }))
+  const fifth = evaluateDurableAutonomousRateLimit({
+    recentAutonomousRows: fourRows,
+    callerIpHash: "ip_hash_alpha",
+    nowMs: now,
+  })
+  assert.equal(fifth.allowed, true)
+  assert.equal(fifth.remaining, 0)
+  const h201 = buildRateLimitHeaders(fifth)
+  assert.equal(h201["RateLimit-Limit"], "5")
+  assert.equal(h201["RateLimit-Remaining"], "0")
+  assert.equal(h201["X-RateLimit-Limit"], "5")
+  assert.equal(h201["Retry-After"], undefined)
+
+  // 5 prior signups from same IP -> 6th rejected with 429 ip_limit + Retry-After
+  const fiveRows = [...fourRows, { ipHash: "ip_hash_alpha", createdAtMs: now - 10_000 }]
+  const sixth = evaluateDurableAutonomousRateLimit({
+    recentAutonomousRows: fiveRows,
+    callerIpHash: "ip_hash_alpha",
+    nowMs: now,
+  })
+  assert.equal(sixth.allowed, false)
+  assert.equal(sixth.reason, "ip_limit")
+  const h429 = buildRateLimitHeaders(sixth)
+  assert.ok(Number(h429["Retry-After"]) > 0)
+
+  // Different IP is still allowed
+  const otherIp = evaluateDurableAutonomousRateLimit({
+    recentAutonomousRows: fiveRows,
+    callerIpHash: "ip_hash_beta",
+    nowMs: now,
+  })
+  assert.equal(otherIp.allowed, true)
+
+  // Global cap (60 across distinct IPs) rejects with global_limit
+  const sixtyGlobal = Array.from({ length: 60 }, (_, i) => ({
+    ipHash: `ip_${i}`,
+    createdAtMs: now - 30_000,
+  }))
+  const globalBlocked = evaluateDurableAutonomousRateLimit({
+    recentAutonomousRows: sixtyGlobal,
+    callerIpHash: "ip_brand_new",
+    nowMs: now,
+  })
+  assert.equal(globalBlocked.allowed, false)
+  assert.equal(globalBlocked.reason, "global_limit")
 })

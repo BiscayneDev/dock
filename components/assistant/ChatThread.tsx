@@ -12,6 +12,8 @@ import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from ".
 import { BriefCard, LedgerPanel } from "./BriefCard"
 import { ApprovalCards } from "./ApprovalCard"
 import { stripBriefBlocks } from "@/lib/briefs"
+import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
+import { extractHtmlPreviewsFromMarkdown } from "@/lib/html-preview-pure"
 
 export interface Attachment {
   name: string
@@ -113,6 +115,7 @@ function AnswerMessage({
 }) {
   const [copied, setCopied] = useState(false)
   const visible = stripBriefBlocks(text)
+  const { cleanedMarkdown: prose, previews } = extractHtmlPreviewsFromMarkdown(visible)
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -137,15 +140,26 @@ function AnswerMessage({
                   ? "inspected workspace"
                   : toolName === "stage_swarm_brief"
                     ? "staged 4-agent swarm"
-                    : toolName}
+                    : toolName === "render_html_preview"
+                      ? "rendered html preview"
+                      : toolName}
             </span>
           ))}
       </div>
-      {visible && (
-        <p className="whitespace-pre-wrap text-[15px] leading-relaxed" style={{ color: "var(--ink)" }}>
-          {visible}
+      {prose && (
+        <p className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]" style={{ color: "var(--ink)" }}>
+          {prose}
         </p>
       )}
+      {previews.map((preview) => (
+        <InlineHtmlPreview
+          key={preview.id}
+          id={preview.id}
+          title={preview.title}
+          html={preview.html}
+          externalEmbedUrl={preview.dinghyPageUrl ?? null}
+        />
+      ))}
       {briefIds?.map((id) => (
         <BriefCard key={id} briefId={id} onSettled={onSettled} />
       ))}

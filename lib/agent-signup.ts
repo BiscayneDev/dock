@@ -163,15 +163,133 @@ export function buildSyntheticAgentOwnerEmail(clientSlug: string, nonceHex: stri
   return `agent+${safeSlug}-${safeNonce}@agents.dock.local`
 }
 
-// ── Sliding-window per-IP rate limit for unauthenticated autonomous signups ──
+// ── Sliding-window per-IP & global rate limit for unauthenticated autonomous signups ──
 
 export interface RateLimitEntry {
   timestampsMs: number[]
 }
 
-export const DEFAULT_SIGNUP_WINDOW_MS = 60 * 60 * 1000 // 1 hour
+export const AUTONOMOUS_IP_LIMIT_PER_HOUR = 5
+export const AUTONOMOUS_GLOBAL_LIMIT_PER_HOUR = 60
+export const AUTONOMOUS_WINDOW_SECONDS = 3600
+
+export const DEFAULT_SIGNUP_WINDOW_MS = AUTONOMOUS_WINDOW_SECONDS * 1000 // 1 hour
 export const DEFAULT_SIGNUP_MAX_PER_WINDOW = 15
 const MAX_TRACKED_IP_KEYS = 2_000
+
+export interface DurableAutonomousRateLimitRow {
+  ipHash?: string | null
+  createdAtMs: number
+}
+
+export interface DurableAutonomousRateLimitInput {
+  recentAutonomousRows: ReadonlyArray<DurableAutonomousRateLimitRow>
+  callerIpHash: string
+  nowMs?: number
+  ipLimit?: number
+  globalLimit?: number
+  windowMs?: number
+}
+
+export interface DurableAutonomousRateLimitVerdict {
+  allowed: boolean
+  limit: number
+  remaining: number
+  resetEpochSeconds: number
+  retryAfterSeconds: number
+  reason?: "ip_limit" | "global_limit"
+}
+
+export function evaluateDurableAutonomousRateLimit(
+  input: DurableAutonomousRateLimitInput,
+): DurableAutonomousRateLimitVerdict {
+  const nowMs = input.nowMs ?? Date.now()
+  const ipLimit = Math.max(1, input.ipLimit ?? AUTONOMOUS_IP_LIMIT_PER_HOUR)
+  const globalLimit = Math.max(1, input.globalLimit ?? AUTONOMOUS_GLOBAL_LIMIT_PER_HOUR)
+  const windowMs = Math.max(1000, input.windowMs ?? AUTONOMOUS_WINDOW_SECONDS * 1000)
+  const cutoff = nowMs - windowMs
+  const callerHash = input.callerIpHash.trim()
+
+  const activeRows = input.recentAutonomousRows
+    .filter((row) => Number.isFinite(row.createdAtMs) && row.createdAtMs > cutoff)
+    .sort((a, b) => a.createdAtMs - b.createdAtMs)
+
+  const ipRows = callerHash
+    ? activeRows.filter((row) => typeof row.ipHash === "string" && row.ipHash === callerHash)
+    : []
+
+  if (ipRows.length >= ipLimit) {
+    const oldestIpMs = ipRows[0]?.createdAtMs ?? nowMs
+    const resetMs = oldestIpMs + windowMs
+    const retryAfterSeconds = Math.max(1, Math.ceil((resetMs - nowMs) / 1000))
+    const resetEpochSeconds = Math.ceil(resetMs / 1000)
+    return {
+      allowed: false,
+      limit: ipLimit,
+      remaining: 0,
+      resetEpochSeconds,
+      retryAfterSeconds,
+      reason: "ip_limit",
+    }
+  }
+
+  if (activeRows.length >= globalLimit) {
+    const oldestGlobalMs = activeRows[0]?.createdAtMs ?? nowMs
+    const resetMs = oldestGlobalMs + windowMs
+    const retryAfterSeconds = Math.max(1, Math.ceil((resetMs - nowMs) / 1000))
+    const resetEpochSeconds = Math.ceil(resetMs / 1000)
+    return {
+      allowed: false,
+      limit: globalLimit,
+      remaining: 0,
+      resetEpochSeconds,
+      retryAfterSeconds,
+      reason: "global_limit",
+    }
+  }
+
+  // Allowed: reserve this caller's slot conceptually for accurate remaining count on 201 Created
+  const ipRemainingAfter = Math.max(0, ipLimit - (ipRows.length + 1))
+  const globalRemainingAfter = Math.max(0, globalLimit - (activeRows.length + 1))
+  const remaining = Math.min(ipRemainingAfter, globalRemainingAfter)
+  const referenceOldestMs = ipRows[0]?.createdAtMs ?? nowMs
+  const resetEpochSeconds = Math.ceil((referenceOldestMs + windowMs) / 1000)
+
+  return {
+    allowed: true,
+    limit: ipLimit,
+    remaining,
+    resetEpochSeconds,
+    retryAfterSeconds: 0,
+  }
+}
+
+export function buildRateLimitHeaders(verdict: {
+  limit: number
+  remaining: number
+  resetEpochSeconds: number
+  retryAfterSeconds: number
+  allowed: boolean
+}): Record<string, string> {
+  const limitStr = String(Math.max(0, Math.floor(verdict.limit)))
+  const remainingStr = String(Math.max(0, Math.floor(verdict.remaining)))
+  const resetStr = String(Math.max(0, Math.floor(verdict.resetEpochSeconds)))
+
+  const headers: Record<string, string> = {
+    "RateLimit-Limit": limitStr,
+    "RateLimit-Remaining": remainingStr,
+    "RateLimit-Reset": resetStr,
+    "X-RateLimit-Limit": limitStr,
+    "X-RateLimit-Remaining": remainingStr,
+    "X-RateLimit-Reset": resetStr,
+  }
+
+  if (!verdict.allowed) {
+    headers["Retry-After"] = String(Math.max(1, Math.ceil(verdict.retryAfterSeconds)))
+  }
+
+  return headers
+}
 
 export function checkAgentSignupRateLimit(
   buckets: Map<string, RateLimitEntry>,

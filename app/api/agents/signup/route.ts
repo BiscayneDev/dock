@@ -13,11 +13,18 @@ import {
 import { AGENT_TOKEN_PREFIX, allowedToolNames, hasScope } from "@/lib/agent-token-rules"
 import {
   AGENT_SIGNUP_INPUT_SCHEMA,
+  AUTONOMOUS_GLOBAL_LIMIT_PER_HOUR,
+  AUTONOMOUS_IP_LIMIT_PER_HOUR,
+  AUTONOMOUS_WINDOW_SECONDS,
   buildAgentOnboardingManifest,
+  buildRateLimitHeaders,
   buildSyntheticAgentOwnerEmail,
   checkAgentSignupRateLimit,
+  evaluateDurableAutonomousRateLimit,
   validateAgentSignupInput,
   type AgentSignupMode,
+  type DurableAutonomousRateLimitRow,
+  type DurableAutonomousRateLimitVerdict,
   type RateLimitEntry,
 } from "@/lib/agent-signup"
 import { authenticateWorkspaceAgentToken } from "@/lib/agent-token-auth"
@@ -178,25 +185,98 @@ export async function POST(request: Request) {
   }
 
   // 3. Zero-human Autonomous Agent Signup (Mode A)
+  let autonomousIpHash: string | null = null
+  let autonomousRateVerdict: DurableAutonomousRateLimitVerdict | null = null
+
   if (!workspaceId || !creatorUserId) {
-    const rate = checkAgentSignupRateLimit(signupRateBuckets, clientIpKey(request))
-    if (!rate.allowed) {
+    const nowMs = Date.now()
+    const windowMs = AUTONOMOUS_WINDOW_SECONDS * 1000
+    const ipHash = createHash("sha256")
+      .update("dock-signup-ip:" + clientIpKey(request))
+      .digest("hex")
+      .slice(0, 32)
+    autonomousIpHash = ipHash
+
+    const { data: recentAgentData, error: recentAgentErr } = await admin
+      .from("agents")
+      .select("created_at, config")
+      .eq("kind", "subagent")
+      .gte("created_at", new Date(nowMs - 3600_000).toISOString())
+      .order("created_at", { ascending: true })
+      .limit(200)
+
+    const rawRows = (!recentAgentErr && Array.isArray(recentAgentData)
+      ? recentAgentData
+      : []) as unknown as Array<{
+      created_at?: unknown
+      config?: unknown
+    }>
+
+    const recentAutonomousRows: DurableAutonomousRateLimitRow[] = []
+    for (const row of rawRows) {
+      const cfg =
+        row.config && typeof row.config === "object" && !Array.isArray(row.config)
+          ? (row.config as Record<string, unknown>)
+          : null
+      if (cfg?.signupMode !== "autonomous") continue
+      const parsedMs =
+        typeof row.created_at === "string" ? Date.parse(row.created_at) : Number.NaN
+      if (!Number.isFinite(parsedMs)) continue
+      recentAutonomousRows.push({
+        ipHash: typeof cfg.ipHash === "string" ? cfg.ipHash : null,
+        createdAtMs: parsedMs,
+      })
+    }
+
+    // Secondary in-memory defense if Supabase returns empty (e.g. transient read issue)
+    if (recentAutonomousRows.length === 0) {
+      for (const [bucketKey, entry] of signupRateBuckets.entries()) {
+        for (const ts of entry.timestampsMs) {
+          if (ts > nowMs - windowMs) {
+            recentAutonomousRows.push({ ipHash: bucketKey, createdAtMs: ts })
+          }
+        }
+      }
+    }
+
+    const verdict = evaluateDurableAutonomousRateLimit({
+      recentAutonomousRows,
+      callerIpHash: ipHash,
+      nowMs,
+      ipLimit: AUTONOMOUS_IP_LIMIT_PER_HOUR,
+      globalLimit: AUTONOMOUS_GLOBAL_LIMIT_PER_HOUR,
+      windowMs,
+    })
+
+    if (!verdict.allowed) {
+      const message =
+        verdict.reason === "global_limit"
+          ? "Autonomous agent signup capacity reached for this hour. Retry after cooldown."
+          : "Too many autonomous agent signups from this IP. Retry after cooldown."
       return NextResponse.json(
         {
           ok: false,
           code: "rate_limited",
-          error: "Too many autonomous agent signups from this IP. Retry after cooldown.",
-          retryAfterSeconds: rate.retryAfterSeconds,
+          reason: verdict.reason,
+          error: message,
+          retryAfterSeconds: verdict.retryAfterSeconds,
         },
         {
           status: 429,
           headers: {
             "cache-control": "no-store",
-            "retry-after": String(rate.retryAfterSeconds),
+            ...buildRateLimitHeaders(verdict),
           },
         },
       )
     }
+
+    // Also record in process-local bucket for hot-instance secondary defense
+    checkAgentSignupRateLimit(signupRateBuckets, ipHash, nowMs, {
+      windowMs,
+      maxPerWindow: AUTONOMOUS_IP_LIMIT_PER_HOUR,
+    })
+    autonomousRateVerdict = verdict
 
     const nonceHex = randomBytes(6).toString("hex")
     const syntheticEmail = buildSyntheticAgentOwnerEmail(input.client, nonceHex)
@@ -367,6 +447,7 @@ export async function POST(request: Request) {
     createdBy: creatorUserId,
     scopes: input.scopes,
     signedUpAt,
+    ...(signupMode === "autonomous" && autonomousIpHash ? { ipHash: autonomousIpHash } : {}),
     ...(input.claimEmail ? { claimEmail: input.claimEmail } : {}),
   }
 
@@ -435,7 +516,12 @@ export async function POST(request: Request) {
     },
     {
       status: 201,
-      headers: { "cache-control": "no-store" },
+      headers: {
+        "cache-control": "no-store",
+        ...(signupMode === "autonomous" && autonomousRateVerdict
+          ? buildRateLimitHeaders(autonomousRateVerdict)
+          : {}),
+      },
     },
   )
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { DesktopRailPnlMeter, useShellPnlState } from "@/components/ShellPnlPill";
 
 // ── Six primary surfaces ──────────────────────────────────────────────────────
 // Inbox, Work, and Chief are the daily surfaces; Agents, Knowledge, and Settings hold the rest.
@@ -52,6 +53,7 @@ function resolveActiveSurface(pathname: string): SurfaceHref | null {
 export function Sidebar() {
   const pathname = usePathname();
   const [wallet, setWallet] = useState<string | null>(null);
+  const { state: pnlState } = useShellPnlState();
 
   useEffect(() => {
     fetch("/api/settings/status")
@@ -108,12 +110,19 @@ export function Sidebar() {
             Surfaces
           </p>
           {SURFACES.map(({ href, label }) => (
-            <RailItem key={href} href={href} label={label} active={isActive(href)} />
+            <RailItem
+              key={href}
+              href={href}
+              label={label}
+              active={isActive(href)}
+              badgeCount={href === "/inbox" ? pnlState.pendingDecisionsCount : 0}
+            />
           ))}
         </nav>
 
-        {/* Footer: wallet + shortcut hint */}
+        {/* Footer: glanceable P&L + spend cap + wallet + shortcut hint */}
         <div className="mt-auto border-t pt-3" style={{ borderColor: "var(--dock-line)" }}>
+          <DesktopRailPnlMeter />
           {wallet ? (
             <div className="px-2.5">
               <p className="flex items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--dock-ink-2)" }}>
@@ -174,6 +183,14 @@ export function Sidebar() {
                 />
               ) : null}
               <span>{label}</span>
+              {href === "/inbox" && pnlState.pendingDecisionsCount > 0 ? (
+                <span
+                  className="ml-1 font-mono text-[9.5px] tabular-nums"
+                  style={{ color: "var(--dock-ink)" }}
+                >
+                  {pnlState.pendingDecisionsCount}
+                </span>
+              ) : null}
             </Link>
           );
         })}
@@ -182,7 +199,17 @@ export function Sidebar() {
   );
 }
 
-function RailItem({ href, label, active }: { href: string; label: string; active: boolean }) {
+function RailItem({
+  href,
+  label,
+  active,
+  badgeCount = 0,
+}: {
+  href: string;
+  label: string;
+  active: boolean;
+  badgeCount?: number;
+}) {
   return (
     <Link
       href={href}
@@ -196,7 +223,17 @@ function RailItem({ href, label, active }: { href: string; label: string; active
       }}
     >
       <span>{label}</span>
-      {active ? (
+      {badgeCount > 0 ? (
+        <span
+          className="rounded-full border px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums"
+          style={{
+            borderColor: "var(--dock-line-2)",
+            color: "var(--dock-ink)",
+          }}
+        >
+          {badgeCount}
+        </span>
+      ) : active ? (
         <span
           aria-hidden="true"
           className="h-[5px] w-[5px] shrink-0 rounded-full"

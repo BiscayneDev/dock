@@ -1,6 +1,11 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import {
+  formatCritiqueProvenanceBadge,
+  readStoredCrossModelCritique,
+  type CrossModelCritique,
+} from "@/lib/critic-gate"
 import type { InboxCardItem } from "./types"
 
 // One decision card: artifact + rationale + options inline, one verdict per click, audit trail visible.
@@ -59,9 +64,11 @@ function extractGithubUrlFromVerdicts(
 export function DecisionCard({
   item,
   onChanged,
+  critique: critiqueProp,
 }: {
   item: InboxCardItem
   onChanged: () => Promise<void> | void
+  critique?: CrossModelCritique | null
 }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -69,8 +76,70 @@ export function DecisionCard({
   const [mode, setMode] = useState<"" | "changes" | "answer" | "reassign" | "escalate" | "snooze">("")
   const [text, setText] = useState("")
   const [snoozeMs, setSnoozeMs] = useState(SNOOZE_CHOICES[1].ms)
+  const [loadedCritique, setLoadedCritique] = useState<CrossModelCritique | null>(null)
 
   const id = String(item.raw?.id ?? item.key.split(":")[1] ?? "")
+  const runId =
+    item.runId ??
+    (typeof item.raw?.requestedByRun === "string" ? item.raw.requestedByRun : null) ??
+    (typeof item.raw?.requested_by_run === "string" ? item.raw.requested_by_run : null)
+
+  const inlineCritique = useMemo(() => {
+    if (critiqueProp) return critiqueProp
+    const fromRaw = readStoredCrossModelCritique(item.raw?.critique)
+    if (fromRaw) return fromRaw
+    const rawPayload =
+      item.raw?.payload && typeof item.raw.payload === "object"
+        ? (item.raw.payload as Record<string, unknown>)
+        : null
+    if (rawPayload) {
+      const fromPayload = readStoredCrossModelCritique(rawPayload.critique)
+      if (fromPayload) return fromPayload
+    }
+    if (Array.isArray(item.raw?.events)) {
+      for (let i = item.raw.events.length - 1; i >= 0; i -= 1) {
+        const ev = item.raw.events[i] as { kind?: unknown; data?: unknown } | null
+        if (ev?.kind === "cross_model_critique") {
+          const fromEvent = readStoredCrossModelCritique(ev.data)
+          if (fromEvent) return fromEvent
+        }
+      }
+    }
+    return null
+  }, [critiqueProp, item.raw])
+
+  useEffect(() => {
+    if (inlineCritique || !runId) return
+    let cancelled = false
+    void fetch(`/api/runs/${encodeURIComponent(runId)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { run?: { payload?: Record<string, unknown> }; events?: Array<{ kind?: string; data?: unknown }> } | null) => {
+        if (cancelled || !body) return
+        const fromRunPayload = readStoredCrossModelCritique(body.run?.payload?.critique)
+        if (fromRunPayload) {
+          setLoadedCritique(fromRunPayload)
+          return
+        }
+        if (Array.isArray(body.events)) {
+          for (let i = body.events.length - 1; i >= 0; i -= 1) {
+            const ev = body.events[i]
+            if (ev?.kind === "cross_model_critique") {
+              const fromEv = readStoredCrossModelCritique(ev.data)
+              if (fromEv) {
+                setLoadedCritique(fromEv)
+                return
+              }
+            }
+          }
+        }
+      })
+      .catch(() => null)
+    return () => {
+      cancelled = true
+    }
+  }, [inlineCritique, runId])
+
+  const effectiveCritique = inlineCritique ?? loadedCritique
   const status = item.status
   const actionable = status === "pending"
   const verdicts = (item.raw?.verdicts ?? []) as Array<{
@@ -166,6 +235,16 @@ export function DecisionCard({
         <p className="text-[14.5px] font-medium leading-snug" style={{ color: "var(--dock-ink)" }}>
           {item.title}
         </p>
+        {effectiveCritique ? (
+          <p
+            className="font-mono text-[11px] tabular-nums"
+            style={{ color: "#6b6b73" }}
+            data-testid="decision-critique-provenance"
+            title={effectiveCritique.summary}
+          >
+            {formatCritiqueProvenanceBadge(effectiveCritique)}
+          </p>
+        ) : null}
         {item.summary ? (
           <pre
             className="max-h-[280px] overflow-auto whitespace-pre-wrap rounded-[8px] border p-3 font-mono text-[12px] leading-[1.55]"

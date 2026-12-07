@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from "react"
 import Link from "next/link"
+import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
+import { extractHtmlPreviewsFromMarkdown } from "@/lib/html-preview-pure"
 import { useRouter } from "next/navigation"
 import {
   consumeSwarmSseBuffer,
@@ -2149,14 +2151,30 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
                                     )}
                                   </div>
 
-                                  {run.output?.trim() ? (
-                                    <div
-                                      className="whitespace-pre-wrap text-[13.5px] leading-[1.6] [overflow-wrap:anywhere]"
-                                      style={{ color: "var(--dock-ink)" }}
-                                    >
-                                      {run.output}
-                                    </div>
-                                  ) : (
+                                  {run.output?.trim() ? (() => {
+                                    const extracted = extractHtmlPreviewsFromMarkdown(run.output)
+                                    return (
+                                      <div className="space-y-3">
+                                        {extracted.cleanedMarkdown.trim() && (
+                                          <div
+                                            className="whitespace-pre-wrap text-[13.5px] leading-[1.6] [overflow-wrap:anywhere]"
+                                            style={{ color: "var(--dock-ink)" }}
+                                          >
+                                            {extracted.cleanedMarkdown}
+                                          </div>
+                                        )}
+                                        {extracted.previews.map((p) => (
+                                          <InlineHtmlPreview
+                                            key={p.id}
+                                            id={`${run.id}-${p.id}`}
+                                            title={p.title}
+                                            html={p.html}
+                                            externalEmbedUrl={p.dinghyPageUrl ?? null}
+                                          />
+                                        ))}
+                                      </div>
+                                    )
+                                  })() : (
                                     <p
                                       className="text-[13px]"
                                       style={{ color: "#6b6b73" }}

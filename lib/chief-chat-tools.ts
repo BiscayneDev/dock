@@ -20,6 +20,10 @@ import {
   normalizeChiefSwarmGoal,
   rankKnowledgeDocsForQuery,
 } from "@/lib/chief-chat-tools-pure"
+import {
+  MAX_HTML_PREVIEW_BYTES,
+  validateHtmlPreviewPayload,
+} from "@/lib/html-preview-pure"
 import { executePublicWebSearch } from "@/lib/worker-tools"
 import { resolveCreatorPermissions } from "@/lib/creator-permissions-server"
 
@@ -29,10 +33,17 @@ export interface ChiefToolSpan {
   completedAt: string
 }
 
+export interface StagedHtmlPreview {
+  id: string
+  title: string
+  html: string
+}
+
 export interface ChiefExecutiveToolBundle {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tools: Record<string, any>
   stagedBriefIds: string[]
+  htmlPreviews: StagedHtmlPreview[]
   usedTools: string[]
   toolSpans: ChiefToolSpan[]
 }
@@ -45,6 +56,7 @@ export function buildChiefExecutiveTools(input: {
   roster: RosterEntry[]
 }): ChiefExecutiveToolBundle {
   const stagedBriefIds: string[] = []
+  const htmlPreviews: StagedHtmlPreview[] = []
   const usedTools: string[] = []
   const toolSpans: ChiefToolSpan[] = []
 
@@ -492,7 +504,47 @@ export function buildChiefExecutiveTools(input: {
         }
       },
     }),
+
+    render_html_preview: tool({
+      description:
+        "Validate and render a self-contained interactive HTML/CSS/JS preview card (<= 96 KB) inline inside the conversation thread in an opaque-origin sandboxed iframe.",
+      inputSchema: jsonSchema<{ title: string; html: string }>({
+        type: "object",
+        properties: {
+          title: {
+            type: "string",
+            description: "Concise label shown in the 36px preview header bar (e.g. 'pricing-calculator').",
+          },
+          html: {
+            type: "string",
+            description: `Self-contained HTML/CSS/JS document or UI markup (max ${Math.floor(MAX_HTML_PREVIEW_BYTES / 1024)} KB).`,
+          },
+        },
+        required: ["title", "html"],
+      }),
+      execute: async ({ title, html }) =>
+        withSpan("render_html_preview", async () => {
+          const check = validateHtmlPreviewPayload({ title, html })
+          if (!check.ok) {
+            return { ok: false, error: check.error }
+          }
+          const previewId = `chief-preview-${input.conversationId.slice(0, 8)}-${htmlPreviews.length + 1}`
+          htmlPreviews.push({
+            id: previewId,
+            title: check.title,
+            html: check.html,
+          })
+          return {
+            ok: true,
+            id: previewId,
+            title: check.title,
+            byteLength: check.byteLength,
+            renderedInline: true,
+            instruction: `Also include the self-contained \`\`\`html title="${check.title.replace(/"/g, "'")}"\n...\n\`\`\` fenced block in your reply so Dock renders the live sandboxed preview inline in the thread.`,
+          }
+        }),
+    }),
   }
 
-  return { tools, stagedBriefIds, usedTools, toolSpans }
+  return { tools, stagedBriefIds, htmlPreviews, usedTools, toolSpans }
 }

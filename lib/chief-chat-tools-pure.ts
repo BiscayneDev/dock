@@ -21,7 +21,7 @@ export interface RankedKnowledgeHit {
 }
 
 export const CHIEF_EXECUTIVE_TOOLS_PROMPT = [
-  "You have nine workspace tools:",
+  "You have ten workspace tools:",
   "- `web_search`: search the live web for current products, AI assistants, competitors, pricing, news, or facts. Whenever the owner asks a direct question about what products exist right now, market landscape, or recent developments, call `web_search` and answer directly with concise, well-cited prose — never stage a swarm for simple Q&A.",
   "- `google_calendar_events`: read upcoming events from the owner's connected Google Calendar (or return a 1-tap connect prompt if Google Workspace is not connected yet).",
   "- `gmail_search`: search or summarize recent messages from the owner's connected Gmail inbox.",
@@ -31,7 +31,8 @@ export const CHIEF_EXECUTIVE_TOOLS_PROMPT = [
   "- `stage_swarm_brief`: ONLY when the owner explicitly asks to launch, delegate, or run a multi-step initiative with their crew, stage a `$0.00` proposed 4-specialist Swarm Brief (`state: proposed` — zero spend until the owner approves). Never call `stage_swarm_brief` for casual or factual Q&A.",
   "- `create_usdc_paylink`: generate an instant MoonPay Commerce USDC customer paylink (Solana USDC first, Base USDC second). Selling needs no confirmation.",
   "- `propose_x402_endpoint`: stage a hosted Seller-Side x402 USDC API/content endpoint (or price update) into `/inbox` and Dinghy iMessage for Y/N owner approval before going live.",
-  "After calling any tool (at most 1–2 tool steps), reply concisely in plain prose summarizing what you found or staged.",
+  "- `render_html_preview`: when the owner asks for a UI mockup, landing section, interactive calculator, pricing table, or visual prototype, validate and stage a self-contained HTML/CSS/JS preview (`<= 96 KB`) AND include the ```html preview fenced block in your reply so Dock renders it live inline in the thread.",
+  "After calling any tool (at most 1–2 tool steps), reply concisely in plain prose summarizing what you found or staged. When sharing an interactive prototype or UI sketch, include a self-contained ```html preview fenced code block so Dock renders it live inline.",
 ].join("\n")
 
 function tokenizeQuery(query: string): string[] {

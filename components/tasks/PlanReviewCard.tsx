@@ -2,16 +2,26 @@
 
 import { useMemo, useState } from "react"
 import { parsePlanGraph, topoOrder, type PlanNode } from "@/lib/plan-graph"
+import {
+  formatCritiqueProvenanceBadge,
+  readStoredCrossModelCritique,
+} from "@/lib/critic-gate"
 
 // Plan review (P7): a plan-mode run's output ends with a ```plan graph block.
 // This card parses it, shows the ordered steps with dependencies, and — when the
 // run is linked to a task — promotes the task to In Progress and enqueues one
 // build run per node in topological order via the existing /api/runs endpoint.
 
+interface PlanReviewRunEvent {
+  kind: string
+  data: Record<string, unknown>
+}
+
 interface PlanReviewRun {
   id: string
   payload: Record<string, unknown>
   output: string | null
+  events?: PlanReviewRunEvent[]
 }
 
 function dollars(cents: number): string {
@@ -22,6 +32,22 @@ export default function PlanReviewCard({ run, taskId }: { run: PlanReviewRun; ta
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+
+  const critique = useMemo(() => {
+    const payload = run.payload as Record<string, unknown>
+    const fromPayload = readStoredCrossModelCritique(payload.critique)
+    if (fromPayload) return fromPayload
+    if (Array.isArray(run.events)) {
+      for (let i = run.events.length - 1; i >= 0; i -= 1) {
+        const ev = run.events[i]
+        if (ev?.kind === "cross_model_critique") {
+          const fromEvent = readStoredCrossModelCritique(ev.data)
+          if (fromEvent) return fromEvent
+        }
+      }
+    }
+    return null
+  }, [run.events, run.payload])
 
   const parsed = useMemo(() => {
     const payload = run.payload as Record<string, unknown>
@@ -73,11 +99,28 @@ export default function PlanReviewCard({ run, taskId }: { run: PlanReviewRun; ta
   }
 
   return (
-    <div className="rounded-lg p-3 text-[13px]" style={{ background: "rgba(124,58,237,0.08)", color: "var(--ink-2)" }}>
-      <p className="font-medium" style={{ color: "var(--ink)" }}>
+    <div
+      className="rounded-[8px] border p-3 text-[13px]"
+      style={{
+        backgroundColor: "var(--dock-canvas, #0a0a0b)",
+        borderColor: "var(--dock-line, rgba(255,255,255,0.08))",
+        color: "var(--dock-ink-2, var(--ink-2))",
+      }}
+    >
+      <p className="font-medium" style={{ color: "var(--dock-ink, var(--ink))" }}>
         Proposed plan · {order.length} step{order.length === 1 ? "" : "s"}
         {totalCents > 0 ? ` · est. ${dollars(totalCents)}` : ""}
       </p>
+      {critique && (
+        <p
+          className="mt-1 font-mono text-[11px] tabular-nums"
+          style={{ color: "#6b6b73" }}
+          data-testid="plan-critique-provenance"
+          title={critique.summary}
+        >
+          {formatCritiqueProvenanceBadge(critique)}
+        </p>
+      )}
       <ol className="mt-2 ml-4 list-decimal space-y-1">
         {order.map((node) => (
           <li key={node.id}>

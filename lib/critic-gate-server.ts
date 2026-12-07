@@ -1,0 +1,161 @@
+import type { SupabaseClient } from "@supabase/supabase-js"
+import { inferenceOrigin, resolveRuntimeShipyardKey } from "@/lib/shipyard-connect-server"
+import {
+  buildCrossModelCriticPrompt,
+  inferCriticModelFamily,
+  parseCrossModelCriticJson,
+  type CrossModelCritique,
+} from "@/lib/critic-gate"
+
+export interface ExecuteCrossModelCriticParams {
+  admin: SupabaseClient
+  workspaceId: string
+  creatorUserId: string
+  isInstanceOwner: boolean
+  shipyardKey: string
+  goal: string
+  deliverable: string
+  mode: string
+  authorModel: string | null
+  fetchImpl?: typeof fetch
+  baseUrlOverride?: string
+}
+
+function parseHeaderCostUsd(res: Response, bodyObj: Record<string, unknown> | null): number | null {
+  const rawHeader = res.headers.get("x-shipyard-cost-usd")
+  if (rawHeader !== null && rawHeader.trim() !== "") {
+    const n = Number(rawHeader)
+    if (Number.isFinite(n) && n >= 0) return n
+  }
+  const xs = bodyObj?.x_shipyard
+  if (xs && typeof xs === "object" && !Array.isArray(xs)) {
+    const cost = (xs as Record<string, unknown>).costUsd
+    if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) return cost
+  }
+  return null
+}
+
+function parseServedModel(res: Response, bodyObj: Record<string, unknown> | null): string | null {
+  const headerModel = res.headers.get("x-shipyard-model")
+  if (headerModel && headerModel.trim()) return headerModel.trim()
+
+  const xs = bodyObj?.x_shipyard
+  if (xs && typeof xs === "object" && !Array.isArray(xs)) {
+    const xsModel = (xs as Record<string, unknown>).model
+    if (typeof xsModel === "string" && xsModel.trim()) return xsModel.trim()
+  }
+
+  const bodyModel = bodyObj?.model
+  if (typeof bodyModel === "string" && bodyModel.trim() && bodyModel.trim() !== "auto") {
+    return bodyModel.trim()
+  }
+  return null
+}
+
+function extractChatContent(bodyObj: Record<string, unknown> | null): string {
+  if (!bodyObj) return ""
+  const choices = bodyObj.choices
+  if (!Array.isArray(choices) || choices.length === 0) return ""
+  const first = choices[0]
+  if (!first || typeof first !== "object") return ""
+  const msg = (first as Record<string, unknown>).message
+  if (!msg || typeof msg !== "object") return ""
+  const content = (msg as Record<string, unknown>).content
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part
+        if (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string") {
+          return (part as { text: string }).text
+        }
+        return ""
+      })
+      .join("")
+  }
+  return ""
+}
+
+/**
+ * Executes a single cross-family adversarial P0/P1 critic pass against `shipyard-inference`
+ * (`model: "auto"`, `shipyard.exclude_families: [authorFamily]`, `min_tier: "standard"`).
+ *
+ * Reads real `x-shipyard-model` and `x-shipyard-cost-usd` headers from the gateway response.
+ * Never throws — returns `null` on timeout, network failure, or missing credentials so the
+ * worker run fails open cleanly.
+ */
+export async function executeCrossModelCriticPass(
+  params: ExecuteCrossModelCriticParams,
+): Promise<CrossModelCritique | null> {
+  try {
+    let apiKey = typeof params.shipyardKey === "string" ? params.shipyardKey.trim() : ""
+    if (!apiKey) {
+      const resolved = await resolveRuntimeShipyardKey(params.admin, {
+        workspaceId: params.workspaceId,
+        ownerId: params.creatorUserId,
+        isOwnerHint: params.isInstanceOwner,
+      }).catch(() => ({ source: "none" as const }))
+      if (resolved.source === "connection" || resolved.source === "owner_env") {
+        apiKey = resolved.key.trim()
+      }
+    }
+    if (!apiKey) return null
+
+    const baseURL = (
+      params.baseUrlOverride?.trim() ||
+      process.env.SHIPYARD_INFERENCE_URL?.trim() ||
+      `${inferenceOrigin()}/v1`
+    ).replace(/\/+$/, "")
+
+    const authorFamily = inferCriticModelFamily(params.authorModel)
+    const { system, prompt } = buildCrossModelCriticPrompt({
+      goal: params.goal,
+      deliverable: params.deliverable,
+      mode: params.mode,
+      authorModel: params.authorModel,
+      authorFamily,
+    })
+
+    const fetchFn = params.fetchImpl ?? globalThis.fetch
+    const res = await fetchFn(`${baseURL}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${apiKey}`,
+        "x-dock-run": "critic-gate",
+      },
+      body: JSON.stringify({
+        model: "auto",
+        max_tokens: 900,
+        temperature: 0.1,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: prompt },
+        ],
+        shipyard: {
+          min_tier: "standard",
+          exclude_families: authorFamily !== "other" ? [authorFamily] : [],
+          providers: ["hopscotch", "openai", "anthropic", "nous", "openrouter"],
+          attempt_timeout_ms: 25_000,
+        },
+      }),
+      signal: AbortSignal.timeout(25_000),
+    })
+
+    if (!res.ok) return null
+
+    const bodyObj = (await res.json().catch(() => null)) as Record<string, unknown> | null
+    const rawContent = extractChatContent(bodyObj)
+    const criticModel = parseServedModel(res, bodyObj)
+    const costUsd = parseHeaderCostUsd(res, bodyObj)
+
+    return parseCrossModelCriticJson(rawContent, {
+      authorModel: params.authorModel,
+      criticModel,
+      costUsd,
+    })
+  } catch {
+    return null
+  }
+}

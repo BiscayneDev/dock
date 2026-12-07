@@ -64,6 +64,12 @@ import {
   shouldAutoRetryFailure,
   type DeviceHeartbeatSample,
 } from "@/lib/run-economics"
+import {
+  formatCritiqueRevisionPrompt,
+  shouldRunCrossModelCritique,
+  type CrossModelCritique,
+} from "@/lib/critic-gate"
+import { executeCrossModelCriticPass } from "@/lib/critic-gate-server"
 
 export const MAX_WORKER_STEPS = 8
 
@@ -424,6 +430,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   if (skillBlock) systemParts.push(`SKILLS RELEVANT TO THIS RUN (descriptions only):\n${skillBlock}`)
 
   const deliverables: Array<{ title: string; markdown: string }> = []
+  let stagedProposalCount = 0
   let stepIndex = 0
   let completedStepCount = 0
   let budgetStoppedMidRun = false
@@ -459,7 +466,11 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       deliverables.push(d)
     },
     callFlagKnowledge: callFlagKnowledgeTool,
-    stageGithubProposal: stageGithubProposalDecision,
+    stageGithubProposal: async (proposalParams) => {
+      const staged = await stageGithubProposalDecision(proposalParams)
+      stagedProposalCount += 1
+      return staged
+    },
     stageCommerceProposal: stageCommerceProposalDecision,
     inspectWorkspace: async ({ admin: db, workspaceId }) => {
       const [{ data: briefRows }, { count: pendingApprovals }] = await Promise.all([
@@ -741,6 +752,77 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       }
     }
 
+    // Signal 1: Cross-Model Adversarial P0/P1 Critic Gate (independent model family via exclude_families).
+    let critique: CrossModelCritique | null = null
+    let criticCostCents = 0
+    const shipyardGateKey = creatorPerms.shipyard
+    if (
+      shouldRunCrossModelCritique({
+        mode,
+        stagedPrCount: stagedProposalCount,
+        budgetCents: run.budgetCents,
+        outputText: finalOutput,
+      }) &&
+      (shipyardGateKey.source === "connection" || shipyardGateKey.source === "owner_env")
+    ) {
+      await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+      const authorModel = capture.calls.at(-1)?.model ?? null
+      critique = await executeCrossModelCriticPass({
+        admin,
+        workspaceId: run.workspaceId,
+        creatorUserId: creatorPerms.creatorUserId,
+        isInstanceOwner: creatorPerms.isInstanceOwner,
+        shipyardKey: shipyardGateKey.key,
+        goal: prompt,
+        deliverable: finalOutput,
+        mode,
+        authorModel,
+      })
+
+      if (critique) {
+        criticCostCents = Math.max(0, centsFromUsd(critique.costUsd) ?? 0)
+        if (critique.verdict === "revise" && critique.p0.length > 0) {
+          const preRevisionTelemetry = collectRunTelemetry(allSteps, capture)
+          const accruedPrimaryCents = centsFromUsd(preRevisionTelemetry?.costUsd) ?? estimate
+          const spentBeforeRevision = run.spentCents + accruedPrimaryCents + criticCostCents
+          const revisionEstimateCents = Math.max(1, Math.min(estimate, 5))
+          if (canSpend(spentBeforeRevision, revisionEstimateCents, run.budgetCents)) {
+            try {
+              await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+              const revisionPrompt = formatCritiqueRevisionPrompt(effectivePrompt, finalOutput, critique)
+              const revision = await generateText({
+                model: model.model,
+                headers: { "x-dock-run": "worker" },
+                ...(finalSystem ? { system: finalSystem } : {}),
+                prompt: revisionPrompt,
+                maxOutputTokens: 1400,
+                abortSignal: AbortSignal.timeout(60_000),
+              })
+              allSteps = [...allSteps, ...revision.steps]
+              const revisedText = (revision.text ?? "").trim()
+              if (revisedText.length > 0) {
+                finalOutput = revision.text
+                critique.revised = true
+                const preview = cleanStreamingPreview(finalOutput)
+                if (preview) {
+                  emitStream({ kind: "text_delta", runId: run.id, agentKey: run.agentKey, preview })
+                }
+              }
+            } catch {
+              // Fail open on revision error: keep original finalOutput and record unrevised critique.
+            }
+          }
+        }
+
+        await addEvent(
+          admin,
+          run.id,
+          "cross_model_critique",
+          critique as unknown as Record<string, unknown>,
+        ).catch(() => null)
+      }
+    }
+
     const telemetry = collectRunTelemetry(allSteps, capture)
     // The model the gateway actually served (x_shipyard frame or header, read by capture).
     const served = capture.calls[capture.calls.length - 1]
@@ -748,7 +830,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     const reportedCents = centsFromUsd(telemetry?.costUsd)
     // Unknown cost (e.g. BYO-key providers report none) is charged the estimate, so the cap still bites.
     // Clamp metered charge to remaining run budget so mid-run stops never exceed cap.
-    const rawCostCents = reportedCents ?? estimate
+    const rawCostCents = (reportedCents ?? estimate) + criticCostCents
     const costCents = Math.min(rawCostCents, Math.max(0, run.budgetCents - run.spentCents))
     await addEvent(admin, run.id, EVENT.modelCall, {
       role: "execution",
@@ -762,6 +844,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       routingTokens: telemetry?.routingTokens ?? null,
       failoverCount: telemetry?.failoverCount ?? 0,
       costUsd: telemetry?.costUsd ?? null,
+      criticCostUsd: critique?.costUsd ?? null,
       costCents,
       estimated: reportedCents === null,
     })
@@ -771,7 +854,15 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     if (isPlan) {
       const { error: payloadError } = await admin
         .from("task_runs")
-        .update({ payload: { ...run.payload, mode: "plan", planOutput: true }, updated_at: new Date().toISOString() })
+        .update({
+          payload: {
+            ...run.payload,
+            mode: "plan",
+            planOutput: true,
+            ...(critique ? { critique } : {}),
+          },
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", run.id)
       // Never fails the run: the output is already stored.
       void payloadError
@@ -780,6 +871,15 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       const { error: payloadError } = await admin
         .from("task_runs")
         .update({ payload: { ...run.payload, mode: "explore" }, updated_at: new Date().toISOString() })
+        .eq("id", run.id)
+      void payloadError
+    } else if (critique) {
+      const { error: payloadError } = await admin
+        .from("task_runs")
+        .update({
+          payload: { ...run.payload, critique },
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", run.id)
       void payloadError
     }

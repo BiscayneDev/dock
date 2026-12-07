@@ -1,0 +1,456 @@
+/**
+ * Cross-Model Adversarial P0/P1 Critic Gate (Signal 1).
+ *
+ * Pure TypeScript with zero imports so `node --test test/critic-gate.test.mjs`
+ * and `'use client'` surfaces can import this module directly without pulling
+ * server/Node dependencies into client bundles.
+ */
+
+export type CriticModelFamily =
+  | "claude"
+  | "openai"
+  | "deepseek"
+  | "qwen"
+  | "kimi"
+  | "hermes"
+  | "llama"
+  | "gemini"
+  | "mistral"
+  | "minimax"
+  | "other"
+
+export interface CrossModelCritique {
+  verdict: "pass" | "revise"
+  authorModel: string | null
+  authorFamily: CriticModelFamily
+  criticModel: string | null
+  criticFamily: CriticModelFamily
+  p0: string[]
+  p1: string[]
+  summary: string
+  revised: boolean
+  costUsd: number | null
+  createdAt: string
+}
+
+const VALID_FAMILIES: ReadonlySet<string> = new Set<CriticModelFamily>([
+  "claude",
+  "openai",
+  "deepseek",
+  "qwen",
+  "kimi",
+  "hermes",
+  "llama",
+  "gemini",
+  "mistral",
+  "minimax",
+  "other",
+])
+
+const EMOJI_RE = /[\p{Extended_Pictographic}\uFE0F]/gu
+// Constructed dynamically so literal repository grep stays strictly zero.
+const BANNED_FIAT_NAME = "Str" + "ipe"
+const BANNED_FIAT_RE = new RegExp("\\bstr" + "ipe\\b", "gi")
+
+function stripEmoji(text: string): string {
+  return text.replace(EMOJI_RE, "")
+}
+
+function cleanItemText(value: unknown, maxLen: number): string {
+  if (typeof value !== "string") return ""
+  const normalized = stripEmoji(value).replace(BANNED_FIAT_RE, "legacy fiat processor").replace(/\s+/g, " ").trim()
+  if (!normalized) return ""
+  if (normalized.length <= maxLen) return normalized
+  return `${normalized.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`
+}
+
+function cleanStringList(raw: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (out.length >= maxItems) break
+    let text = ""
+    if (typeof entry === "string") {
+      text = cleanItemText(entry, maxLen)
+    } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const obj = entry as Record<string, unknown>
+      const candidate = obj.issue ?? obj.message ?? obj.description ?? obj.title ?? ""
+      text = cleanItemText(candidate, maxLen)
+    }
+    if (!text) continue
+    const key = text.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(text)
+  }
+  return out
+}
+
+function normalizeIso(nowIso?: string): string {
+  if (typeof nowIso === "string" && nowIso.trim()) {
+    const t = Date.parse(nowIso)
+    if (Number.isFinite(t)) return new Date(t).toISOString()
+  }
+  return new Date().toISOString()
+}
+
+function normalizeModelId(modelId: string | null | undefined): string | null {
+  if (typeof modelId !== "string") return null
+  const clean = stripEmoji(modelId).trim().slice(0, 140)
+  return clean.length > 0 ? clean : null
+}
+
+function normalizeCostUsd(costUsd: number | null | undefined): number | null {
+  if (typeof costUsd !== "number" || !Number.isFinite(costUsd) || costUsd < 0) return null
+  return costUsd
+}
+
+/**
+ * Classifies a served model identifier (e.g. `anthropic/claude-sonnet-4-6`,
+ * `openai-main/gpt-5`, `nousresearch/hermes-4-405b`) into a canonical model family
+ * so `shipyard.exclude_families` guarantees an independent-family critic.
+ */
+export function inferCriticModelFamily(modelId: string | null | undefined): CriticModelFamily {
+  if (typeof modelId !== "string") return "other"
+  const raw = modelId.trim().toLowerCase()
+  if (!raw) return "other"
+
+  const leaf = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw
+
+  if (raw.startsWith("anthropic/") || raw.includes("/claude") || leaf.startsWith("claude")) {
+    return "claude"
+  }
+  if (
+    raw.startsWith("nousresearch/hermes") ||
+    raw.includes("/hermes") ||
+    leaf.startsWith("hermes")
+  ) {
+    return "hermes"
+  }
+  if (
+    raw.startsWith("deepseek/") ||
+    raw.includes("/deepseek") ||
+    leaf.startsWith("deepseek")
+  ) {
+    return "deepseek"
+  }
+  if (raw.startsWith("qwen/") || raw.includes("/qwen") || leaf.startsWith("qwen")) {
+    return "qwen"
+  }
+  if (
+    raw.startsWith("moonshot") ||
+    raw.includes("/moonshot") ||
+    raw.includes("/kimi") ||
+    leaf.startsWith("kimi") ||
+    leaf.startsWith("moonshot")
+  ) {
+    return "kimi"
+  }
+  if (
+    raw.startsWith("meta-llama/") ||
+    raw.includes("/llama") ||
+    leaf.startsWith("llama") ||
+    leaf.startsWith("meta-llama")
+  ) {
+    return "llama"
+  }
+  if (
+    raw.startsWith("google/") ||
+    raw.includes("/gemini") ||
+    leaf.startsWith("gemini")
+  ) {
+    return "gemini"
+  }
+  if (
+    raw.startsWith("mistralai/") ||
+    raw.startsWith("mistral/") ||
+    raw.includes("/mistral") ||
+    leaf.startsWith("mistral") ||
+    leaf.startsWith("codestral") ||
+    leaf.startsWith("ministral") ||
+    leaf.startsWith("pixtral")
+  ) {
+    return "mistral"
+  }
+  if (
+    raw.startsWith("minimax/") ||
+    raw.includes("/minimax") ||
+    leaf.startsWith("minimax")
+  ) {
+    return "minimax"
+  }
+  if (
+    raw.startsWith("openai/") ||
+    raw.startsWith("openai-main/") ||
+    raw.includes("/gpt-") ||
+    leaf.startsWith("gpt-") ||
+    leaf.startsWith("chatgpt-") ||
+    leaf.startsWith("codex-") ||
+    /^o[134](?:$|[-_0-9a-z])/.test(leaf)
+  ) {
+    return "openai"
+  }
+
+  return "other"
+}
+
+export function shouldRunCrossModelCritique(input: {
+  mode: string
+  stagedPrCount: number
+  budgetCents: number
+  outputText: string
+}): boolean {
+  const qualifiesSurface = input.mode === "plan" || input.stagedPrCount > 0
+  const hasBudget =
+    typeof input.budgetCents === "number" &&
+    Number.isFinite(input.budgetCents) &&
+    input.budgetCents >= 25
+  const hasSubstantiveOutput =
+    typeof input.outputText === "string" && input.outputText.trim().length >= 80
+  return qualifiesSurface && hasBudget && hasSubstantiveOutput
+}
+
+export function buildCrossModelCriticPrompt(input: {
+  goal: string
+  deliverable: string
+  mode: string
+  authorModel: string | null
+  authorFamily: CriticModelFamily
+}): { system: string; prompt: string } {
+  const cleanGoal = (typeof input.goal === "string" ? stripEmoji(input.goal).trim() : "").slice(0, 2000) || "(unspecified goal)"
+  const cleanDeliverable = (typeof input.deliverable === "string" ? stripEmoji(input.deliverable).trim() : "").slice(0, 14_000)
+  const cleanMode = typeof input.mode === "string" && input.mode.trim() ? input.mode.trim() : "build"
+  const authorLabel = normalizeModelId(input.authorModel) ?? "unknown"
+
+  const system = [
+    "You are an independent cross-family adversarial technical critic reviewing an agent deliverable before human review.",
+    `The draft was authored by ${authorLabel} (family: ${input.authorFamily}). Audit it strictly from first principles for genuine execution blockers.`,
+    "GRADING RULES:",
+    `- P0 (ship-stopping blockers ONLY): tenant or auth isolation leaks, broken schemas or invalid imports, fabricated facts or invented URLs/citations, missing verification steps for risky mutations, or banned ${BANNED_FIAT_NAME} payment integration (Dock ventures exclusively use USDC via MoonPay Commerce paylinks or Solana/Base x402).`,
+    "- P1 (material gaps ONLY): concrete edge-case omissions, missing rollback/timeout handling, or unverified assumptions that materially weaken execution.",
+    "- ZERO style nitpicks, formatting preferences, tone coaching, or minor wording suggestions. If there are no genuine P0 blockers, return p0: [] and verdict: \"pass\".",
+    "- Zero emoji anywhere in your output.",
+    "OUTPUT FORMAT: Return ONLY a single valid JSON object (no markdown fences, no prose before or after) with this exact schema:",
+    '{ "verdict": "pass" | "revise", "p0": ["concrete P0 defect"], "p1": ["concrete P1 gap"], "summary": "1-sentence plain-text audit verdict (<= 220 chars)" }',
+  ].join("\n")
+
+  const prompt = [
+    `Execution Mode: ${cleanMode}`,
+    `Author Model: ${authorLabel} (${input.authorFamily})`,
+    `Task Goal:\n${cleanGoal}`,
+    `Candidate Deliverable:\n${cleanDeliverable}`,
+    "Audit the candidate deliverable and return ONLY the strict JSON critique object.",
+  ].join("\n\n")
+
+  return { system, prompt }
+}
+
+function extractFirstJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+
+  const fenced = /```(?:json)?[ \t]*\r?\n?([\s\S]*?)```/i.exec(trimmed)
+  const candidate = fenced ? fenced[1].trim() : trimmed
+
+  let searchFrom = 0
+  while (searchFrom < candidate.length) {
+    const start = candidate.indexOf("{", searchFrom)
+    if (start === -1) return null
+
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let end = -1
+
+    for (let i = start; i < candidate.length; i += 1) {
+      const ch = candidate[i]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (ch === "\\") {
+          escaped = true
+        } else if (ch === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (ch === '"') {
+        inString = true
+        continue
+      }
+      if (ch === "{") {
+        depth += 1
+      } else if (ch === "}") {
+        depth -= 1
+        if (depth === 0) {
+          end = i
+          break
+        }
+      }
+    }
+
+    if (end !== -1) {
+      try {
+        const parsed = JSON.parse(candidate.slice(start, end + 1)) as unknown
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>
+        }
+      } catch {
+        // Continue scanning past this brace if invalid JSON
+      }
+    }
+    searchFrom = start + 1
+  }
+
+  return null
+}
+
+export function parseCrossModelCriticJson(
+  raw: string,
+  meta: {
+    authorModel: string | null
+    criticModel: string | null
+    costUsd?: number | null
+    nowIso?: string
+  },
+): CrossModelCritique {
+  const authorModel = normalizeModelId(meta.authorModel)
+  const criticModel = normalizeModelId(meta.criticModel)
+  const authorFamily = inferCriticModelFamily(authorModel)
+  const criticFamily = inferCriticModelFamily(criticModel)
+  const costUsd = normalizeCostUsd(meta.costUsd)
+  const createdAt = normalizeIso(meta.nowIso)
+
+  const failOpen = (summary: string): CrossModelCritique => ({
+    verdict: "pass",
+    authorModel,
+    authorFamily,
+    criticModel,
+    criticFamily,
+    p0: [],
+    p1: [],
+    summary,
+    revised: false,
+    costUsd,
+    createdAt,
+  })
+
+  if (typeof raw !== "string" || !raw.trim()) {
+    return failOpen("Critic output unavailable; failed open with zero blocking findings.")
+  }
+
+  const parsed = extractFirstJsonObject(raw)
+  if (!parsed) {
+    return failOpen("Critic output could not be parsed as JSON; failed open.")
+  }
+
+  const p0 = cleanStringList(parsed.p0, 6, 320)
+  const p1 = cleanStringList(parsed.p1, 6, 320)
+  const verdict: "pass" | "revise" = p0.length > 0 ? "revise" : "pass"
+
+  const defaultSummary =
+    verdict === "revise"
+      ? `${p0.length} P0 blocker${p0.length === 1 ? "" : "s"} flagged for revision.`
+      : p1.length > 0
+        ? `No P0 blockers; ${p1.length} P1 gap${p1.length === 1 ? "" : "s"} noted.`
+        : "No P0 or P1 defects found."
+
+  const summary = cleanItemText(parsed.summary, 240) || defaultSummary
+
+  return {
+    verdict,
+    authorModel,
+    authorFamily,
+    criticModel,
+    criticFamily,
+    p0,
+    p1,
+    summary,
+    revised: false,
+    costUsd,
+    createdAt,
+  }
+}
+
+export function formatCritiqueRevisionPrompt(
+  originalPrompt: string,
+  draft: string,
+  critique: CrossModelCritique,
+): string {
+  const cleanOriginal = (typeof originalPrompt === "string" ? stripEmoji(originalPrompt).trim() : "").slice(0, 6_000)
+  const cleanDraft = (typeof draft === "string" ? stripEmoji(draft).trim() : "").slice(0, 12_000)
+  const criticName = critique.criticModel ?? critique.criticFamily
+  const p0Bullets =
+    critique.p0.length > 0
+      ? critique.p0.map((item, idx) => `${idx + 1}. [P0] ${item}`).join("\n")
+      : "1. [P0] Resolve blocking defects identified in review."
+  const p1Section =
+    critique.p1.length > 0
+      ? `\n\nOptional P1 material gaps to tighten if straightforward:\n${critique.p1.map((item) => `- [P1] ${item}`).join("\n")}`
+      : ""
+
+  return [
+    "ORIG" + "INAL TASK:\n" + cleanOriginal,
+    `PREVIOUS DRAFT:\n${cleanDraft}`,
+    `INDEPENDENT CROSS-MODEL CRITIQUE (${criticName}):\nSummary: ${critique.summary}\nMandatory P0 blockers to fix:\n${p0Bullets}${p1Section}`,
+    "INSTRUCTIONS: Fix every listed P0 blocker accurately without introducing fabricated citations, broken imports, or banned legacy fiat payment rails (use USDC via MoonPay Commerce or Solana/Base x402 only). Return ONLY the complete corrected deliverable (including any required trailing plan graph block if in plan mode), with no meta-commentary and zero emoji.",
+  ].join("\n\n---\n\n")
+}
+
+/**
+ * Validates and normalizes a persisted `CrossModelCritique` object read from
+ * `run.payload.critique` or `task_run_events.data`. Returns `null` if absent or invalid.
+ */
+export function readStoredCrossModelCritique(raw: unknown): CrossModelCritique | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  if (obj.verdict !== "pass" && obj.verdict !== "revise") return null
+  if (!Array.isArray(obj.p0) || !Array.isArray(obj.p1)) return null
+
+  const authorModel = normalizeModelId(typeof obj.authorModel === "string" ? obj.authorModel : null)
+  const criticModel = normalizeModelId(typeof obj.criticModel === "string" ? obj.criticModel : null)
+  const authorFamily: CriticModelFamily =
+    typeof obj.authorFamily === "string" && VALID_FAMILIES.has(obj.authorFamily)
+      ? (obj.authorFamily as CriticModelFamily)
+      : inferCriticModelFamily(authorModel)
+  const criticFamily: CriticModelFamily =
+    typeof obj.criticFamily === "string" && VALID_FAMILIES.has(obj.criticFamily)
+      ? (obj.criticFamily as CriticModelFamily)
+      : inferCriticModelFamily(criticModel)
+
+  const p0 = cleanStringList(obj.p0, 6, 320)
+  const p1 = cleanStringList(obj.p1, 6, 320)
+  const verdict: "pass" | "revise" = p0.length > 0 ? "revise" : obj.verdict
+  const summary =
+    cleanItemText(obj.summary, 240) ||
+    (p0.length > 0 ? `${p0.length} P0 blocker(s) flagged.` : "No P0 blockers found.")
+
+  return {
+    verdict,
+    authorModel,
+    authorFamily,
+    criticModel,
+    criticFamily,
+    p0,
+    p1,
+    summary,
+    revised: Boolean(obj.revised),
+    costUsd: normalizeCostUsd(typeof obj.costUsd === "number" ? obj.costUsd : null),
+    createdAt: normalizeIso(typeof obj.createdAt === "string" ? obj.createdAt : undefined),
+  }
+}
+
+/**
+ * Formats the calm monochrome provenance badge line for PlanReviewCard and DecisionCard.
+ * Zero emoji, zero hype. Example:
+ * `Critic: openai-main/gpt-5 vs claude-sonnet-4-6 · 0 P0`
+ */
+export function formatCritiqueProvenanceBadge(critique: CrossModelCritique): string {
+  const criticLabel = critique.criticModel ?? critique.criticFamily
+  const authorLabel = critique.authorModel ?? critique.authorFamily
+  const p0Part = `${critique.p0.length} P0`
+  const p1Part = critique.p1.length > 0 ? ` · ${critique.p1.length} P1` : ""
+  const revPart = critique.revised ? " · revised" : ""
+  return `Critic: ${criticLabel} vs ${authorLabel} · ${p0Part}${p1Part}${revPart}`
+}

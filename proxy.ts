@@ -23,6 +23,7 @@ const PUBLIC_EXACT_PATHS = [
   "/",
   "/agents.md",
   "/llms.txt",
+  "/manifest.webmanifest",
   "/api/agents/signup",
   "/api/notify",
   "/api/health",
