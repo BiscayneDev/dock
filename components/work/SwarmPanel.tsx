@@ -135,10 +135,21 @@ function getMonogram(agentName: string, agentKey: string): string {
 }
 
 function cleanAssignmentPreview(prompt: string, deliverableFallback?: string): string {
-  const collapsed = prompt.replace(/\s+/g, " ").trim()
-  if (collapsed.length > 0) return collapsed
   const fallback = (deliverableFallback ?? "").replace(/\s+/g, " ").trim()
-  return fallback || "Scoped specialist deliverable queued on approval."
+  if (fallback.length > 0) return fallback
+
+  const deliverableLine = prompt.match(/(?:^|\n)\s*Deliverable:\s*([^\n]+)/i)?.[1]?.trim()
+  if (deliverableLine) return deliverableLine
+
+  const stripped = prompt
+    .split("\n")[0]
+    ?.replace(/^Role:\s*[^—–-]+[\s—–-]+/i, "")
+    .replace(/\s+for:\s*["“].*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (stripped && stripped.length > 0) return stripped
+
+  return "Scoped specialist deliverable queued on approval."
 }
 
 function runStatusLabel(status: SwarmRunView["status"]): string {
@@ -1148,9 +1159,9 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
               setGoalInput(event.target.value)
               if (composeError) setComposeError(null)
             }}
-            placeholder="Describe an objective in one sentence to stage a 4-agent swarm brief…"
+            placeholder="Describe an objective to stage a 4-agent swarm…"
             maxLength={280}
-            aria-label="Describe an objective in one sentence to stage a 4-agent swarm brief"
+            aria-label="Describe an objective to stage a 4-agent swarm"
             className="min-h-[36px] min-w-0 flex-1 rounded-[8px] border px-3 py-1.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
             style={{
               backgroundColor: "var(--dock-canvas)",

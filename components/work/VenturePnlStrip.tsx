@@ -40,6 +40,38 @@ export function VenturePnlStrip({ data }: { data: VenturePnlSummaryPayload | nul
   const w = data.pnl.sevenDay
   const activeEndpoints = data.endpoints.filter((e) => e.status === "active").length
   const netPositive = w.netUsd >= 0
+  const hasRevenueActivity =
+    data.commerce.connected || activeEndpoints > 0 || w.earnedUsdc > 0 || data.pnl.allTime.earnedUsdc > 0
+
+  if (!hasRevenueActivity) {
+    return (
+      <div
+        data-venture-pnl-strip="true"
+        className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border px-4 py-2.5"
+        style={{
+          backgroundColor: "var(--dock-panel)",
+          borderColor: "var(--dock-line)",
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
+          <span className="font-mono text-[11px] uppercase tracking-[0.05em]" style={{ color: "#6b6b73" }}>
+            Revenue rail
+          </span>
+          <span style={{ color: "var(--dock-ink-2)" }}>
+            Non-custodial USDC settlement via x402 &amp; PayBox
+          </span>
+        </div>
+
+        <Link
+          href="/settings"
+          className="font-mono text-[11.5px] underline underline-offset-[3px] hover:text-[var(--dock-ink)] [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:items-center"
+          style={{ color: "var(--dock-ink)" }}
+        >
+          Connect wallet
+        </Link>
+      </div>
+    )
+  }
 
   return (
     <div

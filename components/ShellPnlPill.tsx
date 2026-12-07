@@ -92,26 +92,19 @@ export function DesktopRailPnlMeter() {
     <Link
       href="/settings"
       data-shell-pnl-meter="desktop"
-      className="mb-2.5 block rounded-[8px] border px-2.5 py-2 transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
-      style={{
-        borderColor: "var(--dock-line)",
-        backgroundColor: "rgba(255, 255, 255, 0.015)",
-      }}
-      title="View Venture P&L ledger and monthly spend cap in Settings"
+      className="mb-2 block rounded-[8px] px-2.5 py-1.5 transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
+      title={
+        isUncapped
+          ? "View Venture P&L ledger and set a monthly spend cap in Settings"
+          : "View Venture P&L ledger and monthly spend cap in Settings"
+      }
     >
       <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums">
         <span style={{ color: "var(--dock-ink-2)" }}>7d P&amp;L</span>
         <span style={{ color: isNegative ? "#f0b9b9" : "var(--dock-ink)" }}>{netLabel}</span>
       </div>
       <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums">
-        <span style={{ color: "var(--dock-ink-2)" }}>
-          Spend{" "}
-          {isUncapped && (
-            <span className="underline underline-offset-[2px]" style={{ color: "var(--dock-ink)" }}>
-              set cap
-            </span>
-          )}
-        </span>
+        <span style={{ color: "var(--dock-ink-2)" }}>Month spend</span>
         <span
           className="truncate"
           style={{ color: isPaused ? "#f0b9b9" : "var(--dock-ink)" }}
