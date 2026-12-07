@@ -6,7 +6,11 @@ import { notificationEmitter, addRecentNotification } from "@/lib/notificationEm
 import type { NotificationPayload } from "@/lib/notificationEmitter"
 import type { Task, Column } from "@/lib/tasks"
 import { assistantContext } from "@/lib/assistant-store"
-import { readTasksForContext, writeTasksForContext } from "@/lib/tasks-store"
+import {
+  deleteTaskForContext,
+  getTaskForContext,
+  updateTaskForContext,
+} from "@/lib/tasks-store"
 
 const GOALS_PATH = join(process.cwd(), "data", "goals.json")
 
@@ -143,14 +147,12 @@ export async function PATCH(
     const allowOwnerSideEffects = !ctx || ctx.isOwner
     const { id } = await params
     const body = (await request.json()) as Record<string, unknown>
-    const tasks = await readTasksForContext(ctx)
 
-    const index = tasks.findIndex((t) => t.id === id)
-    if (index === -1) {
+    const oldTask = await getTaskForContext(ctx, id)
+    if (!oldTask) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 })
     }
 
-    const oldTask = tasks[index]
     const hasGoalId = "goalId" in body
     const newGoalId = hasGoalId ? (body.goalId as string | null) : undefined
 
@@ -175,8 +177,10 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid column" }, { status: 400 })
     }
 
-    const updated = tasks.map((t, i) => (i === index ? updatedTask : t))
-    await writeTasksForContext(ctx, updated)
+    const saved = await updateTaskForContext(ctx, id, updatedTask)
+    if (!saved) {
+      return NextResponse.json({ error: "Task not found" }, { status: 404 })
+    }
 
     if (allowOwnerSideEffects && hasGoalId) {
       await updateGoalLinks(id, newGoalId, oldTask.goalId ?? null)
@@ -204,20 +208,20 @@ export async function DELETE(
     const ctx = await assistantContext()
     const allowOwnerSideEffects = !ctx || ctx.isOwner
     const { id } = await params
-    const tasks = await readTasksForContext(ctx)
 
-    const index = tasks.findIndex((t) => t.id === id)
-    if (index === -1) {
+    const taskToDelete = await getTaskForContext(ctx, id)
+    if (!taskToDelete) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 })
     }
 
-    const taskToDelete = tasks[index]
     if (allowOwnerSideEffects && taskToDelete.goalId) {
       await updateGoalLinks(id, null, taskToDelete.goalId)
     }
 
-    const updated = tasks.filter((t) => t.id !== id)
-    await writeTasksForContext(ctx, updated)
+    const deleted = await deleteTaskForContext(ctx, id)
+    if (!deleted) {
+      return NextResponse.json({ error: "Task not found" }, { status: 404 })
+    }
 
     return NextResponse.json({ success: true })
   } catch {

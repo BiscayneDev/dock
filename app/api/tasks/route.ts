@@ -5,11 +5,11 @@ import { quoteBriefTools } from "@/lib/brief-quote"
 import { appendEvent, ensureTaskConversation } from "@/lib/conversations"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 import { assistantContext } from "@/lib/assistant-store"
-import { readTasksForContext, writeTasksForContext } from "@/lib/tasks-store"
+import { createTaskForContext, listTasksForContext } from "@/lib/tasks-store"
 
 export async function GET() {
   const ctx = await assistantContext()
-  const tasks = await readTasksForContext(ctx)
+  const tasks = await listTasksForContext(ctx)
   return NextResponse.json(tasks)
 }
 
@@ -17,7 +17,6 @@ export async function POST(request: Request) {
   try {
     const ctx = await assistantContext()
     const body = await request.json()
-    const tasks = await readTasksForContext(ctx)
 
     const newTask: Task = {
       id: `task-${Date.now()}`,
@@ -52,8 +51,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const updated = [...tasks, newTask]
-    await writeTasksForContext(ctx, updated)
+    await createTaskForContext(ctx, newTask)
 
     if ((!ctx || ctx.isOwner) && newTask.column === "planning") {
       const conversation = await ensureTaskConversation({
