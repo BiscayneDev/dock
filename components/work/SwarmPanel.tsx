@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObjec
 import Link from "next/link"
 import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
 import { extractHtmlPreviewsFromMarkdown } from "@/lib/html-preview-pure"
+import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { useRouter } from "next/navigation"
 import {
   consumeSwarmSseBuffer,
@@ -310,6 +311,12 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
   const [briefs, setBriefs] = useState<HydratedSwarmBrief[]>([])
   const [chiefName, setChiefName] = useState<string | null>(null)
   const [selectedBriefId, setSelectedBriefId] = useState<string | null>(null)
+  // Dinghy deep link (/work?brief=<briefId>): seed the selection once, client-only after hydration.
+  // Unknown ids fall through to the first visible brief exactly as before.
+  useEffect(() => {
+    const fromUrl = readDeepLinkId(new URLSearchParams(window.location.search).get("brief"))
+    if (fromUrl) setSelectedBriefId((current) => current ?? fromUrl)
+  }, [])
   const [initialLoading, setInitialLoading] = useState(true)
 
   const [goalInput, setGoalInput] = useState("")

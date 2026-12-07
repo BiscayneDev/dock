@@ -25,6 +25,7 @@ import {
 } from "./commerce-rail.ts"
 import { DECISION_DEFAULT_TTL_MS } from "./decisions.ts"
 import { sendConnectorEvent } from "./connector-webhook.ts"
+import { dockDecisionDeepLink } from "./dock-deep-links.ts"
 import { claimPendingDecisionRow, rollbackDecisionRowToPending } from "./github-proposals-server.ts"
 
 export const EVENT_COMMERCE_PROPOSAL_STAGED = "commerce_proposal_staged"
@@ -594,7 +595,7 @@ export async function stageCommerceProposalDecision(params: {
           destination: destinationLabel,
           details_hash: hash,
           expires_at: expiresAt,
-          card_url: `${publicDockOrigin()}/inbox`,
+          card_url: dockDecisionDeepLink(publicDockOrigin(), decisionId),
         },
       }).catch(() => null)
     }

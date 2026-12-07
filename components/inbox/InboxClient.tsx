@@ -1,8 +1,9 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useState } from "react"
+import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
+import { decisionInboxKey, deepLinkNeedsAllFilter, pinDeepLinkedItem, readDeepLinkId } from "@/lib/dock-deep-links"
 import { DecisionCard } from "./DecisionCard"
 import type { InboxCardItem, InboxCounts, InboxResponse } from "./types"
 
@@ -329,6 +330,8 @@ function InboxInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const urlFilter = normalizeInboxFilter(searchParams.get("filter"))
+  const deepLinkId = readDeepLinkId(searchParams.get("d"))
+  const deepLinkKey = decisionInboxKey(deepLinkId)
 
   const [filter, setFilter] = useState<InboxFilter>(urlFilter)
   const [search, setSearch] = useState("")
@@ -384,7 +387,27 @@ function InboxInner() {
   }, [load])
 
   const counts: InboxCounts = data?.counts ?? { all: 0, "needs-you": 0, running: 0, done: 0 }
-  const items = data?.items ?? []
+  const items = pinDeepLinkedItem(data?.items ?? [], deepLinkKey)
+
+  // Deep link (?d=<decisionId>): widen a narrowed filter once when the target is not in view,
+  // then scroll it into view once. Without ?d= nothing here runs.
+  const widenedRef = useRef(false)
+  const scrolledRef = useRef(false)
+  useEffect(() => {
+    if (!deepLinkId || !data || widenedRef.current) return
+    if (deepLinkNeedsAllFilter(data.items, deepLinkKey, filter)) {
+      widenedRef.current = true
+      selectFilter("all")
+    }
+  }, [data, deepLinkId, deepLinkKey, filter, selectFilter])
+  useEffect(() => {
+    if (!deepLinkId || scrolledRef.current) return
+    const el = document.querySelector(`[data-decision-id="${deepLinkId}"]`)
+    if (el) {
+      scrolledRef.current = true
+      el.scrollIntoView({ block: "center", behavior: "smooth" })
+    }
+  }, [data, deepLinkId])
 
   return (
     <div
@@ -511,7 +534,15 @@ function InboxInner() {
       ) : (
         <ul className="flex flex-col gap-3">
           {items.map((item) => {
-            if (item.type === "decision") return <DecisionCard key={item.key} item={item} onChanged={load} />
+            if (item.type === "decision")
+              return (
+                <DecisionCard
+                  key={item.key}
+                  item={item}
+                  onChanged={load}
+                  highlighted={deepLinkKey !== null && item.key.toLowerCase() === deepLinkKey}
+                />
+              )
             if (item.type === "alert") return <AlertCard key={item.key} item={item} onChanged={load} />
             if (item.type === "brief") return <BriefCard key={item.key} item={item} onChanged={load} />
             if (item.type === "run") return <RunCard key={item.key} item={item} />

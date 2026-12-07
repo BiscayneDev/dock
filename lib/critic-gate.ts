@@ -31,6 +31,12 @@ export interface CrossModelCritique {
   revised: boolean
   costUsd: number | null
   createdAt: string
+  /** True when the critic timed out / errored / returned unparseable output (fail-open, never blocks). */
+  unavailable?: boolean
+  /** True when a post-revision critic pass re-checked the revised artifact; false when it could not run. */
+  reverified?: boolean
+  /** P0s found on the pre-revision draft (kept for audit when a re-verify cleared them). */
+  preRevisionP0?: string[]
 }
 
 const VALID_FAMILIES: ReadonlySet<string> = new Set<CriticModelFamily>([
@@ -334,6 +340,7 @@ export function parseCrossModelCriticJson(
     revised: false,
     costUsd,
     createdAt,
+    unavailable: true,
   })
 
   if (typeof raw !== "string" || !raw.trim()) {
@@ -438,7 +445,133 @@ export function readStoredCrossModelCritique(raw: unknown): CrossModelCritique |
     revised: Boolean(obj.revised),
     costUsd: normalizeCostUsd(typeof obj.costUsd === "number" ? obj.costUsd : null),
     createdAt: normalizeIso(typeof obj.createdAt === "string" ? obj.createdAt : undefined),
+    ...(obj.unavailable === true && p0.length === 0 ? { unavailable: true } : {}),
+    ...(typeof obj.reverified === "boolean" ? { reverified: obj.reverified } : {}),
+    ...(Array.isArray(obj.preRevisionP0) ? { preRevisionP0: cleanStringList(obj.preRevisionP0, 6, 320) } : {}),
   }
+}
+
+/** Stub stored when the critic pass could not run (gateway timeout / network). Never blocks. */
+export function unavailableCritique(meta: { authorModel: string | null; nowIso?: string }): CrossModelCritique {
+  const authorModel = normalizeModelId(meta.authorModel)
+  return {
+    verdict: "pass",
+    authorModel,
+    authorFamily: inferCriticModelFamily(authorModel),
+    criticModel: null,
+    criticFamily: "other",
+    p0: [],
+    p1: [],
+    summary: "Critique unavailable: the critic gateway did not respond in time.",
+    revised: false,
+    costUsd: null,
+    createdAt: normalizeIso(meta.nowIso),
+    unavailable: true,
+  }
+}
+
+/**
+ * Merges a post-revision re-verify pass into the original critique so the stamp reflects
+ * the artifact that will actually ship. `reverify === null` (timeout) keeps the original P0s:
+ * an unverified fix is not a fix.
+ */
+export function applyReverifiedCritique(
+  original: CrossModelCritique,
+  reverify: CrossModelCritique | null,
+): CrossModelCritique {
+  if (!reverify || reverify.unavailable) {
+    return { ...original, revised: true, reverified: false }
+  }
+  return {
+    ...reverify,
+    revised: true,
+    reverified: true,
+    preRevisionP0: original.p0,
+    costUsd:
+      original.costUsd === null && reverify.costUsd === null
+        ? null
+        : (original.costUsd ?? 0) + (reverify.costUsd ?? 0),
+  }
+}
+
+export interface CriticHardGateResult {
+  blocked: boolean
+  reason: "unresolved_critic_p0" | null
+  p0: string[]
+  unavailable: boolean
+  overridden: boolean
+}
+
+/**
+ * Pure hard gate: real unresolved P0 findings block approval unless explicitly overridden.
+ * Missing critique and `unavailable` critiques never block (fail-open on provider outage).
+ */
+export function evaluateCriticHardGate(
+  critique: CrossModelCritique | null,
+  opts: { overrideCritique?: boolean } = {},
+): CriticHardGateResult {
+  if (!critique) return { blocked: false, reason: null, p0: [], unavailable: false, overridden: false }
+  const unavailable = Boolean(critique.unavailable) && critique.p0.length === 0
+  if (critique.p0.length === 0) {
+    return { blocked: false, reason: null, p0: [], unavailable, overridden: false }
+  }
+  const override = opts.overrideCritique === true
+  return {
+    blocked: !override,
+    reason: override ? null : "unresolved_critic_p0",
+    p0: critique.p0,
+    unavailable: false,
+    overridden: override,
+  }
+}
+
+export type CriticGateDecision =
+  | { kind: "allow"; auditNote: string | null }
+  | { kind: "block"; status: 409; body: { error: "unresolved_critic_p0"; message: string; p0: string[] } }
+  | { kind: "error"; status: 503; body: { error: "critic_gate_unavailable"; message: string } }
+
+/**
+ * Route-level policy for PATCH /api/decisions/[id], kept pure so every branch is unit-tested.
+ * - Only approvals are gated (`approved` / `edited_accepted`); rejections, snoozes, answers pass.
+ * - `gateEnabled=false` (DOCK_CRITIC_HARD_GATE=off) is the incident kill switch.
+ * - `loadError` (our own DB failed) fails closed with 503: we cannot know whether a P0 exists.
+ */
+export function decideCriticGate(input: {
+  status: string
+  critique: CrossModelCritique | null
+  loadError: boolean
+  overrideCritique: boolean
+  gateEnabled: boolean
+}): CriticGateDecision {
+  const approving = input.status === "approved" || input.status === "edited_accepted"
+  if (!approving || !input.gateEnabled) return { kind: "allow", auditNote: null }
+  if (input.loadError) {
+    return {
+      kind: "error",
+      status: 503,
+      body: { error: "critic_gate_unavailable", message: "Could not load the cross-model critique for this decision. Try again." },
+    }
+  }
+  const gate = evaluateCriticHardGate(input.critique, { overrideCritique: input.overrideCritique })
+  if (gate.blocked) {
+    return {
+      kind: "block",
+      status: 409,
+      body: {
+        error: "unresolved_critic_p0",
+        message: `${gate.p0.length} unresolved cross-model P0 finding${gate.p0.length === 1 ? "" : "s"}. Resolve them or approve with overrideCritique: true.`,
+        p0: gate.p0,
+      },
+    }
+  }
+  if (gate.overridden) {
+    return {
+      kind: "allow",
+      auditNote: `Approved despite ${gate.p0.length} unresolved critic P0: ${gate.p0.join(" | ")}`.slice(0, 1200),
+    }
+  }
+  if (gate.unavailable) return { kind: "allow", auditNote: "Approved with critique unavailable" }
+  return { kind: "allow", auditNote: null }
 }
 
 /**
@@ -447,10 +580,11 @@ export function readStoredCrossModelCritique(raw: unknown): CrossModelCritique |
  * `Critic: openai-main/gpt-5 vs claude-sonnet-4-6 · 0 P0`
  */
 export function formatCritiqueProvenanceBadge(critique: CrossModelCritique): string {
+  if (critique.unavailable && critique.p0.length === 0) return "Critique unavailable"
   const criticLabel = critique.criticModel ?? critique.criticFamily
   const authorLabel = critique.authorModel ?? critique.authorFamily
   const p0Part = `${critique.p0.length} P0`
   const p1Part = critique.p1.length > 0 ? ` · ${critique.p1.length} P1` : ""
-  const revPart = critique.revised ? " · revised" : ""
+  const revPart = critique.revised ? (critique.reverified ? " · revised, re-verified" : " · revised") : ""
   return `Critic: ${criticLabel} vs ${authorLabel} · ${p0Part}${p1Part}${revPart}`
 }

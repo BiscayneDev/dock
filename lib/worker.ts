@@ -65,11 +65,16 @@ import {
   type DeviceHeartbeatSample,
 } from "@/lib/run-economics"
 import {
+  applyReverifiedCritique,
   formatCritiqueRevisionPrompt,
   shouldRunCrossModelCritique,
+  unavailableCritique,
   type CrossModelCritique,
 } from "@/lib/critic-gate"
 import { executeCrossModelCriticPass } from "@/lib/critic-gate-server"
+
+/** Budget reserved for the single post-revision critic re-verify pass (Task 6). */
+const REVERIFY_ESTIMATE_CENTS = 3
 
 export const MAX_WORKER_STEPS = 8
 
@@ -778,6 +783,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         mode,
         authorModel,
       })
+      // Gateway timeout / network failure: fail open, but record it so the card shows
+      // "Critique unavailable" instead of silently looking unreviewed.
+      if (!critique) critique = unavailableCritique({ authorModel })
 
       if (critique) {
         criticCostCents = Math.max(0, centsFromUsd(critique.costUsd) ?? 0)
@@ -807,6 +815,29 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
                 if (preview) {
                   emitStream({ kind: "text_delta", runId: run.id, agentKey: run.agentKey, preview })
                 }
+                // Task 6: re-verify the REVISED artifact exactly once so the stamp (and the
+                // PATCH /api/decisions hard gate) reflects what will actually ship. If budget or
+                // the gateway does not allow it, the original P0s stand (reverified=false).
+                const revisionTelemetry = collectRunTelemetry(allSteps, capture)
+                const spentBeforeReverify =
+                  run.spentCents + (centsFromUsd(revisionTelemetry?.costUsd) ?? estimate) + criticCostCents
+                let reverify: CrossModelCritique | null = null
+                if (canSpend(spentBeforeReverify, REVERIFY_ESTIMATE_CENTS, run.budgetCents)) {
+                  await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+                  reverify = await executeCrossModelCriticPass({
+                    admin,
+                    workspaceId: run.workspaceId,
+                    creatorUserId: creatorPerms.creatorUserId,
+                    isInstanceOwner: creatorPerms.isInstanceOwner,
+                    shipyardKey: shipyardGateKey.key,
+                    goal: prompt,
+                    deliverable: finalOutput,
+                    mode,
+                    authorModel,
+                  })
+                }
+                critique = applyReverifiedCritique(critique, reverify)
+                criticCostCents = Math.max(0, centsFromUsd(critique.costUsd) ?? 0)
               }
             } catch {
               // Fail open on revision error: keep original finalOutput and record unrevised critique.

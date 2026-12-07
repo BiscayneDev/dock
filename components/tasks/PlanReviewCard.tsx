@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react"
 import { parsePlanGraph, topoOrder, type PlanNode } from "@/lib/plan-graph"
 import {
+  evaluateCriticHardGate,
   formatCritiqueProvenanceBadge,
   readStoredCrossModelCritique,
 } from "@/lib/critic-gate"
@@ -48,6 +49,11 @@ export default function PlanReviewCard({ run, taskId }: { run: PlanReviewRun; ta
     }
     return null
   }, [run.events, run.payload])
+
+  // Task 6 (soft gate on this surface): plan promotion goes through /api/tasks + /api/runs, which
+  // are not server-gated, so unresolved P0s require an explicit second confirmation here.
+  const gate = evaluateCriticHardGate(critique)
+  const [confirmOverride, setConfirmOverride] = useState(false)
 
   const parsed = useMemo(() => {
     const payload = run.payload as Record<string, unknown>
@@ -121,6 +127,18 @@ export default function PlanReviewCard({ run, taskId }: { run: PlanReviewRun; ta
           {formatCritiqueProvenanceBadge(critique)}
         </p>
       )}
+      {gate.p0.length > 0 && (
+        <div className="mt-2" data-testid="plan-critique-p0">
+          <p className="font-mono text-[11px] uppercase tracking-[0.04em]" style={{ color: "#f0b9b9" }}>
+            Unresolved P0 · {gate.p0.length}
+          </p>
+          <ul className="ml-4 mt-1 list-disc space-y-0.5 text-[12px]">
+            {gate.p0.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ol className="mt-2 ml-4 list-decimal space-y-1">
         {order.map((node) => (
           <li key={node.id}>
@@ -145,21 +163,50 @@ export default function PlanReviewCard({ run, taskId }: { run: PlanReviewRun; ta
         <p className="mt-2 text-[12px]" style={{ color: "#22c55e" }}>
           Approved — task moved to In Progress and child runs enqueued.
         </p>
-      ) : (
+      ) : gate.p0.length > 0 && !confirmOverride ? (
         <button
           type="button"
           disabled={busy || !taskId}
-          title={
-            taskId
-              ? "Move the task to In Progress and enqueue one run per step"
-              : "This run is not linked to a task, so the promote API path is pending — the graph is read-only here"
-          }
-          onClick={approveAndExecute}
-          className="mt-2 rounded-full px-3 py-1.5 text-[12px] font-medium disabled:opacity-40"
-          style={{ background: "var(--ink)", color: "var(--surface-0, #0b0c10)" }}
+          onClick={() => setConfirmOverride(true)}
+          className="mt-2 rounded-full border px-3 py-1.5 text-[12px] font-medium disabled:opacity-40"
+          style={{ borderColor: "var(--dock-line-2, rgba(255,255,255,0.16))", color: "var(--ink)" }}
+          data-testid="plan-approve-despite-p0"
         >
-          {busy ? "Approving…" : "Approve & execute"}
+          Approve despite P0
         </button>
+      ) : (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {gate.p0.length > 0 && (
+            <span className="text-[12px]" style={{ color: "var(--ink)" }}>
+              Execute with {gate.p0.length} unresolved P0?
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={busy || !taskId}
+            title={
+              taskId
+                ? "Move the task to In Progress and enqueue one run per step"
+                : "This run is not linked to a task, so the promote API path is pending — the graph is read-only here"
+            }
+            onClick={approveAndExecute}
+            className="rounded-full px-3 py-1.5 text-[12px] font-medium disabled:opacity-40"
+            style={{ background: "var(--ink)", color: "var(--surface-0, #0b0c10)" }}
+          >
+            {busy ? "Approving…" : gate.p0.length > 0 ? "Confirm override & execute" : "Approve & execute"}
+          </button>
+          {gate.p0.length > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmOverride(false)}
+              className="rounded-full border px-3 py-1.5 text-[12px] disabled:opacity-40"
+              style={{ borderColor: "var(--dock-line, rgba(255,255,255,0.08))", color: "var(--ink-3)" }}
+            >
+              Cancel
+            </button>
+          )}
+        </div>
       )}
     </div>
   )

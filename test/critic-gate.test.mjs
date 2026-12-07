@@ -101,3 +101,96 @@ test("parseCrossModelCriticJson parses fenced JSON, derives revise vs pass from 
 function substantivePlan() {
   return "1. Add workspace_id RLS policy.\n2. Run node --test and npm run build."
 }
+
+// ── Task 6: hard gate on unresolved cross-model P0s ──────────────────────────
+import {
+  applyReverifiedCritique,
+  decideCriticGate,
+  evaluateCriticHardGate,
+  unavailableCritique,
+} from "../lib/critic-gate.ts"
+
+const withP0 = () =>
+  parseCrossModelCriticJson('{"p0":["tenant leak in /api/x"],"p1":[],"summary":"leak"}', {
+    authorModel: "anthropic/claude-opus-5.5",
+    criticModel: "openai/gpt-5.4-mini",
+    costUsd: 0.01,
+  })
+const clean = () =>
+  parseCrossModelCriticJson('{"p0":[],"p1":["edge"],"summary":"ok"}', {
+    authorModel: "anthropic/claude-opus-5.5",
+    criticModel: "openai/gpt-5.4-mini",
+    costUsd: 0.02,
+  })
+
+test("evaluateCriticHardGate blocks real P0s, honours explicit override, ignores missing critiques", () => {
+  assert.deepEqual(evaluateCriticHardGate(null), { blocked: false, reason: null, p0: [], unavailable: false, overridden: false })
+  const blocked = evaluateCriticHardGate(withP0())
+  assert.equal(blocked.blocked, true)
+  assert.equal(blocked.reason, "unresolved_critic_p0")
+  assert.deepEqual(blocked.p0, ["tenant leak in /api/x"])
+  const over = evaluateCriticHardGate(withP0(), { overrideCritique: true })
+  assert.equal(over.blocked, false)
+  assert.equal(over.overridden, true)
+  // A truthy non-boolean is not an override.
+  assert.equal(evaluateCriticHardGate(withP0(), { overrideCritique: "yes" }).blocked, true)
+  assert.equal(evaluateCriticHardGate(clean()).blocked, false)
+})
+
+test("unavailable critiques fail open with a visible badge and never block", () => {
+  const u = unavailableCritique({ authorModel: "anthropic/claude-opus-5.5" })
+  const g = evaluateCriticHardGate(u)
+  assert.equal(g.blocked, false)
+  assert.equal(g.unavailable, true)
+  assert.equal(formatCritiqueProvenanceBadge(u), "Critique unavailable")
+  const unparsable = parseCrossModelCriticJson("not json", { authorModel: null, criticModel: null })
+  assert.equal(unparsable.unavailable, true)
+  assert.equal(readStoredCrossModelCritique(JSON.parse(JSON.stringify(u))).unavailable, true)
+})
+
+test("applyReverifiedCritique stamps the post-revision artifact", () => {
+  const merged = applyReverifiedCritique(withP0(), clean())
+  assert.deepEqual(merged.p0, [])
+  assert.equal(merged.revised, true)
+  assert.equal(merged.reverified, true)
+  assert.deepEqual(merged.preRevisionP0, ["tenant leak in /api/x"])
+  assert.ok(Math.abs(merged.costUsd - 0.03) < 1e-9)
+  assert.match(formatCritiqueProvenanceBadge(merged), /revised, re-verified/)
+  // Re-verify timed out: the original P0s stand.
+  const timedOut = applyReverifiedCritique(withP0(), null)
+  assert.deepEqual(timedOut.p0, ["tenant leak in /api/x"])
+  assert.equal(timedOut.reverified, false)
+  assert.equal(evaluateCriticHardGate(timedOut).blocked, true)
+  // Round-trips through storage.
+  const stored = readStoredCrossModelCritique(JSON.parse(JSON.stringify(merged)))
+  assert.equal(stored.reverified, true)
+  assert.deepEqual(stored.preRevisionP0, ["tenant leak in /api/x"])
+})
+
+test("decideCriticGate covers every PATCH branch: 409, override note, 503, kill switch, non-approvals", () => {
+  const base = { loadError: false, overrideCritique: false, gateEnabled: true }
+  const block = decideCriticGate({ ...base, status: "approved", critique: withP0() })
+  assert.equal(block.kind, "block")
+  assert.equal(block.status, 409)
+  assert.equal(block.body.error, "unresolved_critic_p0")
+  assert.deepEqual(block.body.p0, ["tenant leak in /api/x"])
+  assert.equal(decideCriticGate({ ...base, status: "edited_accepted", critique: withP0() }).kind, "block")
+
+  const over = decideCriticGate({ ...base, overrideCritique: true, status: "approved", critique: withP0() })
+  assert.equal(over.kind, "allow")
+  assert.match(over.auditNote, /^Approved despite 1 unresolved critic P0: tenant leak/)
+
+  const err = decideCriticGate({ ...base, loadError: true, status: "approved", critique: null })
+  assert.equal(err.kind, "error")
+  assert.equal(err.status, 503)
+
+  assert.deepEqual(decideCriticGate({ ...base, gateEnabled: false, status: "approved", critique: withP0() }), { kind: "allow", auditNote: null })
+  assert.deepEqual(decideCriticGate({ ...base, status: "changes_requested", critique: withP0() }), { kind: "allow", auditNote: null })
+  assert.deepEqual(decideCriticGate({ ...base, status: "snoozed", loadError: true, critique: null }), { kind: "allow", auditNote: null })
+  assert.deepEqual(decideCriticGate({ ...base, status: "approved", critique: null }), { kind: "allow", auditNote: null })
+  assert.deepEqual(decideCriticGate({ ...base, status: "approved", critique: clean() }), { kind: "allow", auditNote: null })
+  assert.deepEqual(
+    decideCriticGate({ ...base, status: "approved", critique: unavailableCritique({ authorModel: null }) }),
+    { kind: "allow", auditNote: "Approved with critique unavailable" },
+  )
+})

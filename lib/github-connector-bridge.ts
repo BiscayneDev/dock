@@ -6,6 +6,7 @@
 
 import { decisionRefusal } from "./connector-rules.ts"
 import { sendConnectorEvent } from "./connector-webhook.ts"
+import { dockDecisionDeepLink } from "./dock-deep-links.ts"
 import {
   computeGithubProposalHash,
   executeApprovedGithubProposal,
@@ -159,7 +160,7 @@ export async function relayGithubProposalToDinghy(
         destination: fields.destination,
         details_hash: params.artifactHash,
         expires_at: params.expiresAt,
-        card_url: `${origin}/inbox`,
+        card_url: dockDecisionDeepLink(origin, params.decisionId),
       },
     })
 
