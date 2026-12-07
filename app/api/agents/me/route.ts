@@ -128,8 +128,38 @@ export async function DELETE(request: Request) {
     )
   }
 
+  // If this was an isolated zero-human autonomous sandbox with no remaining active tokens
+  // and zero completed work, clean up its synthetic `@agents.dock.local` principal automatically
+  // so smoke/verification agents leave zero database bloat.
+  let sandboxPurged = false
+  if (auth.agent?.signupMode === "autonomous" && auth.createdBy) {
+    const [{ count: activeTokens }, { count: completedRuns }, { data: ownerUser }] =
+      await Promise.all([
+        admin
+          .from("workspace_agent_tokens")
+          .select("id", { count: "exact", head: true })
+          .eq("workspace_id", auth.workspaceId)
+          .is("revoked_at", null),
+        admin
+          .from("task_runs")
+          .select("id", { count: "exact", head: true })
+          .eq("workspace_id", auth.workspaceId)
+          .eq("status", "succeeded"),
+        admin.from("users").select("email").eq("id", auth.createdBy).maybeSingle(),
+      ])
+    const ownerEmail = String((ownerUser as { email?: unknown } | null)?.email ?? "")
+    if (
+      (activeTokens ?? 0) === 0 &&
+      (completedRuns ?? 0) === 0 &&
+      ownerEmail.endsWith("@agents.dock.local")
+    ) {
+      const delRes = await admin.auth.admin.deleteUser(auth.createdBy).catch(() => null)
+      if (delRes && !delRes.error) sandboxPurged = true
+    }
+  }
+
   return NextResponse.json(
-    { ok: true, revokedTokenId: auth.id, workspaceId: auth.workspaceId },
+    { ok: true, revokedTokenId: auth.id, workspaceId: auth.workspaceId, sandboxPurged },
     { status: 200, headers: { "cache-control": "no-store" } },
   )
 }

@@ -38,7 +38,17 @@ export function hasScope(scopes: readonly string[], needed: AgentScope): boolean
 
 /** Tools a token may call, derived from its scopes. Keeps the MCP list and the gate in sync. */
 export function allowedToolNames(scopes: readonly string[]): string[] {
-  const names = ["dock_today", "dock_list_decisions", "dock_get_brief", "dock_search_knowledge", "dock_list_agents"]
-  if (hasScope(scopes, "file_run")) names.push("dock_file_run")
+  const names = [
+    "dock_today",
+    "dock_list_decisions",
+    "dock_get_brief",
+    "dock_get_run",
+    "dock_search_knowledge",
+    "dock_list_agents",
+    "dock_export_workspace",
+  ]
+  if (hasScope(scopes, "file_run")) {
+    names.push("dock_file_run", "dock_stage_brief")
+  }
   return names
 }

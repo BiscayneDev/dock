@@ -125,6 +125,18 @@ export const MCP_TOOLS: ToolDefinition[] = [
     scope: "read",
   },
   {
+    name: "dock_get_run",
+    description:
+      "Read one task run by id, including status, deliverable output, spend, and any cross-model P0/P1 critique verdict.",
+    inputSchema: {
+      type: "object",
+      properties: { runId: { type: "string" } },
+      required: ["runId"],
+      additionalProperties: false,
+    },
+    scope: "read",
+  },
+  {
     name: "dock_search_knowledge",
     description: "Search approved workspace knowledge (skills, domain facts, data-access guidance).",
     inputSchema: {
@@ -141,6 +153,13 @@ export const MCP_TOOLS: ToolDefinition[] = [
   {
     name: "dock_list_agents",
     description: "List the workspace roster: Chief of Staff plus specialist agents.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "read",
+  },
+  {
+    name: "dock_export_workspace",
+    description:
+      "Export portable workspace state as structured OKF markdown documents, recent briefs, and ledger entries ('own your swarm state').",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "read",
   },
@@ -162,6 +181,22 @@ export const MCP_TOOLS: ToolDefinition[] = [
         briefId: { type: "string", description: "Optional brief this run belongs to" },
       },
       required: ["prompt"],
+      additionalProperties: false,
+    },
+    scope: "file_run",
+  },
+  {
+    name: "dock_stage_brief",
+    description:
+      "Stage a proposed multi-specialist swarm brief at $0.00 spend for human approval in Dock /inbox (or Dinghy iMessage). Requires the file_run scope.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goal: { type: "string", description: "Clear outcome-oriented swarm goal (<= 280 chars)." },
+        context: { type: "string", description: "Optional background context, constraints, or links." },
+        budgetCents: { type: "number", description: "Total swarm budget ceiling in cents (25-5000, default 200)." },
+      },
+      required: ["goal"],
       additionalProperties: false,
     },
     scope: "file_run",

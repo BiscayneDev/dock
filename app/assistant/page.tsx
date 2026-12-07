@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Plus, RotateCcw } from "lucide-react"
+import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
 import { ChatThread } from "@/components/assistant/ChatThread"
 import { Composer, type IntegrationStatus } from "@/components/assistant/Composer"
 import { ProjectPicker } from "@/components/assistant/ProjectPicker"
@@ -46,6 +47,16 @@ const ink = { color: "var(--ink)" }
 
 interface WorkspaceAgents {
   chief: { id: string; displayName: string; role: string; runtimeAgent: string } | null
+}
+
+function resolveConversationAgentLabel(agentKey: string, agents: ReadonlyArray<AgentDef>): string {
+  const exact = agents.find((a) => a.id === agentKey)
+  if (exact) return exact.name
+  // Legacy conversations recorded under the internal default Chief runtime key resolve to the workspace Chief's display name.
+  if (!agentKey || agentKey === CHIEF_RUNTIME_KEY || agentKey === "chief") {
+    return agents[0]?.name ?? DEFAULT_CHIEF_NAME
+  }
+  return agentKey
 }
 
 function agentMonogram(name: string, isChief = false): string {
@@ -309,12 +320,19 @@ function HomeView({
                   onClick={() => router.push(`/assistant?id=${encodeURIComponent(c.id)}`)}
                   className="flex w-full items-center justify-between gap-4 py-3 text-left"
                 >
-                  <span className="truncate text-[14px]" style={{ color: "var(--ink-2)" }}>
+                  <span className="min-w-0 flex-1 truncate text-[14px]" style={{ color: "var(--ink-2)" }}>
                     {c.title}
                   </span>
-                  <span className="shrink-0 text-[12px]" style={dim}>
-                    {c.projectName ? `${c.projectName} · ` : ""}
-                    {c.agent} · {relativeTime(c.updatedAt)}
+                  <span className="flex shrink-0 items-center gap-1.5 text-[12px]" style={dim}>
+                    {c.projectName ? (
+                      <>
+                        <span className="max-w-[140px] truncate">{c.projectName}</span>
+                        <span>·</span>
+                      </>
+                    ) : null}
+                    <span>{resolveConversationAgentLabel(c.agent, agents)}</span>
+                    <span>·</span>
+                    <span>{relativeTime(c.updatedAt)}</span>
                   </span>
                 </button>
               ))}
@@ -458,7 +476,7 @@ function ThreadView({
                       {c.title}
                     </p>
                     <p className="text-[11px]" style={dim}>
-                      {c.agent} · {relativeTime(c.updatedAt)}
+                      {resolveConversationAgentLabel(c.agent, agents)} · {relativeTime(c.updatedAt)}
                     </p>
                   </button>
                 ))}

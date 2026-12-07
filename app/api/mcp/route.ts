@@ -2,6 +2,9 @@ import { NextResponse } from "next/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
 import { enqueueRun } from "@/lib/queue"
+import { chiefKey, createBriefs, loadRoster } from "@/lib/briefs-store"
+import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
+import { readStoredCrossModelCritique } from "@/lib/critic-gate"
 import { resolveModelRef } from "@/lib/inference"
 import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
 import { hasScope } from "@/lib/agent-token-rules"
@@ -129,6 +132,57 @@ async function callTool(
       return { brief, runs: runs ?? [] }
     }
 
+    case "dock_get_run": {
+      const runId = readString(args, "runId")
+      if (!isUuid(runId)) throw new Error("runId must be a uuid")
+      const { data: run, error } = await admin
+        .from("task_runs")
+        .select(
+          "id, agent_key, status, payload, model, budget_cents, spent_cents, output, error, actor_kind, actor_ref, created_at, started_at, finished_at",
+        )
+        .eq("workspace_id", workspaceId)
+        .eq("id", runId)
+        .maybeSingle()
+      if (error) throw new Error(error.message)
+      if (!run) throw new Error("Run not found in this workspace")
+
+      const { data: critiqueEvent } = await admin
+        .from("task_run_events")
+        .select("data, created_at")
+        .eq("run_id", runId)
+        .eq("kind", "cross_model_critique")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      const payloadObj =
+        run.payload && typeof run.payload === "object" && !Array.isArray(run.payload)
+          ? (run.payload as Record<string, unknown>)
+          : {}
+      const critique =
+        readStoredCrossModelCritique(critiqueEvent?.data) ??
+        readStoredCrossModelCritique(payloadObj.critique)
+
+      return {
+        run: {
+          id: run.id,
+          agentKey: run.agent_key,
+          status: run.status,
+          mode: typeof payloadObj.mode === "string" ? payloadObj.mode : "plan",
+          model: run.model,
+          budgetCents: run.budget_cents,
+          spentCents: run.spent_cents,
+          output: run.output,
+          error: run.error,
+          actorKind: run.actor_kind,
+          createdAt: run.created_at,
+          startedAt: run.started_at,
+          finishedAt: run.finished_at,
+        },
+        critique,
+      }
+    }
+
     case "dock_search_knowledge": {
       const queryText = readString(args, "query")
       if (!queryText) throw new Error("query is required")
@@ -174,6 +228,37 @@ async function callTool(
         }
       })
       return { agents }
+    }
+
+    case "dock_export_workspace": {
+      const [docsRes, briefsRes, ledgerRes] = await Promise.all([
+        admin
+          .from("knowledge_documents")
+          .select("doc_id, type, status, title, description, body, trust_tier, updated_at")
+          .eq("workspace_id", workspaceId)
+          .eq("status", "active")
+          .order("updated_at", { ascending: false })
+          .limit(100),
+        admin
+          .from("project_briefs")
+          .select("id, goal, state, budget_cents, output_summary, created_at, finished_at")
+          .eq("workspace_id", workspaceId)
+          .order("created_at", { ascending: false })
+          .limit(50),
+        admin
+          .from("ledger_entries")
+          .select("id, kind, agent_key, summary, cost_cents, created_at")
+          .eq("workspace_id", workspaceId)
+          .order("created_at", { ascending: false })
+          .limit(100),
+      ])
+      return {
+        exportedAt: new Date().toISOString(),
+        workspaceId,
+        knowledgeDocuments: docsRes.data ?? [],
+        briefs: briefsRes.data ?? [],
+        ledgerEntries: ledgerRes.data ?? [],
+      }
     }
 
     case "dock_file_run": {
@@ -252,6 +337,58 @@ async function callTool(
         agentKey: resolvedAgentKey,
         mode,
         budgetCents,
+      }
+    }
+
+    case "dock_stage_brief": {
+      const goal = readString(args, "goal").slice(0, 280)
+      if (goal.length < 5) throw new Error("goal must be at least 5 characters")
+      const context = readString(args, "context").slice(0, 1800) || null
+      const budgetCents = clampLimit(args.budgetCents, 200, 5000)
+
+      const wsOwner = await workspaceOwner(admin, workspaceId)
+      if (!wsOwner) throw new Error("Workspace has no owner to attribute the brief to")
+      const creatorId = resolveCreatorUserId({
+        tokenCreatedBy: token.createdBy,
+        workspaceOwnerId: wsOwner,
+      })
+
+      const [roster, resolvedChief] = await Promise.all([
+        loadRoster(admin, workspaceId).catch(() => []),
+        chiefKey(admin, workspaceId),
+      ])
+      const proposal = composeLaunchSwarmBrief({
+        goal,
+        story: context,
+        budgetCents,
+        roster: roster.map((r) => ({
+          key: r.key,
+          displayName: r.displayName,
+          isChief: r.isChief,
+        })),
+      })
+      if (!proposal) throw new Error("Could not compose swarm brief")
+
+      const created = await createBriefs(
+        admin,
+        { workspaceId, ownerId: creatorId },
+        {
+          projectId: null,
+          conversationId: null,
+          proposals: [proposal],
+          defaultAgentKey: resolvedChief ?? "chief",
+        },
+      )
+      const brief = created[0]
+      if (!brief) throw new Error("Could not persist swarm brief")
+      return {
+        briefId: brief.id,
+        state: brief.state,
+        goal: brief.goal,
+        budgetCents: brief.budgetCents,
+        spentCents: 0,
+        specialists: proposal.assignments.map((a) => a.agentKey),
+        note: "Staged in state 'proposed' ($0.00 spent). Runs start only after human approval in Dock /work or /inbox.",
       }
     }
 

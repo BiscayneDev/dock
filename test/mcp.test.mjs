@@ -47,11 +47,33 @@ test("initialize advertises tools and instructions", () => {
   assert.match(result.instructions, /Dock/)
 })
 
-test("read tokens never see dock_file_run; file_run tokens do", () => {
-  assert.equal(toolsFor(["read"]).some((t) => t.name === "dock_file_run"), false)
-  assert.equal(toolsFor(["read", "file_run"]).some((t) => t.name === "dock_file_run"), true)
-  assert.deepEqual(allowedToolNames(["read"]).includes("dock_file_run"), false)
+test("read tokens never see dock_file_run or dock_stage_brief; file_run tokens see both", () => {
+  const readTools = toolsFor(["read"]).map((t) => t.name)
+  assert.equal(readTools.includes("dock_get_run"), true)
+  assert.equal(readTools.includes("dock_export_workspace"), true)
+  assert.equal(readTools.includes("dock_file_run"), false)
+  assert.equal(readTools.includes("dock_stage_brief"), false)
+
+  const writeTools = toolsFor(["read", "file_run"]).map((t) => t.name)
+  assert.equal(writeTools.includes("dock_file_run"), true)
+  assert.equal(writeTools.includes("dock_stage_brief"), true)
+
+  assert.deepEqual(
+    allowedToolNames(["read"]).sort(),
+    toolsFor(["read"])
+      .map((t) => t.name)
+      .sort(),
+  )
+  assert.deepEqual(
+    allowedToolNames(["read", "file_run"]).sort(),
+    toolsFor(["read", "file_run"])
+      .map((t) => t.name)
+      .sort(),
+  )
   assert.equal(findTool("dock_file_run")?.scope, "file_run")
+  assert.equal(findTool("dock_stage_brief")?.scope, "file_run")
+  assert.equal(findTool("dock_get_run")?.scope, "read")
+  assert.equal(findTool("dock_export_workspace")?.scope, "read")
 })
 
 test("agent token format is strict", () => {

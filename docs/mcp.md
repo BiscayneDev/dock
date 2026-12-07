@@ -60,9 +60,12 @@ claude mcp add --transport http dock https://dock-harness.vercel.app/api/mcp \
 | `dock_today` | read | Pending decisions, active briefs, live run count |
 | `dock_list_decisions` | read | Inbox decisions (`status`, `limit`) |
 | `dock_get_brief` | read | One brief plus its specialist runs |
+| `dock_get_run` | read | One run plus status, output, spend, and cross-model critique verdict |
 | `dock_search_knowledge` | read | Active OKF knowledge documents matching a query |
 | `dock_list_agents` | read | Roster with runtime keys |
+| `dock_export_workspace` | read | Portable OKF markdown documents, recent briefs, and ledger entries |
 | `dock_file_run` | file_run | Enqueues a run (`agentKey`, `prompt`, `mode`, `budgetCents`, `briefId?`) |
+| `dock_stage_brief` | file_run | Stages a `$0.00` proposed 4-specialist swarm brief (`goal`, `context?`, `budgetCents?`) |
 
 Every call is bound to the token's workspace; the client cannot name another workspace. `dock_file_run` goes through the same queue, budget, ledger and approval path as the UI.
 
