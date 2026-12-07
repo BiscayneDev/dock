@@ -3,6 +3,9 @@ import { NextResponse } from "next/server"
 import { execFile } from "child_process"
 import { promisify } from "util"
 import { assistantContext } from "@/lib/assistant-store"
+import { adminClient } from "@/lib/tenancy"
+import { resolveWorkspaceGoogleAccessToken, searchGmailMessages } from "@/lib/google-connect-server"
+import { toInboxEmails, type InboxEmail } from "@/lib/inbox-email"
 import { listAlerts, type AlertRecord } from "@/lib/alerts"
 import { listEventsForRuns } from "@/lib/queue"
 import { queryInbox, type InboxFilter, type InboxItem } from "@/lib/inbox-query"
@@ -24,36 +27,6 @@ export interface EmailEntry {
   date: string
 }
 
-const NOISE_PATTERNS = [
-  "noreply",
-  "no-reply",
-  "newsletter",
-  "notifications@",
-  "updates@",
-  "donotreply",
-  "do-not-reply",
-  "mailer@",
-  "bounce@",
-  "support@",
-  "automated@",
-  "alert@",
-]
-
-function isNoise(from: string): boolean {
-  const lower = from.toLowerCase()
-  return NOISE_PATTERNS.some((p) => lower.includes(p))
-}
-
-function extractName(from: string): string {
-  // "John Doe <john@example.com>" -> "John Doe"
-  const match = from.match(/^([^<]+)</)
-  if (match) return match[1].trim()
-  // "john@example.com" -> "john"
-  const emailMatch = from.match(/([^@<\s]+)@/)
-  if (emailMatch) return emailMatch[1]
-  return from
-}
-
 interface RawMessage {
   id?: string
   from?: string
@@ -64,10 +37,25 @@ interface RawMessage {
 }
 
 /**
- * Gmail is an advisory source only: it never decides what the inbox means. On Vercel the local gog
- * binary does not exist, so this returns [] there (the old behaviour) while decisions still load.
+ * Advisory email: the workspace's Google connection first (works on Vercel), then the local
+ * gog CLI as a fallback for self-hosted dev. Never decides what the inbox means, and never
+ * fails the inbox — any error degrades to an empty list.
  */
-async function readAdvisoryEmails(): Promise<EmailEntry[]> {
+async function readAdvisoryEmails(workspaceId: string): Promise<InboxEmail[]> {
+  try {
+    const auth = await resolveWorkspaceGoogleAccessToken(adminClient(), { workspaceId })
+    if (auth) {
+      const messages = await searchGmailMessages(auth.accessToken, {
+        query: "in:inbox is:unread newer_than:2d",
+        maxResults: 8,
+      })
+      const mapped = toInboxEmails(messages, 5)
+      if (mapped.length > 0) return mapped
+    }
+  } catch {
+    // Fall through to the local CLI path.
+  }
+
   if (process.env.VERCEL || process.env.VERCEL_ENV) return []
   try {
     const { stdout } = await execFileAsync(
@@ -87,17 +75,16 @@ async function readAdvisoryEmails(): Promise<EmailEntry[]> {
     )
     const raw = JSON.parse(stdout) as RawMessage[] | { messages?: RawMessage[] }
     const messages: RawMessage[] = Array.isArray(raw) ? raw : (raw.messages ?? [])
-    return messages
-      .filter((m) => !isNoise(m.from ?? ""))
-      .slice(0, 5)
-      .map((m) => ({
-        id: m.id ?? String(Math.random()),
-        from: m.from ?? "",
-        fromName: extractName(m.from ?? ""),
-        subject: m.subject ?? "(no subject)",
-        snippet: m.snippet ?? "",
-        date: m.date ?? m.internalDate ?? new Date().toISOString(),
-      }))
+    return toInboxEmails(
+      messages.map((message, index) => ({
+        id: message.id ?? `local-${index}`,
+        from: message.from ?? "",
+        subject: message.subject ?? "",
+        snippet: message.snippet ?? "",
+        date: message.date ?? message.internalDate ?? new Date().toISOString(),
+      })),
+      5,
+    )
   } catch {
     return []
   }
@@ -145,14 +132,14 @@ export async function GET(request: Request) {
     })
   }
 
-  const emails = ctx.isOwner ? await readAdvisoryEmails() : []
+  const emails = await readAdvisoryEmails(ctx.workspaceId)
   const sources = {
     decisions: false,
     alerts: false,
     runs: false,
     briefs: false,
     messages: false,
-    email: ctx.isOwner,
+    email: emails.length > 0,
   }
 
   let decisions: Awaited<ReturnType<typeof listDecisions>> = []
