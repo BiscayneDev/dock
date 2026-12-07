@@ -5,6 +5,13 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import type { User } from "@supabase/supabase-js"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 import { tokenScoping } from "@/lib/token-scoping"
+import {
+  isWorkspaceRole,
+  resolveActiveWorkspace,
+  type ActiveWorkspace,
+  type WorkspaceMembership,
+  type WorkspaceRole,
+} from "@/lib/workspace-access"
 
 // Tenancy helpers (P1). Session client = the signed-in user, RLS applies.
 // Admin client = service role, bypasses RLS; server-only, never sent to browsers.
@@ -79,20 +86,162 @@ export function newInviteToken(): string {
   return randomBytes(32).toString("base64url")
 }
 
-/** Create the app user, profile and (one) workspace for a signed-in user if missing. RLS: own rows only. */
+interface SupabaseErrorLike {
+  code?: string | null
+  message?: string | null
+}
+
+/**
+ * True when a read/write failed because migration 0022 has not been applied yet.
+ * Callers degrade to the single-owner path instead of returning a 500.
+ */
+export function isMissingWorkspaceMembersError(error: SupabaseErrorLike | null | undefined): boolean {
+  if (!error) return false
+  if (error.code === "42P01") return true
+  return /workspace_members/i.test(error.message ?? "")
+}
+
+/** True when public.invites does not have the workspace_id column yet. */
+export function isMissingInvitesWorkspaceColumnError(error: SupabaseErrorLike | null | undefined): boolean {
+  if (!error) return false
+  if (error.code === "42703") return true
+  return /workspace_id/i.test(error.message ?? "") && /column|does not exist/i.test(error.message ?? "")
+}
+
+function toMembership(row: Record<string, unknown>): WorkspaceMembership | null {
+  const workspaceId = typeof row.workspace_id === "string" ? row.workspace_id : ""
+  const role = row.role
+  if (!workspaceId || !isWorkspaceRole(role)) return null
+  return {
+    workspaceId,
+    role,
+    createdAt: typeof row.created_at === "string" ? row.created_at : "",
+  }
+}
+
+function adminOrNull(): SupabaseClient | null {
+  try {
+    return adminClient()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolves the workspace (and role) a signed-in user should act in.
+ *
+ * Reads workspace_members through the service-role client so RLS cannot hide a
+ * membership, and always checks workspaces.owner_id first so the current
+ * single-owner deployment behaves exactly as before. Missing migration 0022
+ * degrades to the owner-only lookup instead of throwing.
+ */
+export async function resolveUserWorkspace(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<ActiveWorkspace | null> {
+  const roster = adminOrNull() ?? supabase
+
+  let ownedWorkspaceId: string | null = null
+  try {
+    const { data } = await roster.from("workspaces").select("id").eq("owner_id", userId).maybeSingle()
+    ownedWorkspaceId = (data?.id as string | undefined) ?? null
+  } catch {
+    ownedWorkspaceId = null
+  }
+
+  let memberships: WorkspaceMembership[] = []
+  try {
+    const { data, error } = await roster
+      .from("workspace_members")
+      .select("workspace_id, role, created_at")
+      .eq("user_id", userId)
+    if (!error) {
+      memberships = (data ?? [])
+        .map((row) => toMembership(row as Record<string, unknown>))
+        .filter((row): row is WorkspaceMembership => row !== null)
+    }
+  } catch {
+    memberships = []
+  }
+
+  return resolveActiveWorkspace({ ownedWorkspaceId, memberships })
+}
+
+/** Membership-aware workspace id for the signed-in user. Null when they belong to nothing. */
+export async function loadWorkspaceId(supabase: SupabaseClient, userId: string): Promise<string | null> {
+  const resolved = await resolveUserWorkspace(supabase, userId)
+  return resolved?.workspaceId ?? null
+}
+
+/**
+ * Role for a user inside one workspace: workspace owner wins, otherwise the
+ * workspace_members row. Null when the user is not a member (or the table is
+ * missing, which callers treat as "legacy single-owner").
+ */
+export async function loadWorkspaceRole(
+  admin: SupabaseClient,
+  workspaceId: string,
+  userId: string,
+): Promise<WorkspaceRole | null> {
+  try {
+    const { data: ws } = await admin.from("workspaces").select("owner_id").eq("id", workspaceId).maybeSingle()
+    if (ws && ws.owner_id === userId) return "owner"
+  } catch {
+    // Fall through to the membership row.
+  }
+
+  try {
+    const { data, error } = await admin
+      .from("workspace_members")
+      .select("role")
+      .eq("workspace_id", workspaceId)
+      .eq("user_id", userId)
+      .maybeSingle()
+    if (error) return null
+    return isWorkspaceRole(data?.role) ? data.role : null
+  } catch {
+    return null
+  }
+}
+
+/** Best effort: an owner row in workspace_members. Ignored until migration 0022 is applied. */
+async function ensureOwnerMembership(workspaceId: string, userId: string): Promise<void> {
+  try {
+    const admin = adminOrNull()
+    if (!admin) return
+    await admin
+      .from("workspace_members")
+      .upsert({ workspace_id: workspaceId, user_id: userId, role: "owner" }, { onConflict: "workspace_id,user_id" })
+  } catch {
+    // The table may not exist yet; the owner lookup still resolves this workspace.
+  }
+}
+
+/**
+ * Create the app user, profile and (one) workspace for a signed-in user if missing.
+ * A user who already belongs to a workspace (as owner or invited member) gets that
+ * workspace back instead of being handed a new empty owned one, which would
+ * otherwise shadow their membership in resolveUserWorkspace. RLS: own rows only.
+ */
 export async function ensureWorkspace(supabase: SupabaseClient, user: User): Promise<{ id: string }> {
   const email = (user.email ?? "").toLowerCase()
   const { error: userErr } = await supabase.from("users").upsert({ id: user.id, email }, { onConflict: "id" })
   if (userErr) throw new Error(`users: ${userErr.message}`)
   await supabase.from("profiles").upsert({ user_id: user.id }, { onConflict: "user_id", ignoreDuplicates: true })
-  const { data: existing } = await supabase.from("workspaces").select("id").eq("owner_id", user.id).maybeSingle()
-  if (existing) return existing as { id: string }
+
+  const resolved = await resolveUserWorkspace(supabase, user.id)
+  if (resolved) {
+    if (resolved.role === "owner") await ensureOwnerMembership(resolved.workspaceId, user.id)
+    return { id: resolved.workspaceId }
+  }
+
   const { data, error } = await supabase
     .from("workspaces")
     .insert({ owner_id: user.id })
     .select("id")
     .single()
   if (error || !data) throw new Error(`workspaces: ${error?.message ?? "insert failed"}`)
+  await ensureOwnerMembership(data.id as string, user.id)
   return data as { id: string }
 }
 

@@ -1,46 +1,90 @@
 import { NextResponse } from "next/server"
-import { adminClient, currentUser, hashToken, newInviteToken, sessionClient } from "@/lib/tenancy"
+import type { SupabaseClient } from "@supabase/supabase-js"
+import {
+  adminClient,
+  currentUser,
+  hashToken,
+  isMissingInvitesWorkspaceColumnError,
+  newInviteToken,
+  resolveUserWorkspace,
+  sessionClient,
+} from "@/lib/tenancy"
 import { MAX_INVITES_LISTED, inviteShareUrl, inviteTtlMs, isAlreadyRegisteredError, normalizeInviteEmail } from "@/lib/invites"
+import { canInvite, type WorkspaceRole } from "@/lib/workspace-access"
 
 export const dynamic = "force-dynamic"
 
+interface GateOk {
+  email: string
+  userId: string
+  workspaceId: string | null
+  role: WorkspaceRole
+}
+
 type GateFailure = { status: 401 | 403; error: string }
 
-/**
- * Owner-only gate, independent of proxy.ts. Fails closed: no configured owner
- * email, no session, or a non-owner email never reaches the invites table.
- */
-async function ownerGate(): Promise<GateFailure | { owner: string }> {
-  const configured = (process.env.DOCK_OWNER_EMAIL ?? "").trim().toLowerCase()
-  if (!configured) return { status: 403, error: "Invites are not available on this workspace." }
+const INVITE_COLUMNS = "id, email, created_at, expires_at, used_at"
 
+/**
+ * Owner/admin gate, independent of proxy.ts. A member of the workspace gets 403.
+ * Before migration 0022 (or before onboarding has created a workspace) the old
+ * DOCK_OWNER_EMAIL check still authorizes the instance owner.
+ */
+async function inviteGate(): Promise<GateFailure | GateOk> {
   let email: string | null = null
+  let userId: string | null = null
+  let supabase: SupabaseClient | null = null
   try {
-    const user = await currentUser(await sessionClient())
-    if (user?.email) email = user.email.toLowerCase()
+    supabase = await sessionClient()
+    const user = await currentUser(supabase)
+    if (user?.email) {
+      email = user.email.toLowerCase()
+      userId = user.id
+    }
   } catch {
     return { status: 401, error: "Sign in required" }
   }
-  if (!email) return { status: 401, error: "Sign in required" }
-  if (email !== configured) return { status: 403, error: "Only the workspace owner can manage invites." }
-  return { owner: configured }
+  if (!email || !userId || !supabase) return { status: 401, error: "Sign in required" }
+
+  const resolved = await resolveUserWorkspace(supabase, userId)
+  if (resolved && canInvite(resolved.role)) {
+    return { email, userId, workspaceId: resolved.workspaceId, role: resolved.role }
+  }
+  if (resolved) {
+    return { status: 403, error: "Only workspace owners and admins can manage invites." }
+  }
+
+  const configured = (process.env.DOCK_OWNER_EMAIL ?? "").trim().toLowerCase()
+  if (configured && email === configured) {
+    return { email, userId, workspaceId: null, role: "owner" }
+  }
+  return { status: 403, error: "Only the workspace owner can manage invites." }
 }
 
-/** Newest invites first, without tokens or hashes. */
+/** Newest invites first, without tokens or hashes. Scoped to the caller's workspace when known. */
 export async function GET() {
-  const gate = await ownerGate()
+  const gate = await inviteGate()
   if ("status" in gate) return NextResponse.json({ error: gate.error }, { status: gate.status })
 
   try {
     const admin = adminClient()
-    const { data, error } = await admin
-      .from("invites")
-      .select("id, email, created_at, expires_at, used_at")
-      .order("created_at", { ascending: false })
-      .limit(MAX_INVITES_LISTED)
-    if (error) return NextResponse.json({ error: "Could not load invites." }, { status: 500 })
+    const base = () => admin.from("invites").select(INVITE_COLUMNS)
+    let result
+    if (gate.workspaceId) {
+      result = await base()
+        .eq("workspace_id", gate.workspaceId)
+        .order("created_at", { ascending: false })
+        .limit(MAX_INVITES_LISTED)
+    } else {
+      result = await base().order("created_at", { ascending: false }).limit(MAX_INVITES_LISTED)
+    }
+    if (result.error && gate.workspaceId && isMissingInvitesWorkspaceColumnError(result.error)) {
+      // Migration 0022 not applied: legacy list was unscoped, so keep it working.
+      result = await base().order("created_at", { ascending: false }).limit(MAX_INVITES_LISTED)
+    }
+    if (result.error) return NextResponse.json({ error: "Could not load invites." }, { status: 500 })
     return NextResponse.json({
-      invites: (data ?? []).map((row) => ({
+      invites: (result.data ?? []).map((row) => ({
         id: row.id as string,
         email: row.email as string,
         createdAt: row.created_at as string,
@@ -54,16 +98,15 @@ export async function GET() {
 }
 
 /**
- * Creates a one-use invite. The plaintext token appears only in this response's
- * `url`; the database stores only its SHA-256.
+ * Creates a one-use invite for the caller's workspace. The plaintext token
+ * appears only in this response's `url`; the database stores only its SHA-256.
  *
  * Duplicate policy: while an unused, unexpired invite exists for the same email,
- * return 409 instead of issuing another link. The owner can wait for expiry and
- * retry; this avoids silently invalidating a link that may already have been sent.
- * An optional numeric `days` in the body overrides the 7-day default.
+ * return 409 instead of issuing another link. An optional numeric `days` in the
+ * body overrides the 7-day default.
  */
 export async function POST(request: Request) {
-  const gate = await ownerGate()
+  const gate = await inviteGate()
   if ("status" in gate) return NextResponse.json({ error: gate.error }, { status: gate.status })
 
   const body = (await request.json().catch(() => null)) as { email?: unknown; days?: unknown } | null
@@ -112,11 +155,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Could not provision the invited account." }, { status: 502 })
     }
 
-    const { data, error } = await admin
-      .from("invites")
-      .insert({ email: email.value, token_hash: hashToken(token), invited_by: gate.owner, expires_at: expiresAt })
-      .select("id, email, expires_at")
-      .single()
+    const payload: Record<string, unknown> = {
+      email: email.value,
+      token_hash: hashToken(token),
+      invited_by: gate.email,
+      expires_at: expiresAt,
+    }
+    if (gate.workspaceId) payload.workspace_id = gate.workspaceId
+
+    let inserted = await admin.from("invites").insert(payload).select("id, email, expires_at").single()
+    if (inserted.error && gate.workspaceId && isMissingInvitesWorkspaceColumnError(inserted.error)) {
+      // Migration 0022 not applied: create the legacy row so invites still work.
+      delete payload.workspace_id
+      inserted = await admin.from("invites").insert(payload).select("id, email, expires_at").single()
+    }
+    const { data, error } = inserted
     if (error || !data) return NextResponse.json({ error: "Could not create the invite." }, { status: 500 })
 
     return NextResponse.json(

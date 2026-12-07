@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import DevicesSection from "@/components/settings/DevicesSection"
 import InvitesSection from "@/components/settings/InvitesSection"
+import MembersSection from "@/components/settings/MembersSection"
 import ConnectDinghyCard from "@/components/settings/ConnectDinghyCard"
 import ShipyardConnectCard from "@/components/settings/ShipyardConnectCard"
 import GoogleConnectCard from "@/components/settings/GoogleConnectCard"
@@ -748,6 +749,7 @@ function SettingsInner() {
 
       {activeTab === "workspace" && (
         <div className="space-y-8 pt-1">
+          <MembersSection />
           <InvitesSection />
           <DevicesSection />
           <section

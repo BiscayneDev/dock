@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { currentUser, sessionClient } from "@/lib/tenancy"
-import { loadWorkspaceId } from "@/lib/onboarding-server"
+import { currentUser, resolveUserWorkspace, sessionClient } from "@/lib/tenancy"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 import { isInstanceOwnerEmail } from "@/lib/owner-gate"
+import type { WorkspaceRole } from "@/lib/workspace-access"
 
 // Assistant conversations in Supabase (migration 0004). Every call runs with the signed-in user's session,
 // so RLS limits rows to the user's own workspace. project_id null = "No project".
@@ -15,6 +15,8 @@ export interface AssistantContext {
   workspaceId: string
   email?: string | null
   isOwner?: boolean
+  /** Membership role in workspaceId; optional so older callers can construct a context. */
+  role?: WorkspaceRole
 }
 
 export interface AssistantConversation {
@@ -49,11 +51,11 @@ export async function assistantContext(): Promise<AssistantContext | null> {
     const supabase = await sessionClient()
     const user = await currentUser(supabase)
     if (!user) return null
-    const workspaceId = await loadWorkspaceId(supabase, user.id)
-    if (!workspaceId) return null
+    const resolved = await resolveUserWorkspace(supabase, user.id)
+    if (!resolved) return null
     const email = user.email ?? null
-    const isOwner = isInstanceOwnerEmail(email, process.env.DOCK_OWNER_EMAIL)
-    return { supabase, userId: user.id, workspaceId, email, isOwner }
+    const isOwner = isInstanceOwnerEmail(email, process.env.DOCK_OWNER_EMAIL) || resolved.role === "owner"
+    return { supabase, userId: user.id, workspaceId: resolved.workspaceId, email, isOwner, role: resolved.role }
   } catch {
     return null
   }
