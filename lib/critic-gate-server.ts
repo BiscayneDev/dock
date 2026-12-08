@@ -118,44 +118,60 @@ export async function executeCrossModelCriticPass(
     })
 
     const fetchFn = params.fetchImpl ?? globalThis.fetch
-    const res = await fetchFn(`${baseURL}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${apiKey}`,
-        "x-dock-run": "critic-gate",
-      },
-      body: JSON.stringify({
-        model: "auto",
-        max_tokens: 900,
-        temperature: 0.1,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: prompt },
-        ],
-        shipyard: {
-          min_tier: "standard",
-          exclude_families: authorFamily !== "other" ? [authorFamily] : [],
-          providers: ["hopscotch", "openai", "anthropic", "nous", "openrouter"],
-          attempt_timeout_ms: 25_000,
+    const callOnce = async (strict: boolean) => {
+      const res = await fetchFn(`${baseURL}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Authorization: `Bearer ${apiKey}`,
+          "x-dock-run": "critic-gate",
         },
-      }),
-      signal: AbortSignal.timeout(25_000),
-    })
+        body: JSON.stringify({
+          model: "auto",
+          // 900 truncated real critiques mid-JSON; a truncated object cannot be parsed.
+          max_tokens: 2000,
+          temperature: 0.1,
+          messages: [
+            { role: "system", content: system },
+            {
+              role: "user",
+              content: strict
+                ? `${prompt}\n\nReturn ONLY one JSON object, no prose and no code fence. Keep every finding under 25 words.`
+                : prompt,
+            },
+          ],
+          shipyard: {
+            min_tier: "standard",
+            exclude_families: authorFamily !== "other" ? [authorFamily] : [],
+            providers: ["hopscotch", "openai", "anthropic", "nous", "openrouter"],
+            attempt_timeout_ms: 25_000,
+          },
+        }),
+        signal: AbortSignal.timeout(25_000),
+      })
+      if (!res.ok) return null
+      const bodyObj = (await res.json().catch(() => null)) as Record<string, unknown> | null
+      const rawContent = extractChatContent(bodyObj)
+      const parsed = parseCrossModelCriticJson(rawContent, {
+        authorModel: params.authorModel,
+        criticModel: parseServedModel(res, bodyObj),
+        costUsd: parseHeaderCostUsd(res, bodyObj),
+      })
+      return { parsed, rawContent }
+    }
 
-    if (!res.ok) return null
-
-    const bodyObj = (await res.json().catch(() => null)) as Record<string, unknown> | null
-    const rawContent = extractChatContent(bodyObj)
-    const criticModel = parseServedModel(res, bodyObj)
-    const costUsd = parseHeaderCostUsd(res, bodyObj)
-
-    return parseCrossModelCriticJson(rawContent, {
-      authorModel: params.authorModel,
-      criticModel,
-      costUsd,
-    })
+    const first = await callOnce(false)
+    if (first && !first.parsed.unavailable) return first.parsed
+    // One strict retry: an unreadable review must not silently become a pass.
+    const second = await callOnce(true)
+    if (second && !second.parsed.unavailable) {
+      const priorCost = first?.parsed.costUsd ?? 0
+      return { ...second.parsed, costUsd: (second.parsed.costUsd ?? 0) + (priorCost ?? 0) }
+    }
+    const last = second ?? first
+    if (!last) return null
+    return { ...last.parsed, rawSample: last.rawContent.slice(0, 300) }
   } catch {
     return null
   }

@@ -198,7 +198,8 @@ export function composeRepoFixPrompt(input: { goal: string; story: string | null
       files
         ? `Start by reading ${files} with github_read_file. Only open other files if those are not enough.`
         : `Use github_list_files once to find the relevant file, then read it with github_read_file.`,
-      `Make the smallest change that fixes the problem. Stage it with propose_github_pr using surgical \`edits\` (oldString/newString copied exactly from the file). Stage within your first 6 tool steps. Never merge.`,
+      `After reading, do not browse for stylesheets, configs or tests unless the file imports something you must change; styling here may be inline classes. Your next tool call after reading should be propose_github_pr.`,
+      `Make the smallest change that fixes the problem. Stage it with propose_github_pr using surgical \`edits\` (oldString/newString copied exactly from the file). Stage within your first 4 tool steps. Never merge.`,
       `Final response, short: what you changed and why, the PR title, and how the owner can verify it. No pricing, payments, or go-to-market content.`,
     ]
       .filter(Boolean)

@@ -258,6 +258,59 @@ export function buildCompactUnifiedDiff(
   return out.join("\n")
 }
 
+
+const LINE_NUMBER_PREFIX = /^\s*\d+\|/
+
+/** Models copy github_read_file output verbatim, including its "12|" line-number prefixes. */
+export function stripLineNumberPrefixes(text: string): string {
+  const lines = text.split("\n")
+  const numbered = lines.filter((l) => l.trim().length > 0)
+  if (numbered.length === 0 || !numbered.every((l) => LINE_NUMBER_PREFIX.test(l))) return text
+  return lines.map((l) => l.replace(LINE_NUMBER_PREFIX, "")).join("\n")
+}
+
+function leadingWs(line: string): string {
+  return /^[ \t]*/.exec(line)?.[0] ?? ""
+}
+
+/**
+ * Whitespace-tolerant unique match: compares lines with surrounding whitespace trimmed and, when
+ * exactly one window matches, re-indents newString by the indentation delta of the first line.
+ */
+export function tolerantReplace(
+  working: string,
+  oldStr: string,
+  newStr: string,
+): { ok: true; content: string } | { ok: false; matches: number } {
+  const hay = working.split("\n")
+  const needle = oldStr.replace(/^\n+|\n+$/g, "").split("\n")
+  const key = needle.map((l) => l.trim())
+  if (key.every((k) => k.length === 0)) return { ok: false, matches: 0 }
+  const hits: number[] = []
+  for (let i = 0; i + needle.length <= hay.length; i += 1) {
+    let ok = true
+    for (let j = 0; j < needle.length; j += 1) {
+      if (hay[i + j].trim() !== key[j]) {
+        ok = false
+        break
+      }
+    }
+    if (ok) hits.push(i)
+  }
+  if (hits.length !== 1) return { ok: false, matches: hits.length }
+  const at = hits[0]
+  const firstNeedle = needle.find((l) => l.trim().length > 0) ?? ""
+  const firstHay = hay.slice(at, at + needle.length).find((l) => l.trim().length > 0) ?? ""
+  const from = leadingWs(firstNeedle)
+  const to = leadingWs(firstHay)
+  const replacement = newStr
+    .replace(/^\n+|\n+$/g, "")
+    .split("\n")
+    .map((l) => (l.trim().length === 0 ? l : l.startsWith(from) ? to + l.slice(from.length) : l))
+  const out = [...hay.slice(0, at), ...replacement, ...hay.slice(at + needle.length)]
+  return { ok: true, content: out.join("\n") }
+}
+
 export function applySurgicalEdits(
   originalContent: string,
   edits: readonly SurgicalFileEdit[],
@@ -275,8 +328,8 @@ export function applySurgicalEdits(
     if (!hunk || typeof hunk.oldString !== "string" || typeof hunk.newString !== "string") {
       return { ok: false, error: `Edit #${i + 1} in '${filePath}' must provide oldString and newString strings` }
     }
-    const oldNorm = hunk.oldString.replace(/\r\n/g, "\n")
-    const newNorm = hunk.newString.replace(/\r\n/g, "\n")
+    const oldNorm = stripLineNumberPrefixes(hunk.oldString.replace(/\r\n/g, "\n"))
+    const newNorm = stripLineNumberPrefixes(hunk.newString.replace(/\r\n/g, "\n"))
     if (!oldNorm) {
       return { ok: false, error: `Edit #${i + 1} in '${filePath}' cannot have an empty oldString` }
     }
@@ -286,6 +339,17 @@ export function applySurgicalEdits(
 
     const matches = countOccurrences(working, oldNorm)
     if (matches === 0) {
+      const tolerant = tolerantReplace(working, oldNorm, newNorm)
+      if (tolerant.ok) {
+        working = tolerant.content
+        continue
+      }
+      if (tolerant.matches > 1) {
+        return {
+          ok: false,
+          error: `Edit #${i + 1} in '${filePath}': oldString matched ${tolerant.matches} locations (ignoring indentation). Include 2–3 surrounding lines so it matches uniquely.`,
+        }
+      }
       return {
         ok: false,
         error: `Edit #${i + 1} in '${filePath}': oldString was not found. Call github_read_file('${filePath}') first to copy exact lines.`,
