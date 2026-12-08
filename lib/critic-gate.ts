@@ -454,7 +454,7 @@ export function readStoredCrossModelCritique(raw: unknown): CrossModelCritique |
 }
 
 /** Stub stored when the critic pass could not run (gateway timeout / network). Never blocks. */
-export function unavailableCritique(meta: { authorModel: string | null; nowIso?: string }): CrossModelCritique {
+export function unavailableCritique(meta: { authorModel: string | null; nowIso?: string; reason?: string }): CrossModelCritique {
   const authorModel = normalizeModelId(meta.authorModel)
   return {
     verdict: "pass",
@@ -464,7 +464,9 @@ export function unavailableCritique(meta: { authorModel: string | null; nowIso?:
     criticFamily: "other",
     p0: [],
     p1: [],
-    summary: "Critique unavailable: the critic gateway did not respond in time.",
+    summary: meta.reason
+      ? `Critique unavailable: ${meta.reason.slice(0, 240)}`
+      : "Critique unavailable: the critic gateway did not respond in time.",
     revised: false,
     costUsd: null,
     createdAt: normalizeIso(meta.nowIso),

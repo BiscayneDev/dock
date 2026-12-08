@@ -5,6 +5,7 @@ import {
   inferCriticModelFamily,
   parseCrossModelCriticJson,
   readStoredCrossModelCritique,
+  unavailableCritique,
   type CrossModelCritique,
 } from "@/lib/critic-gate"
 
@@ -118,6 +119,7 @@ export async function executeCrossModelCriticPass(
     })
 
     const fetchFn = params.fetchImpl ?? globalThis.fetch
+    const failures: string[] = []
     const callOnce = async (strict: boolean) => {
       const res = await fetchFn(`${baseURL}/chat/completions`, {
         method: "POST",
@@ -145,12 +147,20 @@ export async function executeCrossModelCriticPass(
             min_tier: "standard",
             exclude_families: authorFamily !== "other" ? [authorFamily] : [],
             providers: ["hopscotch", "openai", "anthropic", "nous", "openrouter"],
-            attempt_timeout_ms: 25_000,
+            attempt_timeout_ms: 55_000,
           },
         }),
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(60_000),
+      }).catch((e: unknown) => {
+        failures.push(e instanceof Error ? `${e.name}: ${e.message}` : "network error")
+        return null
       })
-      if (!res.ok) return null
+      if (!res) return null
+      if (!res.ok) {
+        const text = await res.text().catch(() => "")
+        failures.push(`HTTP ${res.status} ${text.slice(0, 160)}`)
+        return null
+      }
       const bodyObj = (await res.json().catch(() => null)) as Record<string, unknown> | null
       const rawContent = extractChatContent(bodyObj)
       const parsed = parseCrossModelCriticJson(rawContent, {
@@ -170,7 +180,7 @@ export async function executeCrossModelCriticPass(
       return { ...second.parsed, costUsd: (second.parsed.costUsd ?? 0) + (priorCost ?? 0) }
     }
     const last = second ?? first
-    if (!last) return null
+    if (!last) return unavailableCritique({ authorModel: params.authorModel, reason: failures.join(" | ") || "no response" })
     return { ...last.parsed, rawSample: last.rawContent.slice(0, 300) }
   } catch {
     return null
