@@ -1,51 +1,27 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile } from "fs/promises"
-import { join } from "path"
 import type { Task, Agent, Priority } from "@/lib/tasks"
 import { requireAgentToken } from "@/lib/agent-auth"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
+import { assistantContext } from "@/lib/assistant-store"
+import { agentTokenWorkspace } from "@/lib/tenancy"
+import { createTaskForContext, type TasksContext } from "@/lib/tasks-store"
 
-const DATA_PATH = join(process.cwd(), "data", "tasks.json")
+// Tasks live in Supabase (migration 0023) through lib/tasks-store; data/tasks.json is only the
+// local-dev fallback inside that store, never read directly here.
 
-// ── Storage helpers ──────────────────────────────────────────────────────────
-
-async function readTasksFromFile(): Promise<Task[]> {
+/** Session first, then the single-workspace agent-token binding; null means no workspace. */
+async function tasksContext(): Promise<TasksContext | null> {
+  const ctx = await assistantContext()
+  if (ctx) return { workspaceId: ctx.workspaceId, isOwner: ctx.isOwner }
   try {
-    const raw = await readFile(DATA_PATH, "utf-8")
-    return JSON.parse(raw)
+    const tokenWs = await agentTokenWorkspace()
+    if (tokenWs !== "forbidden") {
+      return { workspaceId: tokenWs.workspaceId, isOwner: true }
+    }
   } catch {
-    return []
+    // no Supabase env -> tasks-store file fallback
   }
-}
-
-async function writeTasksToFile(tasks: Task[]): Promise<void> {
-  await writeFile(DATA_PATH, JSON.stringify(tasks, null, 2), "utf-8")
-}
-
-async function readTasks(): Promise<Task[]> {
-  if (process.env.KV_REST_API_URL) {
-    try {
-      const { kv } = await import("@vercel/kv")
-      const tasks = await kv.get<Task[]>("tasks")
-      return tasks ?? []
-    } catch {
-      // Fall through to file
-    }
-  }
-  return readTasksFromFile()
-}
-
-async function writeTasks(tasks: Task[]): Promise<void> {
-  if (process.env.KV_REST_API_URL) {
-    try {
-      const { kv } = await import("@vercel/kv")
-      await kv.set("tasks", tasks)
-      return
-    } catch {
-      // Fall through to file
-    }
-  }
-  await writeTasksToFile(tasks)
+  return null
 }
 
 // ── Valid agent types ────────────────────────────────────────────────────────
@@ -84,7 +60,7 @@ export async function POST(request: Request) {
         ? (body.priority as Priority)
         : "medium"
 
-    const tasks = await readTasks()
+    const ctx = await tasksContext()
 
     const newTask: Task = {
       id: `task-${Date.now()}`,
@@ -98,7 +74,7 @@ export async function POST(request: Request) {
       updatedAt: new Date().toISOString(),
     }
 
-    await writeTasks([...tasks, newTask])
+    await createTaskForContext(ctx, newTask)
 
     return NextResponse.json(
       { id: newTask.id, title: newTask.title, column: newTask.column },

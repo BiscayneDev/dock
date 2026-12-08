@@ -1,50 +1,26 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile } from "fs/promises"
-import { join } from "path"
 import type { Task } from "@/lib/tasks"
 import { requireAgentToken } from "@/lib/agent-auth"
+import { assistantContext } from "@/lib/assistant-store"
+import { agentTokenWorkspace } from "@/lib/tenancy"
+import { getTaskForContext, updateTaskForContext, type TasksContext } from "@/lib/tasks-store"
 
-const DATA_PATH = join(process.cwd(), "data", "tasks.json")
+// Tasks live in Supabase (migration 0023) through lib/tasks-store; data/tasks.json is only the
+// local-dev fallback inside that store, never read directly here.
 
-// ── Storage helpers ──────────────────────────────────────────────────────────
-
-async function readTasksFromFile(): Promise<Task[]> {
+/** Session first, then the single-workspace agent-token binding; null means no workspace. */
+async function tasksContext(): Promise<TasksContext | null> {
+  const ctx = await assistantContext()
+  if (ctx) return { workspaceId: ctx.workspaceId, isOwner: ctx.isOwner }
   try {
-    const raw = await readFile(DATA_PATH, "utf-8")
-    return JSON.parse(raw)
+    const tokenWs = await agentTokenWorkspace()
+    if (tokenWs !== "forbidden") {
+      return { workspaceId: tokenWs.workspaceId, isOwner: true }
+    }
   } catch {
-    return []
+    // no Supabase env -> tasks-store file fallback
   }
-}
-
-async function writeTasksToFile(tasks: Task[]): Promise<void> {
-  await writeFile(DATA_PATH, JSON.stringify(tasks, null, 2), "utf-8")
-}
-
-async function readTasks(): Promise<Task[]> {
-  if (process.env.KV_REST_API_URL) {
-    try {
-      const { kv } = await import("@vercel/kv")
-      const tasks = await kv.get<Task[]>("tasks")
-      return tasks ?? []
-    } catch {
-      // Fall through to file
-    }
-  }
-  return readTasksFromFile()
-}
-
-async function writeTasks(tasks: Task[]): Promise<void> {
-  if (process.env.KV_REST_API_URL) {
-    try {
-      const { kv } = await import("@vercel/kv")
-      await kv.set("tasks", tasks)
-      return
-    } catch {
-      // Fall through to file
-    }
-  }
-  await writeTasksToFile(tasks)
+  return null
 }
 
 // ── POST /api/tasks/agent-done ───────────────────────────────────────────────
@@ -62,14 +38,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "id is required" }, { status: 400 })
     }
 
-    const tasks = await readTasks()
-    const index = tasks.findIndex((t) => t.id === body.id)
-
-    if (index === -1) {
+    const ctx = await tasksContext()
+    const existing = await getTaskForContext(ctx, body.id)
+    if (!existing) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 })
     }
 
-    const existing = tasks[index]
     const updatedDescription = body.summary
       ? [existing.description, body.summary].filter(Boolean).join("\n\n---\n\n")
       : existing.description
@@ -81,10 +55,12 @@ export async function POST(request: Request) {
       updatedAt: new Date().toISOString(),
     }
 
-    const updated = tasks.map((t, i) => (i === index ? updatedTask : t))
-    await writeTasks(updated)
+    const saved = await updateTaskForContext(ctx, existing.id, updatedTask)
+    if (!saved) {
+      return NextResponse.json({ error: "Task not found" }, { status: 404 })
+    }
 
-    return NextResponse.json({ id: updatedTask.id, column: updatedTask.column })
+    return NextResponse.json({ id: saved.id, column: saved.column })
   } catch {
     return NextResponse.json({ error: "Failed to mark task done" }, { status: 400 })
   }

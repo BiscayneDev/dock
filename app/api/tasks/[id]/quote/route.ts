@@ -1,39 +1,26 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile } from "fs/promises"
-import { join } from "path"
-import type { Task } from "@/lib/tasks"
 import { quoteBriefTools } from "@/lib/brief-quote"
 import { createJob, getJob } from "@/lib/buoy"
+import { assistantContext } from "@/lib/assistant-store"
+import { agentTokenWorkspace } from "@/lib/tenancy"
+import { getTaskForContext, updateTaskForContext, type TasksContext } from "@/lib/tasks-store"
 
-const DATA_PATH = join(process.cwd(), "data", "tasks.json")
+// Tasks live in Supabase (migration 0023) through lib/tasks-store; data/tasks.json is only the
+// local-dev fallback inside that store, never read directly here.
 
-async function readTasks(): Promise<Task[]> {
-  if (process.env.KV_REST_API_URL) {
-    try {
-      const { kv } = await import("@vercel/kv")
-      return (await kv.get<Task[]>("tasks")) ?? []
-    } catch {
-      // fall through to file
-    }
-  }
+/** Session first, then the single-workspace agent-token binding; null means no workspace. */
+async function tasksContext(): Promise<TasksContext | null> {
+  const ctx = await assistantContext()
+  if (ctx) return { workspaceId: ctx.workspaceId, isOwner: ctx.isOwner }
   try {
-    return JSON.parse(await readFile(DATA_PATH, "utf-8")) as Task[]
-  } catch {
-    return []
-  }
-}
-
-async function writeTasks(tasks: Task[]): Promise<void> {
-  if (process.env.KV_REST_API_URL) {
-    try {
-      const { kv } = await import("@vercel/kv")
-      await kv.set("tasks", tasks)
-    } catch {
-      await writeFile(DATA_PATH, JSON.stringify(tasks, null, 2), "utf-8")
+    const tokenWs = await agentTokenWorkspace()
+    if (tokenWs !== "forbidden") {
+      return { workspaceId: tokenWs.workspaceId, isOwner: true }
     }
-    return
+  } catch {
+    // no Supabase env -> tasks-store file fallback
   }
-  await writeFile(DATA_PATH, JSON.stringify(tasks, null, 2), "utf-8")
+  return null
 }
 
 /**
@@ -53,12 +40,11 @@ export async function POST(
       action?: "refresh" | "approve"
       rail?: "shipusd" | "usdc"
     }
-    const tasks = await readTasks()
-    const index = tasks.findIndex((t) => t.id === id)
-    if (index === -1) {
+    const ctx = await tasksContext()
+    const task = await getTaskForContext(ctx, id)
+    if (!task) {
       return NextResponse.json({ error: "Task not found" }, { status: 404 })
     }
-    const task = tasks[index]
     const toolNeeds = task.toolNeeds ?? []
 
     if (body.action === "approve") {
@@ -100,13 +86,18 @@ export async function POST(
       if (!job) {
         return NextResponse.json({ error: "Buoy unavailable — job not created" }, { status: 502 })
       }
-      const updated = tasks.map((t) =>
-        t.id === id
-          ? { ...t, quote, jobId: job.jobId, jobStatus: job.status, updatedAt: new Date().toISOString() }
-          : t
-      )
-      await writeTasks(updated)
-      return NextResponse.json({ task: updated[index], job }, { status: 201 })
+      const next = {
+        ...task,
+        quote,
+        jobId: job.jobId,
+        jobStatus: job.status,
+        updatedAt: new Date().toISOString(),
+      }
+      const saved = await updateTaskForContext(ctx, id, next)
+      if (!saved) {
+        return NextResponse.json({ error: "Task not found" }, { status: 404 })
+      }
+      return NextResponse.json({ task: saved, job }, { status: 201 })
     }
 
     // action: "refresh" (default)
@@ -114,24 +105,23 @@ export async function POST(
       return NextResponse.json({ task, quote: null })
     }
     const tq = await quoteBriefTools(toolNeeds)
-    const updated = tasks.map((t) =>
-      t.id === id
+    const next = {
+      ...task,
+      quote: tq
         ? {
-            ...t,
-            quote: tq
-              ? {
-                  quoteId: tq.quote.quoteId,
-                  totalUsd: tq.quote.totalUsd,
-                  steps: tq.detail,
-                  expiresAt: tq.quote.expiresAt,
-                }
-              : undefined,
-            updatedAt: new Date().toISOString(),
+            quoteId: tq.quote.quoteId,
+            totalUsd: tq.quote.totalUsd,
+            steps: tq.detail,
+            expiresAt: tq.quote.expiresAt,
           }
-        : t
-    )
-    await writeTasks(updated)
-    return NextResponse.json({ task: updated[index], quote: tq?.quote ?? null })
+        : undefined,
+      updatedAt: new Date().toISOString(),
+    }
+    const saved = await updateTaskForContext(ctx, id, next)
+    if (!saved) {
+      return NextResponse.json({ error: "Task not found" }, { status: 404 })
+    }
+    return NextResponse.json({ task: saved, quote: tq?.quote ?? null })
   } catch {
     return NextResponse.json({ error: "Failed to process quote" }, { status: 500 })
   }

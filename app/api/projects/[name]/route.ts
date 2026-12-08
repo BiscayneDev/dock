@@ -1,22 +1,13 @@
 import { NextResponse } from "next/server"
-import { readFile } from "fs/promises"
-import { join } from "path"
 import { listConversations, type ConversationSummary } from "@/lib/conversations"
 import { listAlerts, syncDerivedAlertsFromRuns } from "@/lib/alerts"
 import type { Task } from "@/lib/tasks"
 import { fetchProjects, type Repo } from "@/app/api/projects/route"
 import { assistantContext } from "@/lib/assistant-store"
+import { listTasksForContext } from "@/lib/tasks-store"
 
-const TASKS_PATH = join(process.cwd(), "data", "tasks.json")
-
-async function readTasks(): Promise<Task[]> {
-  try {
-    const raw = await readFile(TASKS_PATH, "utf-8")
-    return JSON.parse(raw) as Task[]
-  } catch {
-    return []
-  }
-}
+// Tasks live in Supabase (migration 0023) through lib/tasks-store; data/tasks.json is only the
+// local-dev fallback inside that store, never read directly here.
 
 function matchesProject(conversation: ConversationSummary, projectName: string): boolean {
   const normalizedProject = projectName.toLowerCase()
@@ -67,7 +58,7 @@ export async function getProjectWarRoom(projectName: string): Promise<ProjectWar
   const [projects, conversationSummaries, tasks] = await Promise.all([
     fetchProjects(),
     listConversations(),
-    readTasks(),
+    listTasksForContext(ctx ? { workspaceId: ctx.workspaceId, isOwner: ctx.isOwner } : null),
   ])
 
   const project = projects.find((repo) => repo.name === projectName) ?? null

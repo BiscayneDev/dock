@@ -1,39 +1,44 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile, mkdir } from "fs/promises"
-import { join, dirname } from "path"
 import { randomUUID } from "crypto"
+import type { SupabaseClient } from "@supabase/supabase-js"
 import { appendEvent, appendMessage, ensureTaskConversation, listAllEvents } from "@/lib/conversations"
+import { assistantContext } from "@/lib/assistant-store"
+import { adminClient, agentTokenWorkspace } from "@/lib/tenancy"
+import {
+  MAX_MESSAGES,
+  compareMessages,
+  deleteAll,
+  insertMessage,
+  listMessages,
+  markRead,
+  type AgentMessage,
+} from "@/lib/agent-messages-store"
 
-export interface AgentMessage {
-  id: string
-  from: string
-  to: string
-  content: string
-  type: "delegation" | "report" | "question" | "alert" | "handoff"
-  taskId?: string
-  taskTitle?: string
-  timestamp: string
-  read: boolean
-}
-
-const DATA_PATH = join(process.cwd(), "data", "messages.json")
-const MAX_MESSAGES = 500
-
-async function readMessages(): Promise<AgentMessage[]> {
-  try {
-    const raw = await readFile(DATA_PATH, "utf-8")
-    return JSON.parse(raw) as AgentMessage[]
-  } catch {
-    return []
+/**
+ * The workspace the stream belongs to. Browser session first; otherwise the single-workspace
+ * binding that DOCK_AGENT_TOKEN machine clients and internal server-side posts (task activation)
+ * use. Null means "no workspace known" -> the JSON file fallback applies. Multi-workspace
+ * deployments fail closed ("forbidden") rather than binding to the first workspace.
+ */
+async function resolveStream(): Promise<{ admin: SupabaseClient | null; workspaceId: string | null }> {
+  const ctx = await assistantContext()
+  if (ctx) {
+    try {
+      return { admin: adminClient(), workspaceId: ctx.workspaceId }
+    } catch {
+      return { admin: null, workspaceId: null }
+    }
   }
-}
 
-async function writeMessages(msgs: AgentMessage[]): Promise<void> {
-  await mkdir(dirname(DATA_PATH), { recursive: true })
-  const trimmed = msgs
-    .sort((a, b) => (b.timestamp > a.timestamp ? 1 : -1))
-    .slice(0, MAX_MESSAGES)
-  await writeFile(DATA_PATH, JSON.stringify(trimmed, null, 2), "utf-8")
+  try {
+    const tokenWs = await agentTokenWorkspace()
+    if (tokenWs !== "forbidden") {
+      return { admin: adminClient(), workspaceId: tokenWs.workspaceId }
+    }
+  } catch {
+    // no Supabase env -> file fallback
+  }
+  return { admin: null, workspaceId: null }
 }
 
 function eventTypeToMessageType(type: string): AgentMessage["type"] {
@@ -90,14 +95,13 @@ export async function GET(request: Request) {
     return NextResponse.json(messages.slice(0, limit))
   }
 
-  let messages = await readMessages()
+  const { admin, workspaceId } = await resolveStream()
+  let messages = await listMessages(admin, workspaceId, MAX_MESSAGES)
   if (agent) {
     messages = messages.filter((m) => m.from === agent || m.to === agent)
   }
 
-  const sorted = messages
-    .sort((a, b) => (b.timestamp > a.timestamp ? 1 : -1))
-    .slice(0, limit)
+  const sorted = messages.sort(compareMessages).slice(0, limit)
 
   return NextResponse.json(sorted)
 }
@@ -125,41 +129,67 @@ export async function POST(request: Request) {
       read: false,
     }
 
-    const existing = await readMessages()
-    existing.push(msg)
-    await writeMessages(existing)
+    const { admin, workspaceId } = await resolveStream()
+    const stored = await insertMessage(admin, workspaceId, msg)
 
-    if (msg.taskId && msg.taskTitle) {
+    if (stored.taskId && stored.taskTitle) {
       const conversation = await ensureTaskConversation({
-        taskId: msg.taskId,
-        title: msg.taskTitle,
-        agent: msg.to,
+        taskId: stored.taskId,
+        title: stored.taskTitle,
+        agent: stored.to,
       })
       await appendMessage(conversation.id, {
-        id: msg.id,
+        id: stored.id,
         role: "agent",
-        text: `${msg.from} → ${msg.to}: ${msg.content}`,
-        agent: msg.to,
-        timestamp: new Date(msg.timestamp).getTime(),
+        text: `${stored.from} → ${stored.to}: ${stored.content}`,
+        agent: stored.to,
+        timestamp: new Date(stored.timestamp).getTime(),
       })
       await appendEvent(conversation.id, {
         type: "message.agent",
-        agent: msg.to,
-        summary: `${msg.from} → ${msg.to}: ${msg.content}`,
-        timestamp: msg.timestamp,
+        agent: stored.to,
+        summary: `${stored.from} → ${stored.to}: ${stored.content}`,
+        timestamp: stored.timestamp,
         data: {
-          from: msg.from,
-          to: msg.to,
-          content: msg.content,
-          type: msg.type,
-          taskId: msg.taskId,
-          taskTitle: msg.taskTitle,
+          from: stored.from,
+          to: stored.to,
+          content: stored.content,
+          type: stored.type,
+          taskId: stored.taskId,
+          taskTitle: stored.taskTitle,
         },
       })
     }
 
-    return NextResponse.json(msg, { status: 201 })
+    return NextResponse.json(stored, { status: 201 })
   } catch {
     return NextResponse.json({ error: "Failed to send message" }, { status: 500 })
+  }
+}
+
+/** Mark one message read: { id }. */
+export async function PATCH(request: Request) {
+  try {
+    const body = (await request.json()) as { id?: unknown }
+    const id = typeof body.id === "string" ? body.id : ""
+    if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 })
+
+    const { admin, workspaceId } = await resolveStream()
+    const updated = await markRead(admin, workspaceId, id)
+    if (!updated) return NextResponse.json({ error: "Message not found" }, { status: 404 })
+    return NextResponse.json(updated)
+  } catch {
+    return NextResponse.json({ error: "Failed to update message" }, { status: 500 })
+  }
+}
+
+/** Clear the whole stream for the caller's workspace. */
+export async function DELETE() {
+  try {
+    const { admin, workspaceId } = await resolveStream()
+    await deleteAll(admin, workspaceId)
+    return NextResponse.json({ ok: true })
+  } catch {
+    return NextResponse.json({ error: "Failed to clear messages" }, { status: 500 })
   }
 }
