@@ -1,5 +1,6 @@
 {
   "crons": [
-    { "path": "/api/worker/tick", "schedule": "* * * * *" }
+    { "path": "/api/worker/tick", "schedule": "* * * * *" },
+    { "path": "/api/knowledge/ingest/email/tick", "schedule": "0 13 * * *" }
   ]
 }

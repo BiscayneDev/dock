@@ -18,6 +18,7 @@ const PUBLIC_PATHS = [
   "/api/paybox/connect/callback",
   "/api/connect/shipyard/callback",
   "/api/worker/tick",
+  "/api/knowledge/ingest/email/tick",
 ]
 const PUBLIC_EXACT_PATHS = [
   "/",
