@@ -1,6 +1,4 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile } from "fs/promises"
-import { join } from "path"
 import { randomUUID } from "crypto"
 import { notificationEmitter, addRecentNotification } from "@/lib/notificationEmitter"
 import type { NotificationPayload } from "@/lib/notificationEmitter"
@@ -11,35 +9,15 @@ import {
   getTaskForContext,
   updateTaskForContext,
 } from "@/lib/tasks-store"
-
-const GOALS_PATH = join(process.cwd(), "data", "goals.json")
-
-interface GoalData {
-  id: string
-  title: string
-  description?: string
-  status: "active" | "completed" | "paused"
-  priority: "high" | "medium" | "low"
-  assignedTo?: string
-  createdAt?: string
-  taskIds: string[]
-}
-
-async function readGoals(): Promise<GoalData[]> {
-  try {
-    const raw = await readFile(GOALS_PATH, "utf-8")
-    const goals = JSON.parse(raw) as GoalData[]
-    return goals.map((g) => ({ ...g, taskIds: g.taskIds ?? [] }))
-  } catch {
-    return []
-  }
-}
-
-async function writeGoals(goals: GoalData[]): Promise<void> {
-  await writeFile(GOALS_PATH, JSON.stringify(goals, null, 2), "utf-8")
-}
+import {
+  listGoalsForContext,
+  upsertGoalForContext,
+  type Goal,
+} from "@/lib/goals-store"
+import { appendActivityForContext, type ActivityEntry } from "@/lib/activity-store"
 
 async function updateGoalLinks(
+  ctx: { workspaceId?: string | null } | null,
   taskId: string,
   newGoalId: string | null | undefined,
   oldGoalId: string | null | undefined,
@@ -48,25 +26,27 @@ async function updateGoalLinks(
   if (newGoalId === undefined) return
 
   try {
-    const goals = await readGoals()
-    let changed = false
+    const goals = await listGoalsForContext(ctx)
+    const changedGoals: Goal[] = []
 
     for (const goal of goals) {
+      let dirty = false
       if (oldGoalId && goal.id === oldGoalId) {
         const before = goal.taskIds.length
         goal.taskIds = goal.taskIds.filter((id) => id !== taskId)
-        if (goal.taskIds.length !== before) changed = true
+        if (goal.taskIds.length !== before) dirty = true
       }
       if (newGoalId && goal.id === newGoalId) {
         if (!goal.taskIds.includes(taskId)) {
           goal.taskIds.push(taskId)
-          changed = true
+          dirty = true
         }
       }
+      if (dirty) changedGoals.push(goal)
     }
 
-    if (changed) {
-      await writeGoals(goals)
+    for (const goal of changedGoals) {
+      await upsertGoalForContext(ctx, goal)
     }
   } catch {
     // Non-fatal
@@ -81,40 +61,22 @@ const COLUMN_TO_ACTION: Partial<Record<Column, ActivityAction>> = {
   done: "completed",
 }
 
-async function appendActivity(task: Task, action: ActivityAction): Promise<void> {
+async function appendActivity(
+  ctx: { workspaceId?: string | null } | null,
+  task: Task,
+  action: ActivityAction,
+): Promise<void> {
   try {
-    const activityPath = join(process.cwd(), "data", "activity.json")
-    let existing: Array<{
-      id: string
-      taskId: string
-      taskTitle: string
-      agent: string
-      action: string
-      summary?: string
-      timestamp: string
-    }> = []
-    try {
-      const raw = await readFile(activityPath, "utf-8")
-      existing = JSON.parse(raw)
-    } catch {
-      // start fresh
-    }
-
-    existing.push({
+    const entry: ActivityEntry = {
       id: randomUUID(),
       taskId: task.id,
       taskTitle: task.title,
       agent: task.assignee ?? "unassigned",
       action,
       timestamp: new Date().toISOString(),
-    })
+    }
 
-    const trimmed = existing
-      .slice()
-      .sort((a, b) => (b.timestamp > a.timestamp ? 1 : -1))
-      .slice(0, 200)
-
-    await writeFile(activityPath, JSON.stringify(trimmed, null, 2), "utf-8")
+    await appendActivityForContext(ctx, entry)
   } catch {
     // Non-fatal
   }
@@ -183,13 +145,13 @@ export async function PATCH(
     }
 
     if (allowOwnerSideEffects && hasGoalId) {
-      await updateGoalLinks(id, newGoalId, oldTask.goalId ?? null)
+      await updateGoalLinks(ctx, id, newGoalId, oldTask.goalId ?? null)
     }
 
     if (allowOwnerSideEffects && body.column && body.column !== oldTask.column) {
       const action = COLUMN_TO_ACTION[body.column as Column]
       if (action) {
-        await appendActivity(updatedTask, action)
+        await appendActivity(ctx, updatedTask, action)
         await emitTaskNotification(updatedTask, action)
       }
     }
@@ -215,7 +177,7 @@ export async function DELETE(
     }
 
     if (allowOwnerSideEffects && taskToDelete.goalId) {
-      await updateGoalLinks(id, null, taskToDelete.goalId)
+      await updateGoalLinks(ctx, id, null, taskToDelete.goalId)
     }
 
     const deleted = await deleteTaskForContext(ctx, id)

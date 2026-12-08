@@ -1,19 +1,12 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile } from "fs/promises"
+import { readFile } from "fs/promises"
 import path from "path"
 import { randomUUID } from "crypto"
 import type { Task } from "@/lib/tasks"
+import { assistantContext } from "@/lib/assistant-store"
+import { listGoalsForContext, upsertGoalForContext, type Goal } from "@/lib/goals-store"
 
-export interface Goal {
-  id: string
-  title: string
-  description?: string
-  status: "active" | "completed" | "paused"
-  priority: "high" | "medium" | "low"
-  assignedTo?: string
-  createdAt?: string
-  taskIds: string[]
-}
+export type { Goal } from "@/lib/goals-store"
 
 export interface GoalWithProgress extends Goal {
   progress: {
@@ -23,19 +16,7 @@ export interface GoalWithProgress extends Goal {
   }
 }
 
-const DATA_PATH = path.join(process.cwd(), "data", "goals.json")
 const TASKS_PATH = path.join(process.cwd(), "data", "tasks.json")
-
-async function readGoals(): Promise<Goal[]> {
-  try {
-    const raw = await readFile(DATA_PATH, "utf-8")
-    const goals = JSON.parse(raw) as Goal[]
-    // Ensure taskIds exists on all goals
-    return goals.map((g) => ({ ...g, taskIds: g.taskIds ?? [] }))
-  } catch {
-    return []
-  }
-}
 
 async function readTasks(): Promise<Task[]> {
   // Try KV first
@@ -56,10 +37,6 @@ async function readTasks(): Promise<Task[]> {
   }
 }
 
-async function writeGoals(goals: Goal[]): Promise<void> {
-  await writeFile(DATA_PATH, JSON.stringify(goals, null, 2), "utf-8")
-}
-
 function computeProgress(goal: Goal, tasks: Task[]): GoalWithProgress["progress"] {
   const linkedTasks = tasks.filter((t) => goal.taskIds.includes(t.id))
   const total = linkedTasks.length
@@ -69,7 +46,8 @@ function computeProgress(goal: Goal, tasks: Task[]): GoalWithProgress["progress"
 }
 
 export async function GET() {
-  const [goals, tasks] = await Promise.all([readGoals(), readTasks()])
+  const ctx = await assistantContext()
+  const [goals, tasks] = await Promise.all([listGoalsForContext(ctx), readTasks()])
 
   const goalsWithProgress: GoalWithProgress[] = goals.map((goal) => ({
     ...goal,
@@ -103,14 +81,13 @@ export async function POST(request: Request) {
     taskIds: [],
   }
 
-  const goals = await readGoals()
-  goals.push(goal)
-  await writeGoals(goals)
+  const ctx = await assistantContext()
+  const saved = await upsertGoalForContext(ctx, goal)
 
   const tasks = await readTasks()
   const goalWithProgress: GoalWithProgress = {
-    ...goal,
-    progress: computeProgress(goal, tasks),
+    ...saved,
+    progress: computeProgress(saved, tasks),
   }
 
   return NextResponse.json(goalWithProgress, { status: 201 })

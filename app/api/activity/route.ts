@@ -1,36 +1,17 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile } from "fs/promises"
-import { join } from "path"
 import { randomUUID } from "crypto"
 import { appendEvent, ensureTaskConversation, updateConversation, listAllEvents } from "@/lib/conversations"
+import { assistantContext } from "@/lib/assistant-store"
+import {
+  appendActivityForContext,
+  listActivityForContext,
+  type ActivityEntry,
+} from "@/lib/activity-store"
 
-export interface ActivityEntry {
-  id: string
-  taskId: string
-  taskTitle: string
-  agent: string
-  action: "started" | "completed" | "reviewed"
-  summary?: string
-  timestamp: string
-}
+export type { ActivityEntry } from "@/lib/activity-store"
 
-const MAX_ACTIVITY_ENTRIES = 10_000
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 200
-const DATA_PATH = join(process.cwd(), "data", "activity.json")
-
-async function readActivity(): Promise<ActivityEntry[]> {
-  try {
-    const raw = await readFile(DATA_PATH, "utf-8")
-    return JSON.parse(raw) as ActivityEntry[]
-  } catch {
-    return []
-  }
-}
-
-async function writeActivity(entries: ActivityEntry[]): Promise<void> {
-  await writeFile(DATA_PATH, JSON.stringify(entries, null, 2), "utf-8")
-}
 
 function toActionType(action: ActivityEntry["action"]): "activity.started" | "activity.completed" | "activity.reviewed" {
   if (action === "completed") return "activity.completed"
@@ -72,11 +53,8 @@ export async function GET(request: Request) {
       return NextResponse.json(entries)
     }
 
-    const entries = await readActivity()
-    const sorted = entries
-      .slice()
-      .sort((a, b) => (b.timestamp > a.timestamp ? 1 : -1))
-      .slice(0, limit)
+    const ctx = await assistantContext()
+    const sorted = await listActivityForContext(ctx, limit)
     return NextResponse.json(sorted)
   } catch {
     return NextResponse.json([])
@@ -100,13 +78,8 @@ export async function POST(request: Request) {
       timestamp: body.timestamp ?? new Date().toISOString(),
     }
 
-    const existing = await readActivity()
-    existing.push(entry)
-    const trimmed = existing
-      .slice()
-      .sort((a, b) => (b.timestamp > a.timestamp ? 1 : -1))
-      .slice(0, MAX_ACTIVITY_ENTRIES)
-    await writeActivity(trimmed)
+    const ctx = await assistantContext()
+    const saved = await appendActivityForContext(ctx, entry)
 
     if (entry.taskId && entry.taskTitle) {
       const conversation = await ensureTaskConversation({
@@ -131,7 +104,7 @@ export async function POST(request: Request) {
       }
     }
 
-    return NextResponse.json(entry, { status: 201 })
+    return NextResponse.json(saved, { status: 201 })
   } catch {
     return NextResponse.json({ error: "Failed to append activity" }, { status: 400 })
   }
