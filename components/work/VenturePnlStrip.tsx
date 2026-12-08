@@ -47,7 +47,7 @@ export function VenturePnlStrip({ data }: { data: VenturePnlSummaryPayload | nul
     return (
       <div
         data-venture-pnl-strip="true"
-        className="mt-5 flex flex-col sm:flex-row flex-wrap items-center justify-between gap-3 rounded-[10px] border px-4 py-2.5"
+        className="mt-5 flex flex-col items-start gap-2 rounded-[10px] border px-4 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3"
         style={{
           backgroundColor: "var(--dock-panel)",
           borderColor: "var(--dock-line)",
