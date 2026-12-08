@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
 import { enqueueRun } from "@/lib/queue"
 import { ingestEmailToKnowledge } from "@/lib/email-ingest-server"
+import { syncWorkspaceKnowledge, type SyncTarget } from "@/lib/knowledge-sync-server"
 import { chiefKey, createBriefs, loadRoster } from "@/lib/briefs-store"
 import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
 import { readStoredCrossModelCritique } from "@/lib/critic-gate"
@@ -408,6 +409,17 @@ async function callTool(
       const result = await ingestEmailToKnowledge({ admin, workspaceId, ownerId, query, max })
       if (!result.ok) throw new Error(result.error ?? "Email ingest failed")
       return { query: result.query, ingested: result.ingested, skipped: result.skipped }
+    }
+
+    case "dock_sync_knowledge": {
+      const rawTarget = readString(args, "target")
+      const target: SyncTarget = rawTarget === "strategy" || rawTarget === "code" ? rawTarget : "all"
+      const sinceDays = clampLimit(args.sinceDays, 7, 30)
+      const ownerId = token.createdBy ?? (await workspaceOwner(admin, workspaceId))
+      if (!ownerId) throw new Error("Workspace has no owner to attribute synced knowledge to")
+      const result = await syncWorkspaceKnowledge({ admin, workspaceId, ownerId, target, sinceDays })
+      if (!result.ok && result.errors.length > 0) throw new Error(result.errors[0])
+      return result
     }
 
     default:

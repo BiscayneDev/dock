@@ -216,6 +216,21 @@ export const MCP_TOOLS: ToolDefinition[] = [
     },
     scope: "file_run",
   },
+  {
+    name: "dock_sync_knowledge",
+    description:
+      "Reconcile workspace Knowledge from the company's own record: strategy (profile, rules, goals, " +
+      "decided briefs) and code (repo overview + recently merged PRs). Idempotent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "strategy | code | all (default all)" },
+        sinceDays: { type: "number", description: "PR lookback window, 1-30, default 7" },
+      },
+      additionalProperties: false,
+    },
+    scope: "file_run",
+  },
 ]
 
 export function toolsFor(scopes: readonly string[]): Array<Omit<ToolDefinition, "scope">> {

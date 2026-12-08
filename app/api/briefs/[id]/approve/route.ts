@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server"
 import { assistantContext, isUuid } from "@/lib/assistant-store"
 import { adminClient } from "@/lib/tenancy"
 import { executeApprovedBrief } from "@/lib/brief-runner"
+import { syncWorkspaceKnowledge } from "@/lib/knowledge-sync-server"
 import { approveBrief, BriefConflictError, CapExceededError, maxBriefBudgetCents } from "@/lib/briefs-store"
 
 export const dynamic = "force-dynamic"
@@ -32,6 +33,24 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
         briefId: brief.id,
         workspaceId: ctx.workspaceId,
         ownerId: ctx.userId,
+      }).catch(() => null)
+    }
+    // A decision is strategy: reconcile the living strategy doc with this brief now, not on a timer.
+    try {
+      after(() =>
+        syncWorkspaceKnowledge({
+          admin: adminClient(),
+          workspaceId: ctx.workspaceId,
+          ownerId: ctx.userId,
+          target: "strategy",
+        }),
+      )
+    } catch {
+      void syncWorkspaceKnowledge({
+        admin: adminClient(),
+        workspaceId: ctx.workspaceId,
+        ownerId: ctx.userId,
+        target: "strategy",
       }).catch(() => null)
     }
     return NextResponse.json({ brief, runIds }, { status: 201 })
