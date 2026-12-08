@@ -79,7 +79,7 @@ async function callTool(
           .limit(10),
         admin
           .from("project_briefs")
-          .select("id, goal, state, budget_cents, spent_cents")
+          .select("id, goal, state, budget_cents")
           .eq("workspace_id", workspaceId)
           .in("state", ["proposed", "approved", "running"])
           .order("updated_at", { ascending: false })
@@ -90,6 +90,10 @@ async function callTool(
           .eq("workspace_id", workspaceId)
           .in("status", ["queued", "leased", "running"]),
       ])
+      // Never report "nothing active" when a read failed: an external agent acts on this answer.
+      for (const res of [decisions, briefs, liveRuns]) {
+        if (res.error) throw new Error(res.error.message)
+      }
       return {
         pendingDecisions: decisions.data ?? [],
         activeBriefs: briefs.data ?? [],
@@ -117,20 +121,23 @@ async function callTool(
       if (!isUuid(briefId)) throw new Error("briefId must be a uuid")
       const { data: brief, error } = await admin
         .from("project_briefs")
-        .select("id, goal, context, deliverables, budget_cents, spent_cents, state, output_summary, error, created_at, decided_at, finished_at")
+        .select("id, goal, context, deliverables, assignments, budget_cents, state, output_summary, error, created_at, decided_at, finished_at")
         .eq("workspace_id", workspaceId)
         .eq("id", briefId)
         .maybeSingle()
       if (error) throw new Error(error.message)
       if (!brief) throw new Error("Brief not found in this workspace")
-      const { data: runs } = await admin
+      const { data: runs, error: runsError } = await admin
         .from("task_runs")
         .select("id, agent_key, status, output, error, budget_cents, spent_cents, created_at, finished_at")
         .eq("workspace_id", workspaceId)
         .contains("payload", { briefId })
         .order("created_at", { ascending: true })
         .limit(8)
-      return { brief, runs: runs ?? [] }
+      if (runsError) throw new Error(runsError.message)
+      // Briefs do not store spend; it is the sum of their runs.
+      const spentCents = (runs ?? []).reduce((t, r) => t + (Number(r.spent_cents) || 0), 0)
+      return { brief: { ...brief, spent_cents: spentCents }, runs: runs ?? [] }
     }
 
     case "dock_get_run": {
