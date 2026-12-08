@@ -37,6 +37,8 @@ export interface CrossModelCritique {
   reverified?: boolean
   /** P0s found on the pre-revision draft (kept for audit when a re-verify cleared them). */
   preRevisionP0?: string[]
+  /** First characters of an unparseable critic reply, for diagnosis. */
+  rawSample?: string
 }
 
 const VALID_FAMILIES: ReadonlySet<string> = new Set<CriticModelFamily>([

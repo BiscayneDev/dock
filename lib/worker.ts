@@ -437,6 +437,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
 
   const deliverables: Array<{ title: string; markdown: string }> = []
   let stagedProposalCount = 0
+  const stagedDiffs: string[] = []
   let stepIndex = 0
   let completedStepCount = 0
   let budgetStoppedMidRun = false
@@ -475,6 +476,13 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     stageGithubProposal: async (proposalParams) => {
       const staged = await stageGithubProposalDecision(proposalParams)
       stagedProposalCount += 1
+      const prop = proposalParams.proposal as { kind?: string; title?: string; files?: Array<{ path: string; content: string; diffPreview?: string }> }
+      if (prop.kind === "pr" && Array.isArray(prop.files)) {
+        stagedDiffs.push(
+          `PR: ${prop.title ?? ""}\n` +
+            prop.files.map((f) => f.diffPreview ?? `+++ b/${f.path}\n${f.content.slice(0, 3000)}`).join("\n\n"),
+        )
+      }
       return staged
     },
     stageCommerceProposal: stageCommerceProposalDecision,
@@ -540,9 +548,18 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
 
   const handleStepFinish = async (step: {
     toolCalls?: ReadonlyArray<{ toolName: string }>
+    toolResults?: ReadonlyArray<{ toolName: string }>
   }) => {
     completedStepCount += 1
     await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+    // A failed tool call is the most useful debugging signal in a run; never let it vanish.
+    for (const tr of step.toolResults ?? []) {
+      const rec = tr as unknown as Record<string, unknown>
+      const out = ("output" in rec ? rec.output : rec.result) as Record<string, unknown> | null
+      if (out && typeof out === "object" && (out.ok === false || out.staged === false) && typeof out.error === "string") {
+        await addEvent(admin, run.id, "tool_error", { tool: tr.toolName, error: out.error.slice(0, 400) }).catch(() => null)
+      }
+    }
     for (const tc of step.toolCalls ?? []) {
       const tcRecord = tc as unknown as Record<string, unknown>
       const rawArgs = "input" in tcRecord ? tcRecord.input : tcRecord.args
@@ -825,7 +842,10 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         isInstanceOwner: creatorPerms.isInstanceOwner,
         shipyardKey: shipyardGateKey.key,
         goal: prompt,
-        deliverable: finalOutput,
+        deliverable:
+          stagedDiffs.length > 0
+            ? `${finalOutput}\n\n---\nSTAGED CHANGES (review these exact diffs):\n${stagedDiffs.join("\n\n").slice(0, 12_000)}`
+            : finalOutput,
         mode,
         authorModel,
       })
