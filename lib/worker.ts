@@ -758,6 +758,51 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       }
     }
 
+    // A repo fix that only *described* a change gets one forced staging pass. Models (gpt-4.1 in
+    // production) routinely write "I changed X" without calling the tool; this turns that into a PR.
+    if (
+      run.payload.requiresProposal === true &&
+      stagedProposalCount === 0 &&
+      hasTools &&
+      tools.propose_github_pr &&
+      !budgetStoppedMidRun &&
+      opts.deadlineMs - Date.now() > 30_000
+    ) {
+      const fileEvidence: string[] = []
+      for (const step of allSteps as StepWithToolResults[]) {
+        for (const tr of step.toolResults ?? []) {
+          if (tr.toolName !== "github_read_file") continue
+          const rec = tr as unknown as Record<string, unknown>
+          const out = "output" in rec ? rec.output : rec.result
+          fileEvidence.push(typeof out === "string" ? out : JSON.stringify(out ?? null))
+        }
+      }
+      await addEvent(admin, run.id, "proposal_nudge", { files: fileEvidence.length }).catch(() => null)
+      await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+      try {
+        const nudge = await generateText({
+          model: model.model,
+          headers: { "x-dock-run": "worker" },
+          ...(finalSystem ? { system: finalSystem } : {}),
+          prompt:
+            `${effectivePrompt}\n\n---\nFILES YOU READ (line numbers are not part of the file):\n${fileEvidence.join("\n\n").slice(0, 16_000)}\n\n---\n` +
+            `YOUR DRAFT:\n${finalOutput.slice(0, 4_000)}\n\n---\n` +
+            "You described a change but did not stage it. Call propose_github_pr now with surgical edits whose oldString is copied exactly from the file (without the line-number prefix).",
+          tools: { propose_github_pr: tools.propose_github_pr },
+          toolChoice: { type: "tool", toolName: "propose_github_pr" },
+          stopWhen: stepCountIs(1),
+          maxOutputTokens: WORKER_MAX_OUTPUT_TOKENS,
+          onStepFinish: (step) => handleStepFinish(step),
+          abortSignal: AbortSignal.timeout(90_000),
+        })
+        allSteps = [...allSteps, ...nudge.steps]
+      } catch (nudgeErr) {
+        await addEvent(admin, run.id, "proposal_nudge_failed", {
+          error: nudgeErr instanceof Error ? nudgeErr.message.slice(0, 300) : "nudge failed",
+        }).catch(() => null)
+      }
+    }
+
     // Signal 1: Cross-Model Adversarial P0/P1 Critic Gate (independent model family via exclude_families).
     let critique: CrossModelCritique | null = null
     let criticCostCents = 0
