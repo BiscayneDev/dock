@@ -1,5 +1,5 @@
 import { generateText, stepCountIs, streamText } from "ai"
-import { EMPTY_DELIVERABLE_ERROR, isEmptyDeliverable, WORKER_MAX_OUTPUT_TOKENS } from "@/lib/run-output-pure"
+import { EMPTY_DELIVERABLE_ERROR, isEmptyDeliverable, NO_PROPOSAL_ERROR, WORKER_MAX_OUTPUT_TOKENS } from "@/lib/run-output-pure"
 import { createOpenAI } from "@ai-sdk/openai"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildModel, collectRunTelemetry, resolveModel, type ResolvedModel } from "@/lib/inference"
@@ -914,6 +914,17 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         })
         .eq("id", run.id)
       void payloadError
+    }
+    if (run.payload.requiresProposal === true && stagedProposalCount === 0) {
+      await addEvent(admin, run.id, "proposal_missing", { spentCents: costCents }).catch(() => null)
+      return finish(
+        admin,
+        { ...run, spentCents: run.spentCents + costCents },
+        workerId,
+        "failed",
+        { error: NO_PROPOSAL_ERROR, output: finalOutput },
+        { emit: emitStream, servedModel: effectiveServedModel },
+      )
     }
     // An empty answer with no staged change is a failure the founder must see, not a success.
     if (isEmptyDeliverable({ output: finalOutput, stagedProposalCount })) {
