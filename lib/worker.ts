@@ -1,4 +1,5 @@
 import { generateText, stepCountIs, streamText } from "ai"
+import { EMPTY_DELIVERABLE_ERROR, isEmptyDeliverable, WORKER_MAX_OUTPUT_TOKENS } from "@/lib/run-output-pure"
 import { createOpenAI } from "@ai-sdk/openai"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildModel, collectRunTelemetry, resolveModel, type ResolvedModel } from "@/lib/inference"
@@ -631,7 +632,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         const streamResult = streamText({
           model: model.model,
           prompt: effectivePrompt,
-          maxOutputTokens: 1200,
+          maxOutputTokens: WORKER_MAX_OUTPUT_TOKENS,
           headers: { "x-dock-run": "worker" },
           ...(finalSystem ? { system: finalSystem } : {}),
           ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
@@ -653,7 +654,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       const result = await generateText({
         model: model.model,
         prompt: effectivePrompt,
-        maxOutputTokens: 1200,
+        maxOutputTokens: WORKER_MAX_OUTPUT_TOKENS,
         headers: { "x-dock-run": "worker" },
         ...(finalSystem ? { system: finalSystem } : {}),
         ...(hasTools ? { tools, stopWhen: stepCountIs(MAX_WORKER_STEPS) } : {}),
@@ -726,7 +727,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
             headers: { "x-dock-run": "worker" },
             ...(finalSystem ? { system: finalSystem } : {}),
             prompt: synthPrompt,
-            maxOutputTokens: 1200,
+            maxOutputTokens: WORKER_MAX_OUTPUT_TOKENS,
             abortSignal: AbortSignal.timeout(90_000),
           })
           const synthRolling = await consumeTextStreamThrottled(synthStream.textStream)
@@ -746,7 +747,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
             headers: { "x-dock-run": "worker" },
             ...(finalSystem ? { system: finalSystem } : {}),
             prompt: synthPrompt,
-            maxOutputTokens: 1200,
+            maxOutputTokens: WORKER_MAX_OUTPUT_TOKENS,
             abortSignal: AbortSignal.timeout(90_000),
           })
           allSteps = [...allSteps, ...synth.steps]
@@ -803,7 +804,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
                 headers: { "x-dock-run": "worker" },
                 ...(finalSystem ? { system: finalSystem } : {}),
                 prompt: revisionPrompt,
-                maxOutputTokens: 1400,
+                maxOutputTokens: WORKER_MAX_OUTPUT_TOKENS,
                 abortSignal: AbortSignal.timeout(60_000),
               })
               allSteps = [...allSteps, ...revision.steps]
@@ -913,6 +914,18 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         })
         .eq("id", run.id)
       void payloadError
+    }
+    // An empty answer with no staged change is a failure the founder must see, not a success.
+    if (isEmptyDeliverable({ output: finalOutput, stagedProposalCount })) {
+      await addEvent(admin, run.id, "empty_deliverable", { spentCents: costCents }).catch(() => null)
+      return finish(
+        admin,
+        { ...run, spentCents: run.spentCents + costCents },
+        workerId,
+        "failed",
+        { error: EMPTY_DELIVERABLE_ERROR },
+        { emit: emitStream, servedModel: effectiveServedModel },
+      )
     }
     // Checkpoint BEFORE finishing: if the run is retried (lease loss, retry after failure),
     // resumePlan reads this and the next attempt continues from the prior output.
