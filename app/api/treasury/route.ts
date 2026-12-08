@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { readFile, writeFile, mkdir } from "fs/promises"
 import { join, dirname } from "path"
 import { randomUUID } from "crypto"
+import { assistantContext } from "@/lib/assistant-store"
+import { adminClient } from "@/lib/tenancy"
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -35,16 +37,60 @@ interface TreasuryData {
 
 const DATA_PATH = join(process.cwd(), "data", "treasury.json")
 
+function supabaseConfigured(): boolean {
+  return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY)
+}
+
+function normalizeTreasury(value: unknown): TreasuryData {
+  const record = (value ?? {}) as Partial<TreasuryData>
+  return {
+    wallets: Array.isArray(record.wallets) ? record.wallets : [],
+    transactions: Array.isArray(record.transactions) ? record.transactions : [],
+  }
+}
+
+/**
+ * Workspace treasury. Supabase (0030) is the store; data/treasury.json is only a local-dev
+ * fallback when Supabase is not configured.
+ */
 async function readTreasury(): Promise<TreasuryData> {
+  if (supabaseConfigured()) {
+    try {
+      const ctx = await assistantContext()
+      if (ctx) {
+        const { data, error } = await adminClient()
+          .from("workspace_treasury")
+          .select("data")
+          .eq("workspace_id", ctx.workspaceId)
+          .maybeSingle()
+        if (!error && data?.data) return normalizeTreasury(data.data)
+      }
+    } catch {
+      // Fall through to the file path.
+    }
+  }
   try {
     const raw = await readFile(DATA_PATH, "utf-8")
-    return JSON.parse(raw) as TreasuryData
+    return normalizeTreasury(JSON.parse(raw))
   } catch {
     return { wallets: [], transactions: [] }
   }
 }
 
 async function writeTreasury(data: TreasuryData): Promise<void> {
+  if (supabaseConfigured()) {
+    const ctx = await assistantContext()
+    if (ctx) {
+      const { error } = await adminClient()
+        .from("workspace_treasury")
+        .upsert(
+          { workspace_id: ctx.workspaceId, data, updated_at: new Date().toISOString() },
+          { onConflict: "workspace_id" },
+        )
+      if (!error) return
+      throw new Error(`workspace_treasury: ${error.message}`)
+    }
+  }
   await mkdir(dirname(DATA_PATH), { recursive: true })
   await writeFile(DATA_PATH, JSON.stringify(data, null, 2), "utf-8")
 }
