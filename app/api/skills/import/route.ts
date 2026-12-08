@@ -1,20 +1,27 @@
 import { NextResponse } from "next/server"
-import { readFile, readdir, writeFile, mkdir } from "fs/promises"
+import { readFile, readdir } from "fs/promises"
 import { join, resolve, isAbsolute, relative } from "path"
 import { existsSync } from "fs"
 import { parseSkillMd, findSkillMdPaths } from "@/lib/skills-skillmd"
-import { currentUser, sessionClient } from "@/lib/tenancy"
+import { currentUser, sessionClient, adminClient, agentTokenWorkspace } from "@/lib/tenancy"
 import { agentTokenAuthorized } from "@/lib/agent-auth"
+import { assistantContext } from "@/lib/assistant-store"
+import {
+  importExternalSkills,
+  listSkills,
+  readExternalSkillsFile,
+  supabaseConfigured,
+  writeExternalSkillsFile,
+} from "@/lib/workspace-skills-store"
 
 // POST /api/skills/import { dir?: string }
 // Reads SKILL.md files from a skills directory (default: <cwd>/skills),
-// parses each with parseSkillMd, and upserts into data/external-skills.json
-// with source: "skillmd".
+// parses each with parseSkillMd, and upserts the entries as workspace_skills
+// kind='external' (data/external-skills.json is the local-only fallback).
 // Auth: browser session or DOCK_AGENT_TOKEN (same gate as sibling agent routes).
 // The `dir` param is confined to paths inside process.cwd(); traversal is
 // rejected with 400 and the resolved absolute path is never echoed back.
 const MAX_FILES = 200
-const EXTERNAL_SKILLS_PATH = join(process.cwd(), "data", "external-skills.json")
 
 type ExternalSkill = {
   name: string
@@ -24,19 +31,6 @@ type ExternalSkill = {
   source_url?: string
   added_at: string
   source?: string
-}
-
-async function readExternalSkills(): Promise<ExternalSkill[]> {
-  try {
-    return JSON.parse(await readFile(EXTERNAL_SKILLS_PATH, "utf-8"))
-  } catch {
-    return []
-  }
-}
-
-async function writeExternalSkills(skills: ExternalSkill[]): Promise<void> {
-  await mkdir(join(process.cwd(), "data"), { recursive: true })
-  await writeFile(EXTERNAL_SKILLS_PATH, JSON.stringify(skills, null, 2), "utf-8")
 }
 
 export async function POST(req: Request) {
@@ -115,11 +109,49 @@ export async function POST(req: Request) {
     }
   }
 
-  // Upsert by name into the existing external-skills store. On re-import of a
-  // known name, preserve fields the importer doesn't produce (category,
-  // source_url) — merge, don't overwrite.
-  const existing = await readExternalSkills()
-  const byName = new Map(existing.map((s) => [s.name, s]))
+  // Upsert by name. On re-import of a known name, preserve fields the importer
+  // doesn't produce (category, source_url) — merge, don't overwrite.
+  const ctx = await assistantContext()
+  let workspaceId = ctx?.workspaceId ?? null
+  if (!workspaceId && supabaseConfigured() && agentTokenAuthorized(req)) {
+    const bound = await agentTokenWorkspace()
+    if (bound !== "forbidden") workspaceId = bound.workspaceId
+  }
+
+  if (workspaceId && supabaseConfigured()) {
+    try {
+      const admin = adminClient()
+      const existing = await listSkills(admin, workspaceId, "external")
+      const byName = new Map(existing.map((s) => [s.name, s.data]))
+      for (const skill of imported) {
+        const prev = byName.get(skill.name)
+        byName.set(skill.name, {
+          ...skill,
+          ...(prev ? { category: prev.category, ...(prev.source_url ? { source_url: prev.source_url } : {}) } : {}),
+        })
+      }
+      await importExternalSkills(
+        admin,
+        workspaceId,
+        [...byName.entries()].map(([name, data]) => ({ name, data })),
+      )
+      return NextResponse.json({
+        ok: true,
+        imported: imported.length,
+        total: byName.size,
+        errors,
+      })
+    } catch (err) {
+      return NextResponse.json(
+        { ok: false, error: err instanceof Error ? err.message : String(err) },
+        { status: 500 },
+      )
+    }
+  }
+
+  // Local-only fallback: the pre-0028 JSON file.
+  const existing = await readExternalSkillsFile()
+  const byName = new Map(existing.map((s) => [String(s.name), s]))
   for (const skill of imported) {
     const prev = byName.get(skill.name)
     byName.set(skill.name, {
@@ -127,7 +159,7 @@ export async function POST(req: Request) {
       ...(prev ? { category: prev.category, ...(prev.source_url ? { source_url: prev.source_url } : {}) } : {}),
     })
   }
-  await writeExternalSkills([...byName.values()])
+  await writeExternalSkillsFile([...byName.values()])
 
   return NextResponse.json({
     ok: true,

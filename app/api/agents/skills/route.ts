@@ -1,11 +1,22 @@
 import { NextResponse } from "next/server"
-import { readFile, writeFile, mkdir, readdir } from "fs/promises"
-import { join, dirname } from "path"
+import { readFile, readdir } from "fs/promises"
+import { join } from "path"
 import { existsSync } from "fs"
 import { homedir } from "os"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
-
-const ASSIGNMENTS_PATH = join(process.cwd(), "data", "agents-skills.json")
+import { assistantContext } from "@/lib/assistant-store"
+import { adminClient, agentTokenWorkspace } from "@/lib/tenancy"
+import { agentTokenAuthorized } from "@/lib/agent-auth"
+import {
+  assignmentsFromSkills,
+  deleteSkill,
+  isMissingWorkspaceSkillsTableError,
+  listSkills,
+  readAssignmentsFile,
+  supabaseConfigured,
+  upsertSkill,
+  writeAssignmentsFile,
+} from "@/lib/workspace-skills-store"
 
 const CATEGORY_MAP: Record<string, string> = {
   "last30days": "research", "summarize": "research", "scrapling": "research",
@@ -24,6 +35,14 @@ const CATEGORY_MAP: Record<string, string> = {
   "ontology": "productivity", "peekaboo": "productivity", "canvas": "productivity",
   "gemini": "ai", "sag": "ai", "openai-whisper": "ai", "openai-whisper-api": "ai",
   "openai-image-gen": "ai", "nano-banana-pro": "ai", "nano-pdf": "ai",
+}
+
+const DEFAULT_ASSIGNMENTS: Record<string, string[]> = {
+  [CHIEF_RUNTIME_KEY]: [],
+  scout: [],
+  builder: [],
+  baron: [],
+  "deal-flow": [],
 }
 
 function getCategory(name: string): string {
@@ -80,24 +99,86 @@ async function buildCatalog() {
   return skills.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-async function readAssignments(): Promise<Record<string, string[]>> {
-  try {
-    return JSON.parse(await readFile(ASSIGNMENTS_PATH, "utf-8"))
-  } catch {
-    return { [CHIEF_RUNTIME_KEY]: [], scout: [], builder: [], baron: [], "deal-flow": [] }
+/**
+ * The workspace a skills call is scoped to: the signed-in user's workspace, or the
+ * single-workspace binding for a valid DOCK_AGENT_TOKEN. Null means no scoped context.
+ */
+async function resolveWorkspaceId(req: Request): Promise<string | null> {
+  const ctx = await assistantContext()
+  if (ctx) return ctx.workspaceId
+  if (supabaseConfigured() && agentTokenAuthorized(req)) {
+    const bound = await agentTokenWorkspace()
+    if (bound !== "forbidden") return bound.workspaceId
   }
+  return null
 }
 
-export async function GET() {
-  const [assignments, catalog] = await Promise.all([readAssignments(), buildCatalog()])
+/**
+ * GET /api/agents/skills
+ *
+ * Assignments come from workspace_skills kind='assignment' (one row per agent, name = agent
+ * runtime key). Local dev without Supabase reads data/agents-skills.json. The catalog still
+ * describes what is installed on this host, so hosted instances get an empty catalog.
+ */
+export async function GET(req: Request) {
+  const workspaceId = await resolveWorkspaceId(req)
+  let assignments: Record<string, string[]>
+
+  if (workspaceId && supabaseConfigured()) {
+    try {
+      const rows = await listSkills(adminClient(), workspaceId, "assignment")
+      assignments = assignmentsFromSkills(rows)
+    } catch (err) {
+      if (!isMissingWorkspaceSkillsTableError(err as { message?: string })) {
+        console.error("GET /api/agents/skills:", (err as Error).message)
+      }
+      assignments = {}
+    }
+  } else if (!supabaseConfigured()) {
+    assignments = await readAssignmentsFile()
+    if (Object.keys(assignments).length === 0) assignments = { ...DEFAULT_ASSIGNMENTS }
+  } else {
+    assignments = {}
+  }
+
+  const catalog = await buildCatalog()
   return NextResponse.json({ assignments, catalog })
 }
 
+/**
+ * POST /api/agents/skills { assignments }
+ *
+ * Replace the workspace's assignment set: upsert every posted agent and delete assignment rows
+ * for agents that disappeared. Request/response shape is unchanged from the JSON version.
+ */
 export async function POST(req: Request) {
   try {
     const { assignments } = await req.json() as { assignments: Record<string, string[]> }
-    await mkdir(dirname(ASSIGNMENTS_PATH), { recursive: true })
-    await writeFile(ASSIGNMENTS_PATH, JSON.stringify(assignments, null, 2), "utf-8")
+
+    const workspaceId = await resolveWorkspaceId(req)
+    if (workspaceId && supabaseConfigured()) {
+      const admin = adminClient()
+      const current = await listSkills(admin, workspaceId, "assignment")
+      const postedKeys = new Set(Object.keys(assignments ?? {}))
+
+      for (const [agent, skills] of Object.entries(assignments ?? {})) {
+        await upsertSkill(admin, workspaceId, {
+          name: agent,
+          kind: "assignment",
+          data: { skills: Array.isArray(skills) ? skills.filter((s) => typeof s === "string") : [] },
+        })
+      }
+      for (const row of current) {
+        if (!postedKeys.has(row.name)) await deleteSkill(admin, workspaceId, row.name, "assignment")
+      }
+      return NextResponse.json({ ok: true })
+    }
+
+    if (supabaseConfigured()) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 })
+    }
+
+    await writeAssignmentsFile(assignments)
     return NextResponse.json({ ok: true })
   } catch (err) {
     return NextResponse.json({ ok: false, error: String(err) }, { status: 500 })
