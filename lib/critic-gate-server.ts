@@ -4,6 +4,7 @@ import {
   buildCrossModelCriticPrompt,
   inferCriticModelFamily,
   parseCrossModelCriticJson,
+  readStoredCrossModelCritique,
   type CrossModelCritique,
 } from "@/lib/critic-gate"
 
@@ -157,5 +158,40 @@ export async function executeCrossModelCriticPass(
     })
   } catch {
     return null
+  }
+}
+
+/**
+ * Stored cross-model critique for the run behind an approval. `payload.critique` wins; otherwise the
+ * newest `cross_model_critique` event. No run / no critique -> `critique: null` (nothing to gate);
+ * a DB error -> `loadError: true` so callers fail closed instead of silently approving.
+ *
+ * Shared by `PATCH /api/decisions/[id]` and the connector approval path (Dinghy relay) so the two
+ * approval surfaces can never disagree about whether a gate applies.
+ */
+export async function loadRunCritiqueForApproval(
+  admin: SupabaseClient,
+  runId: string | null,
+): Promise<{ critique: CrossModelCritique | null; loadError: boolean }> {
+  if (!runId) return { critique: null, loadError: false }
+  try {
+    const { data: run, error } = await admin.from("task_runs").select("payload").eq("id", runId).maybeSingle()
+    if (error) return { critique: null, loadError: true }
+    const payload = ((run as { payload?: Record<string, unknown> } | null)?.payload ?? {}) as Record<string, unknown>
+    const fromPayload = readStoredCrossModelCritique(payload.critique)
+    if (fromPayload) return { critique: fromPayload, loadError: false }
+    if (!run) return { critique: null, loadError: false }
+    const { data: ev, error: evError } = await admin
+      .from("task_run_events")
+      .select("data")
+      .eq("run_id", runId)
+      .eq("kind", "cross_model_critique")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (evError) return { critique: null, loadError: true }
+    return { critique: readStoredCrossModelCritique((ev as { data?: unknown } | null)?.data), loadError: false }
+  } catch {
+    return { critique: null, loadError: true }
   }
 }

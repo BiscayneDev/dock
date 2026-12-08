@@ -16,6 +16,8 @@ import {
   parseCommerceConnectorAction,
 } from "@/lib/commerce-rail"
 import { decideCommerceConnectorApproval } from "@/lib/commerce-rail-server"
+import { decideCriticGate } from "@/lib/critic-gate"
+import { loadRunCritiqueForApproval } from "@/lib/critic-gate-server"
 import { recordDecisionFeedbackLesson } from "@/lib/specialist-craft-server"
 import {
   CONNECTOR_PAIRING_TTL_MS,
@@ -332,6 +334,22 @@ export async function decideConnectorApproval(
     details_hash: string
   } | null
   if (!a) return fail(404, "Approval not found")
+
+  // Task 6 hard gate on the relayed-approval path. A `Y` from Dinghy must clear the same cross-model
+  // critic gate as the web inbox, or the gate is decorative on the one surface the founder actually
+  // approves from. Evaluated before any row is claimed, so a block leaves the approval pending and
+  // the owner can still override it in Dock. Kill switch: DOCK_CRITIC_HARD_GATE=off.
+  if (decision === "approve") {
+    const { critique, loadError } = await loadRunCritiqueForApproval(admin, a.run_id)
+    const gate = decideCriticGate({
+      status: "approved",
+      critique,
+      loadError,
+      overrideCritique: body.override_critique === true,
+      gateEnabled: process.env.DOCK_CRITIC_HARD_GATE?.trim().toLowerCase() !== "off",
+    })
+    if (gate.kind !== "allow") return { status: gate.status, body: gate.body }
+  }
 
   // Staged Commerce x402 endpoint / payout proposals bridged from `public.decisions`
   if (parseCommerceConnectorAction(a.action)) {

@@ -7,7 +7,52 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { EVENT } from "@/lib/task-runs"
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
 import { CONNECTOR_APPROVAL_TTL_MS, approvalDetailsHash, type ApprovalDetails } from "@/lib/connector-rules"
-import { clipRunText, sendConnectorEvent } from "@/lib/connector-webhook"
+import { sendConnectorEvent } from "@/lib/connector-webhook"
+import {
+  clipTextWithLink,
+  dockBriefDeepLink,
+  dockDecisionDeepLink,
+  dockWarRoomDeepLink,
+} from "@/lib/dock-deep-links"
+
+function dockOrigin(): string {
+  return (process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://dock-harness.vercel.app").replace(/\/+$/, "")
+}
+
+/** Newest pending/snoozed decision mirrored for this run, or null. Never throws. */
+async function decisionIdForRun(admin: SupabaseClient, runId: string): Promise<string | null> {
+  try {
+    const { data } = await admin
+      .from("decisions")
+      .select("id")
+      .eq("requested_by_run", runId)
+      .in("status", ["pending", "snoozed"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    const id = (data as { id?: unknown } | null)?.id
+    return typeof id === "string" ? id : null
+  } catch {
+    return null
+  }
+}
+
+/** Brief link when the run belongs to a swarm brief, else the project war room, else null. */
+async function runDeepLink(
+  admin: SupabaseClient,
+  run: { payload: Record<string, unknown>; project_id?: string | null },
+): Promise<string | null> {
+  const briefId = typeof run.payload?.briefId === "string" ? run.payload.briefId : null
+  if (briefId) return dockBriefDeepLink(dockOrigin(), briefId)
+  if (!run.project_id) return null
+  try {
+    const { data } = await admin.from("projects").select("name").eq("id", run.project_id).maybeSingle()
+    const name = (data as { name?: unknown } | null)?.name
+    return typeof name === "string" ? dockWarRoomDeepLink(dockOrigin(), name) : null
+  } catch {
+    return null
+  }
+}
 
 interface ConnectorMeta {
   connection_id: string
@@ -123,7 +168,7 @@ export async function connectorApprovalParked(admin: SupabaseClient, runId: stri
         destination: details.destination,
         details_hash: hash,
         expires_at: expiresAt,
-        card_url: null,
+        card_url: dockDecisionDeepLink(dockOrigin(), await decisionIdForRun(admin, runId)),
       },
     })
   } catch (err) {
@@ -140,11 +185,11 @@ export async function connectorRunFinished(
   try {
     const { data: run } = await admin
       .from("task_runs")
-      .select("id, workspace_id, agent_key, payload")
+      .select("id, workspace_id, agent_key, payload, project_id")
       .eq("id", runId)
       .maybeSingle()
     if (!run) return
-    const r = run as { workspace_id: string; agent_key: string; payload: Record<string, unknown> }
+    const r = run as { workspace_id: string; agent_key: string; payload: Record<string, unknown>; project_id?: string | null }
     const meta = connectorMeta(r.payload ?? {})
     if (!meta) return
     const conn = await liveConnection(admin, meta.connection_id)
@@ -161,7 +206,7 @@ export async function connectorRunFinished(
       linkRef: conn.link_ref,
       workspaceId: conn.workspace_id,
       type: "run.update",
-      data: { agent_name: await agentDisplayName(admin, r.workspace_id, r.agent_key), text: clipRunText(text) },
+      data: { agent_name: await agentDisplayName(admin, r.workspace_id, r.agent_key), text: clipTextWithLink(text, await runDeepLink(admin, r)) },
     })
   } catch (err) {
     console.error("connector run hook failed:", err instanceof Error ? err.message : String(err))

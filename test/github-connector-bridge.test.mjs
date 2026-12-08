@@ -176,7 +176,7 @@ test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, a
 
   const hash = computeGithubProposalHash(checked.value)
   const expiresAt = new Date(Date.now() + 600_000).toISOString()
-  const decisionId = "dec-gh-1"
+  const decisionId = "0b1e8c52-6d0f-4c3a-9a51-3f2c4e9d7a10"
 
   store.decisions.set(decisionId, {
     id: decisionId,
@@ -233,6 +233,7 @@ test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, a
   assert.equal(webhookDeliveries.length, 1)
   assert.equal(webhookDeliveries[0].type, "approval.requested")
   assert.equal(webhookDeliveries[0].data.details_hash, hash)
+  assert.match(webhookDeliveries[0].data.card_url, new RegExp(`/inbox\\?d=${decisionId}$`))
   assert.equal(webhookDeliveries[0].data.label, "Draft PR · BiscayneDev/dock")
 
   const approvalRow = await store.adapter.loadConnectorApproval(relayed.approvalId, connId)

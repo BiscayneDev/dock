@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server"
 import { assistantContext, isUuid } from "@/lib/assistant-store"
 import { adminClient } from "@/lib/tenancy"
-import { decideApproval, getRun, listEvents } from "@/lib/queue"
+import { addEvent, decideApproval, getRun, listEvents } from "@/lib/queue"
+import { decideCriticGate } from "@/lib/critic-gate"
+import { loadRunCritiqueForApproval } from "@/lib/critic-gate-server"
 import {
   artifactHash,
   decisionRefusal,
@@ -113,6 +115,21 @@ export async function PATCH(request: Request, context: Context) {
 
   const plan = planVerdict({ verdict: body.verdict, kind: decision.kind, reason: body.reason, note: body.note })
   if (!plan.ok) return NextResponse.json({ error: plan.error }, { status: 400 })
+
+  // Task 6 hard gate: unresolved cross-model P0s on the producing run block approval unless the
+  // owner explicitly passes `overrideCritique: true`. Evaluated before any claim or execution so a
+  // 409 never leaves a half-claimed row. Kill switch: DOCK_CRITIC_HARD_GATE=off.
+  const overrideCritique = body.overrideCritique === true
+  const criticGate = decideCriticGate({
+    status: plan.status,
+    ...(plan.status === "approved" || plan.status === "edited_accepted"
+      ? await loadRunCritiqueForApproval(adminClient(), decision.requestedByRun)
+      : { critique: null, loadError: false }),
+    overrideCritique,
+    gateEnabled: process.env.DOCK_CRITIC_HARD_GATE?.trim().toLowerCase() !== "off",
+  })
+  if (criticGate.kind !== "allow") return NextResponse.json(criticGate.body, { status: criticGate.status })
+  const criticAuditNote = criticGate.auditNote
 
   const isGithubProposal = isGithubProposalArtifactRef(decision.artifactRef)
   const isCommerceProposal = isCommerceProposalArtifactRef(decision.artifactRef)
@@ -254,14 +271,17 @@ export async function PATCH(request: Request, context: Context) {
   const effectiveNote = executedGithub
     ? [
         plan.note,
+        criticAuditNote,
         `Executed on GitHub (${executedGithub.kind === "issue" ? `Issue #${executedGithub.number}` : `Draft PR #${executedGithub.number}`}): ${executedGithub.url}`,
       ]
         .filter(Boolean)
         .join(" — ")
         .slice(0, 2000)
     : executedCommerce
-      ? [plan.note, executedCommerce.summaryText].filter(Boolean).join(" — ").slice(0, 2000)
-      : plan.note
+      ? [plan.note, criticAuditNote, executedCommerce.summaryText].filter(Boolean).join(" — ").slice(0, 2000)
+      : criticAuditNote
+        ? [plan.note, criticAuditNote].filter(Boolean).join(" — ").slice(0, 2000)
+        : plan.note
 
   await insertVerdict(ctx.supabase, {
     decisionId: decision.id,
@@ -273,6 +293,15 @@ export async function PATCH(request: Request, context: Context) {
     reason: plan.reason,
     note: effectiveNote,
   })
+  // Secondary, best-effort breadcrumb on the producing run. The verdict row above is the
+  // authoritative audit record of the override.
+  if (overrideCritique && criticAuditNote?.startsWith("Approved despite") && runId) {
+    await addEvent(adminClient(), runId, "critic_gate_override", {
+      actorId: ctx.userId,
+      decisionId: decision.id,
+      note: criticAuditNote,
+    }).catch((err) => console.error("critic_gate_override event failed:", err instanceof Error ? err.message : String(err)))
+  }
   await updateDecision(ctx.supabase, decision.id, {
     status: plan.status,
     decidedBy: ctx.userId,

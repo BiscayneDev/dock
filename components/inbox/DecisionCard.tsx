@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import {
+  evaluateCriticHardGate,
   formatCritiqueProvenanceBadge,
   readStoredCrossModelCritique,
   type CrossModelCritique,
@@ -65,11 +66,16 @@ export function DecisionCard({
   item,
   onChanged,
   critique: critiqueProp,
+  highlighted = false,
 }: {
   item: InboxCardItem
   onChanged: () => Promise<void> | void
   critique?: CrossModelCritique | null
+  /** Deep-linked from Dinghy (/inbox?d=<id>): hairline highlight. */
+  highlighted?: boolean
 }) {
+  const [confirmOverride, setConfirmOverride] = useState(false)
+  const [serverP0, setServerP0] = useState<string[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [executedUrl, setExecutedUrl] = useState<string | null>(null)
@@ -140,6 +146,11 @@ export function DecisionCard({
   }, [inlineCritique, runId])
 
   const effectiveCritique = inlineCritique ?? loadedCritique
+  // Task 6 hard gate: the server is authoritative (409 unresolved_critic_p0); the card mirrors it
+  // from the loaded critique, or from the 409 body when the critique had not loaded yet.
+  const gate = evaluateCriticHardGate(effectiveCritique)
+  const unresolvedP0 = serverP0 ?? gate.p0
+  const needsCritiqueOverride = unresolvedP0.length > 0
   const status = item.status
   const actionable = status === "pending"
   const verdicts = (item.raw?.verdicts ?? []) as Array<{
@@ -174,12 +185,22 @@ export function DecisionCard({
       })
       const data = (await res.json().catch(() => ({}))) as {
         error?: string
+        message?: string
+        p0?: unknown
         executed?: { url?: string }
       }
       if (!res.ok) {
+        if (data.error === "unresolved_critic_p0") {
+          const p0 = Array.isArray(data.p0) ? data.p0.filter((x): x is string => typeof x === "string") : []
+          setServerP0(p0)
+          setConfirmOverride(false)
+          setError(data.message ?? "Unresolved cross-model P0 findings block this approval.")
+          return
+        }
         setError(data.error ?? "Could not record the verdict.")
         return
       }
+      setConfirmOverride(false)
       if (data.executed?.url) {
         setExecutedUrl(data.executed.url)
       }
@@ -206,10 +227,12 @@ export function DecisionCard({
       className="flex flex-col gap-3 rounded-[10px] border p-4 sm:p-5"
       style={{
         backgroundColor: "var(--dock-panel)",
-        borderColor: "var(--dock-line)",
+        borderColor: highlighted ? "var(--dock-ink-2)" : "var(--dock-line)",
       }}
       data-testid="decision-card"
       data-decision-id={id}
+      data-deep-linked={highlighted ? "true" : undefined}
+      aria-current={highlighted ? "true" : undefined}
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -244,6 +267,18 @@ export function DecisionCard({
           >
             {formatCritiqueProvenanceBadge(effectiveCritique)}
           </p>
+        ) : null}
+        {needsCritiqueOverride ? (
+          <div data-testid="decision-critique-p0" className="flex flex-col gap-1">
+            <p className="font-mono text-[11px] uppercase tracking-[0.04em]" style={{ color: "#f0b9b9" }}>
+              Unresolved P0 · {unresolvedP0.length}
+            </p>
+            <ul className="ml-4 list-disc text-[12.5px] leading-[1.5]" style={{ color: "var(--dock-ink-2)" }}>
+              {unresolvedP0.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         {item.summary ? (
           <pre
@@ -345,6 +380,17 @@ export function DecisionCard({
               >
                 Answer
               </button>
+            ) : needsCritiqueOverride ? (
+              <button
+                type="button"
+                onClick={() => setConfirmOverride(true)}
+                disabled={busy !== null || confirmOverride}
+                className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+                style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
+                data-testid="decision-approve-despite-p0"
+              >
+                Approve despite P0
+              </button>
             ) : (
               <button
                 type="button"
@@ -393,6 +439,38 @@ export function DecisionCard({
               Snooze
             </button>
           </div>
+
+          {confirmOverride && needsCritiqueOverride && (
+            <div
+              className="flex flex-col gap-2 rounded-[8px] border p-3"
+              style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line-2)" }}
+              data-testid="decision-override-confirm"
+            >
+              <p className="text-[12.5px]" style={{ color: "var(--dock-ink)" }}>
+                Approve with {unresolvedP0.length} unresolved P0 finding{unresolvedP0.length === 1 ? "" : "s"}? The
+                override is recorded in the audit trail.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void send("approve", { overrideCritique: true })}
+                  disabled={busy !== null}
+                  className="dock-action disabled:opacity-50"
+                >
+                  {busy === "approve" ? (isGithubAction ? "Executing on GitHub…" : "Approving…") : "Confirm override"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmOverride(false)}
+                  disabled={busy !== null}
+                  className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+                  style={{ borderColor: "var(--dock-line)", color: "var(--dock-ink-2)" }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {mode === "changes" && (
             <div
