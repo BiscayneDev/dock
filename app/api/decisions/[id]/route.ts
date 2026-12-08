@@ -2,7 +2,8 @@ import { NextResponse } from "next/server"
 import { assistantContext, isUuid } from "@/lib/assistant-store"
 import { adminClient } from "@/lib/tenancy"
 import { addEvent, decideApproval, getRun, listEvents } from "@/lib/queue"
-import { decideCriticGate, readStoredCrossModelCritique, type CrossModelCritique } from "@/lib/critic-gate"
+import { decideCriticGate } from "@/lib/critic-gate"
+import { loadRunCritiqueForApproval } from "@/lib/critic-gate-server"
 import {
   artifactHash,
   decisionRefusal,
@@ -35,39 +36,6 @@ export const dynamic = "force-dynamic"
 
 interface Context {
   params: Promise<{ id: string }>
-}
-
-/**
- * Stored cross-model critique for the run behind a decision: `payload.critique`, else the newest
- * `cross_model_critique` event. Only loaded for approvals. No run / no critique -> `critique: null`
- * (nothing to gate); a DB error -> `loadError: true` (gate fails closed with 503).
- */
-async function loadRunCritique(
-  runId: string | null,
-  status: string,
-): Promise<{ critique: CrossModelCritique | null; loadError: boolean }> {
-  if (!runId || (status !== "approved" && status !== "edited_accepted")) return { critique: null, loadError: false }
-  try {
-    const admin = adminClient()
-    const { data: run, error } = await admin.from("task_runs").select("payload").eq("id", runId).maybeSingle()
-    if (error) return { critique: null, loadError: true }
-    const payload = ((run as { payload?: Record<string, unknown> } | null)?.payload ?? {}) as Record<string, unknown>
-    const fromPayload = readStoredCrossModelCritique(payload.critique)
-    if (fromPayload) return { critique: fromPayload, loadError: false }
-    if (!run) return { critique: null, loadError: false }
-    const { data: ev, error: evError } = await admin
-      .from("task_run_events")
-      .select("data")
-      .eq("run_id", runId)
-      .eq("kind", "cross_model_critique")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    if (evError) return { critique: null, loadError: true }
-    return { critique: readStoredCrossModelCritique((ev as { data?: unknown } | null)?.data), loadError: false }
-  } catch {
-    return { critique: null, loadError: true }
-  }
 }
 
 /** GET /api/decisions/:id — one card plus its append-only audit trail. Owner session only. */
@@ -154,7 +122,9 @@ export async function PATCH(request: Request, context: Context) {
   const overrideCritique = body.overrideCritique === true
   const criticGate = decideCriticGate({
     status: plan.status,
-    ...(await loadRunCritique(decision.requestedByRun, plan.status)),
+    ...(plan.status === "approved" || plan.status === "edited_accepted"
+      ? await loadRunCritiqueForApproval(adminClient(), decision.requestedByRun)
+      : { critique: null, loadError: false }),
     overrideCritique,
     gateEnabled: process.env.DOCK_CRITIC_HARD_GATE?.trim().toLowerCase() !== "off",
   })
