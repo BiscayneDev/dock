@@ -43,6 +43,8 @@ export interface Assignment {
   skills: string[]
   /** Stable step id within the brief. Generated as s1..sn when omitted. */
   id?: string
+  /** The run only counts as done if it stages a draft PR (repo fixes). */
+  requiresProposal?: boolean
   /** Step ids that must succeed before this assignment may run. */
   dependsOn?: string[]
 }

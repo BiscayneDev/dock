@@ -62,6 +62,8 @@ export interface LaunchAssignment {
   id?: string
   /** Upstream step ids that must succeed first. */
   dependsOn?: string[]
+  /** The run only counts as done if it stages a draft PR. */
+  requiresProposal?: boolean
 }
 
 export interface LaunchSwarmProposal {
@@ -163,6 +165,47 @@ function clipPrompt(text: string): string {
  * The specialist set comes from `planSwarm` (a bugfix gets one builder, a launch gets four).
  * Returns `null` if `goal` is empty or whitespace — never invents a goal.
  */
+
+const FILE_EXT = /\.(tsx?|jsx?|mjs|cjs|md|json|css|scss|py|go|rs|sql|ya?ml|html)$/i
+
+/** First "owner/repo" slug in the text. File paths ("components/work/x.tsx") never match. */
+export function extractRepoSlug(text: string): string | null {
+  const re = /(?<![\w./-])([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100})(?![\w/-])/g
+  for (const m of text.matchAll(re)) {
+    const slug = m[1].replace(/[.,;:]+$/, "")
+    if (FILE_EXT.test(slug)) continue
+    return slug
+  }
+  return null
+}
+
+/** Repo-relative file paths mentioned in the text, in order, deduped. */
+export function extractFilePaths(text: string): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(/(?<![\w/-])((?:[\w.-]+\/)*[\w.-]+\.(?:tsx?|jsx?|mjs|cjs|md|json|css|scss|py|go|rs|sql|ya?ml|html))(?![\w/])/g)) {
+    if (!out.includes(m[1])) out.push(m[1])
+  }
+  return out.slice(0, 6)
+}
+
+export function composeRepoFixPrompt(input: { goal: string; story: string | null; repo: string; files: string[] }): string {
+  const files = input.files.length > 0 ? input.files.map((f) => `\`${f}\``).join(", ") : null
+  return clipPrompt(
+    [
+      `Role: Builder — repository fix in ${input.repo}.`,
+      `Task: ${input.goal}`,
+      input.story ? `Owner notes: ${input.story}` : "",
+      files
+        ? `Start by reading ${files} with github_read_file. Only open other files if those are not enough.`
+        : `Use github_list_files once to find the relevant file, then read it with github_read_file.`,
+      `Make the smallest change that fixes the problem. Stage it with propose_github_pr using surgical \`edits\` (oldString/newString copied exactly from the file). Stage within your first 6 tool steps. Never merge.`,
+      `Final response, short: what you changed and why, the PR title, and how the owner can verify it. No pricing, payments, or go-to-market content.`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  )
+}
+
 export function composeLaunchSwarmBrief(input: LaunchSwarmInput): LaunchSwarmProposal | null {
   if (!input || typeof input.goal !== "string") return null
   const goal = input.goal.trim().replace(/\s+/g, " ").slice(0, LAUNCH_GOAL_MAX)
@@ -254,6 +297,29 @@ export function composeLaunchSwarmBrief(input: LaunchSwarmInput): LaunchSwarmPro
   )
 
   const planned = planSwarm(goal)
+
+  // Repo fixes are not venture work: one builder, a PR as the deliverable, nothing about pricing.
+  const repoText = `${goal}\n${fields.story ?? ""}\n${fields.source ?? ""}`
+  const repo = planned.archetype === "fix" ? extractRepoSlug(repoText) : null
+  if (repo) {
+    return {
+      goal,
+      context,
+      deliverables: [`Draft PR staged in ${repo} for owner approval, with verification notes`.slice(0, LAUNCH_DELIVERABLE_MAX)],
+      budgetCents,
+      agentKey: keys.builder,
+      assignments: [
+        {
+          agentKey: keys.builder,
+          prompt: composeRepoFixPrompt({ goal, story: fields.story, repo, files: extractFilePaths(repoText) }),
+          skills: [],
+          id: "s1",
+          requiresProposal: true,
+        },
+      ],
+      riskFlags: [],
+    }
+  }
 
   const keyOrder: LaunchSpecialistKey[] = ["scout", "builder", "deal-flow", "baron"]
   const promptByKey: Record<LaunchSpecialistKey, string> = {

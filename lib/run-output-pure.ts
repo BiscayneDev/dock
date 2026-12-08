@@ -15,3 +15,6 @@ export function isEmptyDeliverable(input: { output: string | null | undefined; s
 
 export const EMPTY_DELIVERABLE_ERROR =
   "empty_deliverable: the model returned no output and staged no change. Nothing was delivered."
+
+export const NO_PROPOSAL_ERROR =
+  "no_pr_staged: this was a repository fix but no draft PR was staged. Review the notes and re-run."
