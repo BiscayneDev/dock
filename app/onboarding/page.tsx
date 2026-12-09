@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { Brief, type BriefEntry } from "@/components/onboarding/Brief"
 import { writeLaunchArrival } from "@/components/onboarding/LaunchCard"
 import { VentureIntakeChat } from "@/components/onboarding/VentureIntakeChat"
+import { VentureLaunchStudio } from "@/components/onboarding/VentureLaunchStudio"
 import { WaveBackground } from "@/components/onboarding/WaveBackground"
 import {
   DEFAULT_CHIEF_NAME,
@@ -594,6 +595,12 @@ function OnboardingFlow() {
   })
 
   if (!loaded) return <main className="ob-root"><div className="ob-left"><p className="ob-content" role="status">{error ?? "Loading…"}</p></div></main>
+
+  // New-venture creation (`+ New venture`) uses the conversation-first Launch Studio:
+  // drop a raw business idea, watch the live Venture Blueprint form beside Chief, and run with it.
+  if (venture) {
+    return <VentureLaunchStudio workspaceId={workspaceId} chiefName={chiefName} />
+  }
 
   const total = order.length
   const ready = key === "review" || Boolean(launched)

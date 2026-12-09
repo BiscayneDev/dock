@@ -124,6 +124,11 @@ export async function POST(request: Request) {
       })
       conversationId = conv.id
       await appendAssistantMessage(ctx, conv.id, {
+        role: "user",
+        content: boundedPitch,
+        agent: CHIEF_RUNTIME_AGENT,
+      })
+      await appendAssistantMessage(ctx, conv.id, {
         role: "assistant",
         content: arch.chiefOpeningMessage,
         agent: CHIEF_RUNTIME_AGENT,
