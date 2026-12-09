@@ -5,6 +5,9 @@ import Link from "next/link"
 export interface LaunchArrival {
   workspaceId: string
   goal: string
+  projectId?: string | null
+  ventureName?: string | null
+  conversationId?: string | null
 }
 
 export interface WorkspaceReadinessSummary {
@@ -31,12 +34,22 @@ export function launchStorageKey(workspaceId: string): string {
   return `dock:just-launched:${workspaceId}`
 }
 
-export function writeLaunchArrival(workspaceId: string | null, goal: string): void {
+export function writeLaunchArrival(
+  workspaceId: string | null,
+  goal: string,
+  meta?: { projectId?: string | null; ventureName?: string | null; conversationId?: string | null },
+): void {
   if (!workspaceId) return
   try {
     window.sessionStorage.setItem(
       launchStorageKey(workspaceId),
-      JSON.stringify({ goal: goal.trim(), seen: false }),
+      JSON.stringify({
+        goal: goal.trim(),
+        projectId: meta?.projectId ?? null,
+        ventureName: meta?.ventureName ?? null,
+        conversationId: meta?.conversationId ?? null,
+        seen: false,
+      }),
     )
   } catch {
     // Storage blocked: the user still lands on /work without the one-time banner.
@@ -66,16 +79,34 @@ export function consumeLaunchArrival(workspaceId: string, fallbackGoal = ""): La
 
     let hasGoalField = false
     let parsedGoal = ""
+    let projectId: string | null = null
+    let ventureName: string | null = null
+    let conversationId: string | null = null
     let seen = false
 
     try {
       const parsed = JSON.parse(raw) as unknown
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const rec = parsed as { goal?: unknown; seen?: unknown }
+        const rec = parsed as {
+          goal?: unknown
+          projectId?: unknown
+          ventureName?: unknown
+          conversationId?: unknown
+          seen?: unknown
+        }
         seen = rec.seen === true
         if ("goal" in rec && typeof rec.goal === "string") {
           hasGoalField = true
           parsedGoal = rec.goal.trim()
+        }
+        if (typeof rec.projectId === "string" && rec.projectId.trim()) {
+          projectId = rec.projectId.trim()
+        }
+        if (typeof rec.ventureName === "string" && rec.ventureName.trim()) {
+          ventureName = rec.ventureName.trim()
+        }
+        if (typeof rec.conversationId === "string" && rec.conversationId.trim()) {
+          conversationId = rec.conversationId.trim()
         }
       }
     } catch {
@@ -88,8 +119,11 @@ export function consumeLaunchArrival(workspaceId: string, fallbackGoal = ""): La
     }
 
     const goal = hasGoalField ? parsedGoal : fallbackGoal.trim()
-    window.sessionStorage.setItem(key, JSON.stringify({ goal, seen: true }))
-    return { workspaceId, goal }
+    window.sessionStorage.setItem(
+      key,
+      JSON.stringify({ goal, projectId, ventureName, conversationId, seen: true }),
+    )
+    return { workspaceId, goal, projectId, ventureName, conversationId }
   } catch {
     return null
   }
@@ -175,15 +209,24 @@ function ReadinessRow({ readiness }: { readiness: WorkspaceReadinessSummary }) {
 export function LaunchCard({
   goal,
   onDismiss,
+  onIronOutIdea,
   onStageSwarm,
+  stagingSwarm = false,
+  conversationId,
   readiness,
 }: {
   goal: string
   onDismiss: () => void
+  onIronOutIdea?: () => void
   onStageSwarm?: () => void
+  stagingSwarm?: boolean
+  conversationId?: string | null
   readiness?: WorkspaceReadinessSummary | null
 }) {
   const headline = goal.trim()
+  const chiefHref = conversationId
+    ? `/assistant?conversation=${encodeURIComponent(conversationId)}`
+    : "/assistant"
 
   return (
     <section
@@ -227,51 +270,55 @@ export function LaunchCard({
         </h2>
       )}
 
+      <p
+        className="mt-1.5 text-[13.5px] leading-[1.5]"
+        style={{ color: "var(--dock-ink-2)" }}
+      >
+        Start in Stage 1 below: sharpen your positioning with Chief, then stage your first competitor teardown ($0 draft until approved).
+      </p>
+
       {readiness && <ReadinessRow readiness={readiness} />}
 
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
-        {onStageSwarm ? (
+        {onIronOutIdea ? (
           <button
             type="button"
-            onClick={onStageSwarm}
+            onClick={onIronOutIdea}
             className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
           >
-            Stage first swarm brief
+            Iron out idea with Chief
           </button>
         ) : (
           <Link
-            href="/work"
+            href={chiefHref}
             className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
           >
-            Stage first swarm brief
+            Iron out idea with Chief
           </Link>
         )}
+        {onStageSwarm && (
+          <button
+            type="button"
+            onClick={onStageSwarm}
+            disabled={stagingSwarm}
+            className="inline-flex min-h-[36px] items-center justify-center rounded-[8px] border px-3 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
+            style={{
+              borderColor: "var(--dock-line-2)",
+              color: "var(--dock-ink)",
+            }}
+          >
+            {stagingSwarm ? "Staging…" : "Stage market teardown"}
+          </button>
+        )}
         <Link
-          href="/settings"
+          href={chiefHref}
           className="inline-flex min-h-[36px] items-center justify-center rounded-[8px] border px-3 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
           style={{
             borderColor: "var(--dock-line-2)",
             color: "var(--dock-ink)",
           }}
         >
-          Connect GitHub &amp; Dinghy
-        </Link>
-        <Link
-          href="/work?tab=board"
-          className="inline-flex min-h-[36px] items-center justify-center rounded-[8px] border px-3 py-1.5 text-[13.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
-          style={{
-            borderColor: "var(--dock-line-2)",
-            color: "var(--dock-ink)",
-          }}
-        >
-          Open board
-        </Link>
-        <Link
-          href="/assistant"
-          className="inline-flex min-h-[36px] items-center rounded-[8px] px-2.5 py-1.5 text-[13.5px] transition-colors hover:text-[var(--dock-ink)] hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
-          style={{ color: "var(--dock-ink-2)" }}
-        >
-          Ask the Chief of Staff
+          Open Chief thread
         </Link>
       </div>
     </section>

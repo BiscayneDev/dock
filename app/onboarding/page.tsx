@@ -244,7 +244,7 @@ function OnboardingFlow() {
       setTimeout(() => setLaunchStage(1), 500),
       setTimeout(() => setLaunchStage(2), 1000),
       setTimeout(() => setLaunchStage(3), 1500),
-      setTimeout(() => router.replace("/work"), 2100),
+      setTimeout(() => router.replace(`/work?venture=${encodeURIComponent(launched.projectId)}`), 2100),
     ]
     return () => timers.forEach(clearTimeout)
   }, [launched, router])
@@ -317,7 +317,11 @@ function OnboardingFlow() {
     } catch {
       // Nothing to clear if storage is blocked.
     }
-    writeLaunchArrival(workspaceId, draft.goal)
+    writeLaunchArrival(workspaceId, draft.goal, {
+      projectId: data.projectId,
+      ventureName: data.name,
+      conversationId: data.conversationId ?? null,
+    })
     setLaunched({ projectId: data.projectId, name: data.name, conversationId: data.conversationId ?? null })
   }
 
