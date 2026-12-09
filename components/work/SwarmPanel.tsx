@@ -13,6 +13,7 @@ import {
   type SwarmNextAction,
   type SwarmStreamEvent,
 } from "@/lib/swarm-types"
+import { quickDispatchSuggestions, type PlaybookTaskId } from "@/lib/venture-playbook"
 
 // ── /api/swarm HTTP contract ──────────────────────────────────────────────────
 
@@ -116,6 +117,13 @@ interface SwarmExecuteNextActionResponse {
 export interface SwarmPanelProps {
   autoProposeLaunch?: boolean
   composerInputRef?: RefObject<HTMLInputElement | null>
+  activeProjectId?: string | null
+  activeVentureName?: string | null
+  activeVentureGoal?: string | null
+  refreshKey?: number
+  focusBriefId?: string | null
+  onQuickStageTask?: (taskId: PlaybookTaskId) => void
+  stagingQuickTaskId?: PlaybookTaskId | null
 }
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
@@ -303,10 +311,21 @@ function RunStatusIndicator({ status }: { status: SwarmRunView["status"] }) {
 
 // ── SwarmPanel component ──────────────────────────────────────────────────────
 
-export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: SwarmPanelProps) {
+export function SwarmPanel({
+  autoProposeLaunch = false,
+  composerInputRef,
+  activeProjectId = null,
+  activeVentureName = null,
+  activeVentureGoal = null,
+  refreshKey = 0,
+  focusBriefId = null,
+  onQuickStageTask,
+  stagingQuickTaskId = null,
+}: SwarmPanelProps) {
   const router = useRouter()
   const internalInputRef = useRef<HTMLInputElement | null>(null)
   const inputRef = composerInputRef ?? internalInputRef
+  const [showAllWorkspace, setShowAllWorkspace] = useState(false)
 
   const [briefs, setBriefs] = useState<HydratedSwarmBrief[]>([])
   const [chiefName, setChiefName] = useState<string | null>(null)
@@ -727,7 +746,10 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
       const res = await fetch("/api/swarm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "propose-launch" }),
+        body: JSON.stringify({
+          action: "propose-launch",
+          ...(activeProjectId ? { projectId: activeProjectId } : {}),
+        }),
       })
       if (!res.ok) return
       const payload = (await res.json()) as SwarmProposeResponse
@@ -742,7 +764,7 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
     } catch {
       // Non-fatal on mount; manual staging remains available.
     }
-  }, [])
+  }, [activeProjectId])
 
   // Initial mount: ensure default specialists once, load /api/swarm, and stage launch brief if 0 briefs exist.
   useEffect(() => {
@@ -772,18 +794,44 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
     }
   }, [fetchSwarm, tryAutoProposeLaunch])
 
-  // Secondary check if `autoProposeLaunch` turns true after workspace arrival resolves while briefs are still empty.
+  // Refresh when parent stages a brief from the Venture Playbook.
   useEffect(() => {
-    if (!autoProposeLaunch || initialLoading || briefs.length > 0 || proposeAttemptedRef.current) {
+    if (refreshKey <= 0) return
+    void fetchSwarm()
+  }, [refreshKey, fetchSwarm])
+
+  // Select a specific brief when parent focuses it from a Playbook card.
+  useEffect(() => {
+    if (!focusBriefId) return
+    setSelectedBriefId(focusBriefId)
+  }, [focusBriefId])
+
+  // Reset showAllWorkspace when switching active venture.
+  useEffect(() => {
+    setShowAllWorkspace(false)
+  }, [activeProjectId])
+
+  const allNonCancelledBriefs = briefs.filter((b) => b.state !== "cancelled")
+  const ventureScopedBriefs = activeProjectId
+    ? allNonCancelledBriefs.filter((b) => b.projectId === activeProjectId)
+    : allNonCancelledBriefs
+  const visibleBriefs =
+    activeProjectId && !showAllWorkspace ? ventureScopedBriefs : allNonCancelledBriefs
+  const otherWorkspaceBriefCount = activeProjectId
+    ? Math.max(0, allNonCancelledBriefs.length - ventureScopedBriefs.length)
+    : 0
+
+  // Secondary check if `autoProposeLaunch` turns true after workspace arrival resolves while venture briefs are empty.
+  useEffect(() => {
+    if (!autoProposeLaunch || initialLoading || ventureScopedBriefs.length > 0 || proposeAttemptedRef.current) {
       return
     }
     const timer = window.setTimeout(() => {
       void tryAutoProposeLaunch()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [autoProposeLaunch, initialLoading, briefs.length, tryAutoProposeLaunch])
+  }, [autoProposeLaunch, initialLoading, ventureScopedBriefs.length, tryAutoProposeLaunch])
 
-  const visibleBriefs = briefs.filter((b) => b.state !== "cancelled")
   const activeBrief =
     (selectedBriefId ? visibleBriefs.find((b) => b.id === selectedBriefId) : undefined) ??
     visibleBriefs[0] ??
@@ -862,7 +910,11 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
       const res = await fetch("/api/swarm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "compose", goal }),
+        body: JSON.stringify({
+          action: "compose",
+          goal,
+          ...(activeProjectId ? { projectId: activeProjectId } : {}),
+        }),
       })
       const data = (await res.json().catch(() => ({}))) as Partial<SwarmComposeResponse>
       if (!res.ok || !data.brief) {
@@ -1166,7 +1218,11 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
               setGoalInput(event.target.value)
               if (composeError) setComposeError(null)
             }}
-            placeholder="Describe an objective to stage a 4-agent swarm…"
+            placeholder={
+              activeVentureName
+                ? `Describe an objective for ${activeVentureName}…`
+                : "Describe an objective to stage a 4-agent swarm…"
+            }
             maxLength={280}
             aria-label="Describe an objective to stage a 4-agent swarm"
             className="min-h-[36px] min-w-0 flex-1 rounded-[8px] border px-3 py-1.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
@@ -1184,6 +1240,56 @@ export function SwarmPanel({ autoProposeLaunch = false, composerInputRef }: Swar
             {composing ? "Staging…" : "Stage brief"}
           </button>
         </form>
+
+        {activeProjectId && onQuickStageTask && activeVentureName && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-[10.5px]" style={{ color: "#6b6b73" }}>
+              Quick stage ($0 draft):
+            </span>
+            {quickDispatchSuggestions({
+              name: activeVentureName,
+              goal: activeVentureGoal ?? activeVentureName,
+            }).map((item) => {
+              const busy = stagingQuickTaskId === item.taskId
+              return (
+                <button
+                  key={item.taskId}
+                  type="button"
+                  disabled={Boolean(stagingQuickTaskId)}
+                  onClick={() => onQuickStageTask(item.taskId)}
+                  className="inline-flex min-h-[28px] items-center rounded-[6px] border px-2.5 py-0.5 text-[12px] transition-colors hover:bg-[var(--dock-selection)] hover:text-[var(--dock-ink)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                  style={{
+                    borderColor: "var(--dock-line)",
+                    backgroundColor: "var(--dock-canvas)",
+                    color: "var(--dock-ink-2)",
+                  }}
+                >
+                  {busy ? "Staging…" : item.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {activeProjectId && otherWorkspaceBriefCount > 0 && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t pt-2.5" style={{ borderColor: "var(--dock-line)" }}>
+            <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+              {showAllWorkspace
+                ? `Showing all ${allNonCancelledBriefs.length} workspace swarms`
+                : `Scoped to ${activeVentureName || "active venture"} · ${ventureScopedBriefs.length} swarm${ventureScopedBriefs.length === 1 ? "" : "s"}`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAllWorkspace((prev) => !prev)}
+              className="font-mono text-[11px] underline underline-offset-[3px] hover:text-[var(--dock-ink)]"
+              style={{ color: "var(--dock-ink-2)" }}
+            >
+              {showAllWorkspace
+                ? `Filter to ${activeVentureName || "venture"}`
+                : `Show all workspace swarms (${otherWorkspaceBriefCount} other)`}
+            </button>
+          </div>
+        )}
 
         {composeError && (
           <p

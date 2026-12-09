@@ -13,6 +13,14 @@ import {
 } from "@/components/onboarding/LaunchCard"
 import { SwarmPanel } from "@/components/work/SwarmPanel"
 import { VenturePnlStrip, type VenturePnlSummaryPayload } from "@/components/work/VenturePnlStrip"
+import { VentureSwitcher } from "@/components/work/VentureSwitcher"
+import { VenturePlaybook } from "@/components/work/VenturePlaybook"
+import { IdeaWorkshopDrawer } from "@/components/work/IdeaWorkshopDrawer"
+import type {
+  HydratedVenturePlaybook,
+  PlaybookTaskId,
+  VentureListItem,
+} from "@/lib/venture-playbook"
 
 interface Task {
   id: string
@@ -94,7 +102,19 @@ function WorkInner() {
   const [arrival, setArrival] = useState<LaunchArrival | null>(null)
   const [readiness, setReadiness] = useState<WorkspaceReadinessSummary | null>(null)
   const [pnlSummary, setPnlSummary] = useState<VenturePnlSummaryPayload | null>(null)
+  const [ventures, setVentures] = useState<VentureListItem[]>([])
+  const [activeVenture, setActiveVenture] = useState<HydratedVenturePlaybook | null>(null)
+  const [venturesLoading, setVenturesLoading] = useState(true)
+  const [workshopOpen, setWorkshopOpen] = useState(false)
+  const [stagingTaskId, setStagingTaskId] = useState<PlaybookTaskId | null>(null)
+  const [savingPatch, setSavingPatch] = useState(false)
+  const [openingChief, setOpeningChief] = useState(false)
+  const [playbookError, setPlaybookError] = useState<string | null>(null)
+  const [swarmRefreshKey, setSwarmRefreshKey] = useState(0)
+  const [focusBriefId, setFocusBriefId] = useState<string | null>(null)
   const swarmComposerRef = useRef<HTMLInputElement | null>(null)
+  const swarmSectionRef = useRef<HTMLDivElement | null>(null)
+  const ventureParam = searchParams.get("venture")
 
   const setTab = useCallback(
     (next: WorkTab) => {
@@ -110,18 +130,189 @@ function WorkInner() {
     [router, searchParams],
   )
 
-  const focusSwarmComposer = useCallback(() => {
+  const scrollToSwarm = useCallback(() => {
     if (activeTab !== "swarms") setTab("swarms")
     setTimeout(() => {
-      const el = swarmComposerRef.current
+      const el = swarmSectionRef.current ?? swarmComposerRef.current
       if (!el) return
-      el.focus()
       const reduced =
         typeof window !== "undefined" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" })
-    }, 40)
+      el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" })
+    }, 60)
   }, [activeTab, setTab])
+
+  const fetchVentures = useCallback(async (requestedId: string | null) => {
+    try {
+      const qs =
+        requestedId === "__all__"
+          ? ""
+          : requestedId
+            ? `?venture=${encodeURIComponent(requestedId)}`
+            : ""
+      const res = await fetch(`/api/ventures${qs}`, { cache: "no-store" })
+      if (!res.ok) return
+      const data = (await res.json()) as {
+        ventures?: VentureListItem[]
+        activeVenture?: HydratedVenturePlaybook | null
+      }
+      setVentures(Array.isArray(data.ventures) ? data.ventures : [])
+      setActiveVenture(requestedId === "__all__" ? null : (data.activeVenture ?? null))
+    } catch {
+      // Non-fatal: keep existing state.
+    } finally {
+      setVenturesLoading(false)
+    }
+  }, [])
+
+  const selectVenture = useCallback(
+    (projectId: string | null) => {
+      const params = new URLSearchParams(searchParams.toString())
+      if (projectId) {
+        params.set("venture", projectId)
+      } else {
+        params.set("venture", "all")
+      }
+      const qs = params.toString()
+      router.replace(`/work${qs ? `?${qs}` : ""}`, { scroll: false })
+      setWorkshopOpen(false)
+      setPlaybookError(null)
+    },
+    [router, searchParams],
+  )
+
+  const handleSavePlaybookPatch = useCallback(
+    async (patch: {
+      companyName?: string
+      tagline?: string
+      icp?: string
+      offer?: string
+      pricing?: string
+      advantage?: string
+      domain?: string
+      completeTaskId?: PlaybookTaskId
+    }) => {
+      if (!activeVenture) return
+      setSavingPatch(true)
+      setPlaybookError(null)
+      try {
+        const res = await fetch(
+          `/api/ventures/${encodeURIComponent(activeVenture.projectId)}/playbook`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(patch),
+          },
+        )
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean
+          playbook?: HydratedVenturePlaybook
+          error?: string
+        }
+        if (!res.ok || !data.playbook) {
+          setPlaybookError(data.error ?? "Could not save venture update.")
+          return
+        }
+        setActiveVenture(data.playbook)
+        if (patch.completeTaskId === "idea-workshop") {
+          setWorkshopOpen(false)
+        }
+        void fetchVentures(ventureParam === "all" ? "__all__" : data.playbook.projectId)
+      } catch {
+        setPlaybookError("Could not reach the server to save venture update.")
+      } finally {
+        setSavingPatch(false)
+      }
+    },
+    [activeVenture, fetchVentures, ventureParam],
+  )
+
+  const handleStageTaskSwarm = useCallback(
+    async (taskId: PlaybookTaskId) => {
+      const targetProjectId = activeVenture?.projectId ?? arrival?.projectId ?? null
+      if (!targetProjectId || stagingTaskId) return
+      setStagingTaskId(taskId)
+      setPlaybookError(null)
+      try {
+        const res = await fetch(
+          `/api/ventures/${encodeURIComponent(targetProjectId)}/playbook`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "stage_task_swarm", taskId }),
+          },
+        )
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean
+          brief?: { id?: string }
+          playbook?: HydratedVenturePlaybook
+          error?: string
+        }
+        if (!res.ok) {
+          setPlaybookError(data.error ?? "Could not stage swarm brief.")
+          return
+        }
+        if (data.playbook) setActiveVenture(data.playbook)
+        if (data.brief?.id) setFocusBriefId(data.brief.id)
+        setSwarmRefreshKey((k) => k + 1)
+        scrollToSwarm()
+      } catch {
+        setPlaybookError("Could not reach the server to stage swarm brief.")
+      } finally {
+        setStagingTaskId(null)
+      }
+    },
+    [activeVenture?.projectId, arrival?.projectId, scrollToSwarm, stagingTaskId],
+  )
+
+  const handleOpenChiefWorkshop = useCallback(async () => {
+    const targetProjectId = activeVenture?.projectId ?? arrival?.projectId ?? null
+    if (!targetProjectId) {
+      router.push("/assistant")
+      return
+    }
+    setOpeningChief(true)
+    setPlaybookError(null)
+    try {
+      const res = await fetch(
+        `/api/ventures/${encodeURIComponent(targetProjectId)}/playbook`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "iron_out_idea" }),
+        },
+      )
+      const data = (await res.json().catch(() => ({}))) as {
+        assistantUrl?: string
+        error?: string
+      }
+      if (res.ok && data.assistantUrl) {
+        router.push(data.assistantUrl)
+        return
+      }
+      setPlaybookError(data.error ?? "Could not open Chief workshop.")
+    } catch {
+      setPlaybookError("Could not reach the server to open Chief workshop.")
+    } finally {
+      setOpeningChief(false)
+    }
+  }, [activeVenture?.projectId, arrival?.projectId, router])
+
+  const handleFocusBrief = useCallback(
+    (briefId: string) => {
+      setFocusBriefId(briefId)
+      scrollToSwarm()
+    },
+    [scrollToSwarm],
+  )
+
+  useEffect(() => {
+    const targetId =
+      ventureParam === "all"
+        ? "__all__"
+        : ventureParam ?? arrival?.projectId ?? null
+    void fetchVentures(targetId)
+  }, [ventureParam, arrival?.projectId, fetchVentures])
 
   useEffect(() => {
     let cancelled = false
@@ -293,14 +484,72 @@ function WorkInner() {
         </div>
       </div>
 
+      {/* Venture switcher bar on Swarms tab */}
+      {activeTab === "swarms" && (
+        <div className="mt-6">
+          <VentureSwitcher
+            ventures={ventures}
+            activeProjectId={activeVenture?.projectId ?? null}
+            onSelect={selectVenture}
+            loading={venturesLoading}
+          />
+        </div>
+      )}
+
       {/* One-time post-onboarding arrival card */}
       {arrival && (
         <LaunchCard
           goal={arrival.goal}
           onDismiss={dismissArrival}
-          onStageSwarm={focusSwarmComposer}
+          onIronOutIdea={() => setWorkshopOpen(true)}
+          onStageSwarm={() => void handleStageTaskSwarm("market-teardown")}
+          stagingSwarm={stagingTaskId === "market-teardown"}
+          conversationId={arrival.conversationId ?? activeVenture?.conversationId ?? null}
           readiness={readiness}
         />
+      )}
+
+      {/* Inline Idea Workshop drawer when sharpening a venture */}
+      {activeTab === "swarms" && activeVenture && (
+        <IdeaWorkshopDrawer
+          open={workshopOpen}
+          playbook={activeVenture}
+          saving={savingPatch}
+          openingChief={openingChief}
+          onClose={() => setWorkshopOpen(false)}
+          onSave={handleSavePlaybookPatch}
+          onOpenChiefWorkshop={() => void handleOpenChiefWorkshop()}
+        />
+      )}
+
+      {/* Playbook error banner */}
+      {playbookError && activeTab === "swarms" && (
+        <div
+          role="alert"
+          className="mt-4 rounded-[8px] border px-4 py-2.5 text-[13px]"
+          style={{
+            backgroundColor: "var(--dock-panel)",
+            borderColor: "rgba(240, 185, 185, 0.3)",
+            color: "#f0b9b9",
+          }}
+        >
+          {playbookError}
+        </div>
+      )}
+
+      {/* 4-Stage Venture Launch Playbook (Idea -> Identity -> Build -> Sell) */}
+      {activeTab === "swarms" && activeVenture && (
+        <div className="mt-6">
+          <VenturePlaybook
+            playbook={activeVenture}
+            stagingTaskId={stagingTaskId}
+            savingPatch={savingPatch}
+            onOpenWorkshop={() => setWorkshopOpen(true)}
+            onStageTaskSwarm={(taskId) => void handleStageTaskSwarm(taskId)}
+            onSavePatch={handleSavePlaybookPatch}
+            onFocusBrief={handleFocusBrief}
+          />
+        </div>
       )}
 
       {/* Golden-path setup bar when Inference is not connected yet (external beta invitees) */}
@@ -366,10 +615,19 @@ function WorkInner() {
 
       {/* Tab 1: Swarms */}
       {activeTab === "swarms" && (
-        <SwarmPanel
-          autoProposeLaunch={Boolean(arrival)}
-          composerInputRef={swarmComposerRef}
-        />
+        <div ref={swarmSectionRef}>
+          <SwarmPanel
+            autoProposeLaunch={Boolean(arrival)}
+            composerInputRef={swarmComposerRef}
+            activeProjectId={activeVenture?.projectId ?? null}
+            activeVentureName={activeVenture?.name ?? null}
+            activeVentureGoal={activeVenture?.goal ?? null}
+            refreshKey={swarmRefreshKey}
+            focusBriefId={focusBriefId}
+            onQuickStageTask={(taskId) => void handleStageTaskSwarm(taskId)}
+            stagingQuickTaskId={stagingTaskId}
+          />
+        </div>
       )}
 
       {/* Tab 2: Board */}
