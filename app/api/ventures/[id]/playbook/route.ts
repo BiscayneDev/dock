@@ -224,6 +224,97 @@ export async function POST(
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
     const action = typeof body?.action === "string" ? body.action.trim() : ""
 
+    if (action === "stage_custom_mission") {
+      const missionId = typeof body?.missionId === "string" ? body.missionId.trim() : ""
+      if (!missionId) {
+        return NextResponse.json({ error: "missionId is required" }, { status: 400 })
+      }
+      const [ventureProfile, wsProfile, savedState, wsRules, ventureRules, wsState] =
+        await Promise.all([
+          loadVentureProfile(ctx.supabase, ctx.project.id).catch(() => null),
+          loadProfile(ctx.supabase, ctx.workspaceId).catch(() => null),
+          loadVenturePlaybookState(ctx.supabase, ctx.workspaceId, ctx.project.id),
+          loadRules(ctx.supabase, ctx.workspaceId, null).catch(() => []),
+          loadRules(ctx.supabase, ctx.workspaceId, ctx.project.id).catch(() => []),
+          loadWorkspaceState(ctx.supabase, ctx.workspaceId),
+        ])
+
+      const mission = (savedState.customMissions ?? []).find((m) => m.id === missionId)
+      if (!mission) {
+        return NextResponse.json({ error: "Custom mission not found" }, { status: 404 })
+      }
+
+      const effectiveProfile = ventureProfile ?? wsProfile
+      const profileSnapshot = profileViewToVentureSnapshot(effectiveProfile, ctx.project.goal)
+      const rules = Array.from(
+        new Set([...wsRules, ...ventureRules].filter((r) => r.enabled).map((r) => r.text)),
+      )
+      const roster = wsState.agents.map((a) => ({
+        key: a.runtimeAgent,
+        displayName: a.displayName,
+        isChief: a.kind === "chief_of_staff",
+      }))
+      const budgetCents = Math.min(40, maxBriefBudgetCents())
+
+      const proposal = composeLaunchSwarmBrief({
+        goal: mission.swarmGoal,
+        source: profileSnapshot.source ?? null,
+        story: profileSnapshot.story ?? null,
+        stage: profileSnapshot.stage ?? null,
+        direction: profileSnapshot.direction ?? null,
+        customer: savedState.icp || profileSnapshot.customer || null,
+        pricing: savedState.pricing || profileSnapshot.pricing || null,
+        payment: profileSnapshot.payment ?? null,
+        acquisition: profileSnapshot.acquisition ?? null,
+        rules,
+        roster,
+        budgetCents,
+      })
+
+      if (!proposal) {
+        return NextResponse.json({ error: "Could not compose swarm brief" }, { status: 400 })
+      }
+
+      const scope = { workspaceId: ctx.workspaceId, ownerId: ctx.userId }
+      const defaultAgentKey = wsState.chief?.runtimeAgent ?? proposal.agentKey
+      const conversationId = (
+        await ensureCentralConversation(ctx.supabase, scope, ctx.project.id, defaultAgentKey)
+      ).id
+
+      const [brief] = await createBriefs(ctx.supabase, scope, {
+        projectId: ctx.project.id,
+        conversationId,
+        proposals: [proposal],
+        defaultAgentKey,
+      })
+
+      const nextState: PlaybookPersistedState = {
+        ...savedState,
+        customMissions: (savedState.customMissions ?? []).map((m) =>
+          m.id === missionId ? { ...m, linkedBriefId: brief.id } : m,
+        ),
+        customMissionBriefIds: {
+          ...(savedState.customMissionBriefIds ?? {}),
+          [missionId]: brief.id,
+        },
+        updatedAt: new Date().toISOString(),
+      }
+
+      await saveVenturePlaybookState(
+        ctx.supabase,
+        ctx.workspaceId,
+        ctx.userId,
+        ctx.project.id,
+        nextState,
+      )
+      const playbook = await loadHydratedVenturePlaybook(
+        ctx.supabase,
+        ctx.workspaceId,
+        ctx.project.id,
+      )
+      return NextResponse.json({ ok: true, brief, playbook }, { status: 201 })
+    }
+
     if (action === "stage_task_swarm") {
       if (!isPlaybookTaskId(body?.taskId)) {
         return NextResponse.json({ error: "Valid taskId is required" }, { status: 400 })

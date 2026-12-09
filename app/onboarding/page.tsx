@@ -62,7 +62,14 @@ type ServerState = {
   }
   rules: Array<{ presetKey: string | null; text: string; enabled: boolean }>
 }
-type Launched = { projectId: string; name: string; conversationId: string | null }
+type Launched = {
+  projectId: string
+  name: string
+  conversationId: string | null
+  oneLiner?: string | null
+  biggestRisk?: string | null
+  firstBriefId?: string | null
+}
 
 // Venture drafts survive a refresh: kept in this browser only, per workspace. Cleared on Confirm.
 const DRAFT_VERSION = 1
@@ -169,6 +176,7 @@ function OnboardingFlow() {
   const [error, setError] = useState<string | null>(null)
   const [launched, setLaunched] = useState<Launched | null>(null)
   const [launchStage, setLaunchStage] = useState(0)
+  const [architecting, setArchitecting] = useState(false)
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [desktopPane, setDesktopPane] = useState(false)
 
@@ -293,6 +301,61 @@ function OnboardingFlow() {
     if (k === "rules") setDraft((d) => ({ ...d, rules: [], rulesSkipped: true }))
     else if (k === "pricing") setDraft((d) => ({ ...d, pricing: { choice: null, other: "", skipped: true }, payment: null }))
     else setDraft((d) => ({ ...d, [k]: { choice: null, other: "", skipped: true } }))
+  }
+
+  // Venture fast-track: paste the raw multi-paragraph pitch and let Dock architect the company,
+  // stage the first bespoke swarm ($0 draft), and unfurl straight into Chief of Staff chat.
+  async function architectFromPitch() {
+    const pitch = draft.goal.trim()
+    if (pitch.length < 12 || busy || architecting) return
+    setError(null)
+    setArchitecting(true)
+    setBusy(true)
+    try {
+      const res = await fetch("/api/ventures/architect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pitch }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        projectId?: string
+        name?: string
+        oneLiner?: string
+        conversationId?: string | null
+        firstBriefId?: string | null
+        architect?: { biggestRisk?: string; icp?: string; pricing?: string; wedgeOffer?: string }
+      }
+      if (!res.ok || !data.projectId || !data.name) {
+        throw new Error(data.error ?? "Could not build venture plan. Try again.")
+      }
+      try {
+        if (workspaceId) window.localStorage.removeItem(draftKey(workspaceId))
+      } catch {
+        // Ignore storage errors.
+      }
+      const goalText = data.oneLiner || pitch.slice(0, 280)
+      writeLaunchArrival(workspaceId, goalText, {
+        projectId: data.projectId,
+        ventureName: data.name,
+        conversationId: data.conversationId ?? null,
+      })
+      setDraft((d) => ({ ...d, goal: goalText }))
+      setLaunchStage(LAUNCH_STAGES.length)
+      setLaunched({
+        projectId: data.projectId,
+        name: data.name,
+        conversationId: data.conversationId ?? null,
+        oneLiner: goalText,
+        biggestRisk: data.architect?.biggestRisk ?? null,
+        firstBriefId: data.firstBriefId ?? null,
+      })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Try again.")
+    } finally {
+      setArchitecting(false)
+      setBusy(false)
+    }
   }
 
   // Venture: every answer goes in one request at Confirm.
@@ -606,12 +669,30 @@ function OnboardingFlow() {
               <div className="ob-body">
                 {key === "goal" && (
                   <>
-                    <textarea className="ob-goal" aria-labelledby="ob-question" aria-describedby="ob-goal-help" autoFocus rows={3} maxLength={300}
-                      placeholder="A booking app that fills empty chairs for independent barbers" value={draft.goal}
-                      onChange={(e) => setDraft((d) => ({ ...d, goal: e.target.value }))} />
+                    <textarea
+                      className="ob-goal"
+                      aria-labelledby="ob-question"
+                      aria-describedby="ob-goal-help"
+                      autoFocus
+                      rows={venture ? 6 : 3}
+                      maxLength={venture ? 4000 : 300}
+                      placeholder={
+                        venture
+                          ? "Paste your rough idea — what problem you're solving, who pays, why incumbents are slow/expensive, and what you want to launch first…"
+                          : "A booking app that fills empty chairs for independent barbers"
+                      }
+                      value={draft.goal}
+                      onChange={(e) => setDraft((d) => ({ ...d, goal: e.target.value }))}
+                    />
                     <div className="ob-goal-meta">
-                      <p className="ob-help" id="ob-goal-help">Saved as the venture&apos;s goal.</p>
-                      <span className="ob-counter">{draft.goal.length}/300</span>
+                      <p className="ob-help" id="ob-goal-help">
+                        {venture
+                          ? "Drop as much detail as you have — Dock will structure the thesis, stage your first swarm ($0 draft), and open Chief of Staff."
+                          : "Saved as the venture's goal."}
+                      </p>
+                      <span className="ob-counter">
+                        {draft.goal.length}/{venture ? 4000 : 300}
+                      </span>
                     </div>
                   </>
                 )}
@@ -692,9 +773,31 @@ function OnboardingFlow() {
                 {((step > 0) || editing) && <button className="ob-button" type="button" onClick={goBack} disabled={busy}>{editing ? "Cancel" : "Back"}</button>}
                 <div className="ob-secondary">
                   {skippable && <button className="ob-link" type="button" onClick={skipCurrent} disabled={busy}>Skip</button>}
-                  <button className="ob-button" data-primary="true" type="button" onClick={continueStep} disabled={busy || !canContinue()}>
-                    {busy ? "Saving…" : key === "review" ? (venture ? "Confirm and launch venture" : `Confirm and create ${chiefName.trim() || "Chief of Staff"}`) : editing ? "Save and review" : "Continue"}
-                  </button>
+                  {venture && key === "goal" && !editing ? (
+                    <>
+                      <button
+                        className="ob-link"
+                        type="button"
+                        onClick={continueStep}
+                        disabled={busy || !canContinue()}
+                      >
+                        Customize step-by-step
+                      </button>
+                      <button
+                        className="ob-button"
+                        data-primary="true"
+                        type="button"
+                        onClick={() => void architectFromPitch()}
+                        disabled={busy || draft.goal.trim().length < 12}
+                      >
+                        {architecting ? "Building launch plan…" : "Let Dock take it from here"}
+                      </button>
+                    </>
+                  ) : (
+                    <button className="ob-button" data-primary="true" type="button" onClick={continueStep} disabled={busy || !canContinue()}>
+                      {busy ? "Saving…" : key === "review" ? (venture ? "Confirm and launch venture" : `Confirm and create ${chiefName.trim() || "Chief of Staff"}`) : editing ? "Save and review" : "Continue"}
+                    </button>
+                  )}
                 </div>
               </div>
               {skippable && !editing && <button className="ob-link ob-skip-rest" type="button" disabled={busy} onClick={skipRest}>Skip the rest — agent decides</button>}

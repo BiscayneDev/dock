@@ -107,6 +107,7 @@ function WorkInner() {
   const [venturesLoading, setVenturesLoading] = useState(true)
   const [workshopOpen, setWorkshopOpen] = useState(false)
   const [stagingTaskId, setStagingTaskId] = useState<PlaybookTaskId | null>(null)
+  const [stagingCustomMissionId, setStagingCustomMissionId] = useState<string | null>(null)
   const [savingPatch, setSavingPatch] = useState(false)
   const [openingChief, setOpeningChief] = useState(false)
   const [playbookError, setPlaybookError] = useState<string | null>(null)
@@ -263,6 +264,44 @@ function WorkInner() {
       }
     },
     [activeVenture?.projectId, arrival?.projectId, scrollToSwarm, stagingTaskId],
+  )
+
+  const handleStageCustomMission = useCallback(
+    async (missionId: string) => {
+      const targetProjectId = activeVenture?.projectId ?? arrival?.projectId ?? null
+      if (!targetProjectId || stagingCustomMissionId) return
+      setStagingCustomMissionId(missionId)
+      setPlaybookError(null)
+      try {
+        const res = await fetch(
+          `/api/ventures/${encodeURIComponent(targetProjectId)}/playbook`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "stage_custom_mission", missionId }),
+          },
+        )
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean
+          brief?: { id?: string }
+          playbook?: HydratedVenturePlaybook
+          error?: string
+        }
+        if (!res.ok) {
+          setPlaybookError(data.error ?? "Could not stage custom mission swarm.")
+          return
+        }
+        if (data.playbook) setActiveVenture(data.playbook)
+        if (data.brief?.id) setFocusBriefId(data.brief.id)
+        setSwarmRefreshKey((k) => k + 1)
+        scrollToSwarm()
+      } catch {
+        setPlaybookError("Could not reach the server to stage swarm brief.")
+      } finally {
+        setStagingCustomMissionId(null)
+      }
+    },
+    [activeVenture?.projectId, arrival?.projectId, scrollToSwarm, stagingCustomMissionId],
   )
 
   const handleOpenChiefWorkshop = useCallback(async () => {
@@ -543,9 +582,11 @@ function WorkInner() {
           <VenturePlaybook
             playbook={activeVenture}
             stagingTaskId={stagingTaskId}
+            stagingCustomMissionId={stagingCustomMissionId}
             savingPatch={savingPatch}
             onOpenWorkshop={() => setWorkshopOpen(true)}
             onStageTaskSwarm={(taskId) => void handleStageTaskSwarm(taskId)}
+            onStageCustomMission={(missionId) => void handleStageCustomMission(missionId)}
             onSavePatch={handleSavePlaybookPatch}
             onFocusBrief={handleFocusBrief}
           />

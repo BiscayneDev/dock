@@ -37,6 +37,15 @@ export interface VentureProfileSnapshot {
   source?: string | null
 }
 
+export interface CustomPlaybookMission {
+  id: string
+  stageId: PlaybookStageId
+  title: string
+  description: string
+  swarmGoal: string
+  linkedBriefId?: string | null
+}
+
 export interface PlaybookPersistedState {
   companyName?: string | null
   tagline?: string | null
@@ -45,8 +54,13 @@ export interface PlaybookPersistedState {
   pricing?: string | null
   advantage?: string | null
   domain?: string | null
+  painPoint?: string | null
+  biggestRisk?: string | null
+  nameOptions?: string[]
+  customMissions?: CustomPlaybookMission[]
   completedTaskIds: PlaybookTaskId[]
   taskBriefIds: Partial<Record<PlaybookTaskId, string>>
+  customMissionBriefIds?: Record<string, string>
   updatedAt?: string | null
 }
 
@@ -294,8 +308,13 @@ export function emptyPlaybookState(): PlaybookPersistedState {
     pricing: null,
     advantage: null,
     domain: null,
+    painPoint: null,
+    biggestRisk: null,
+    nameOptions: [],
+    customMissions: [],
     completedTaskIds: [],
     taskBriefIds: {},
+    customMissionBriefIds: {},
     updatedAt: null,
   }
 }
@@ -323,6 +342,51 @@ export function parsePlaybookStateFromMemory(content: string | null | undefined)
         }
       }
     }
+    const nameOptions = Array.isArray(raw.nameOptions)
+      ? raw.nameOptions
+          .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          .map((x) => x.trim().slice(0, 48))
+          .slice(0, 4)
+      : []
+    const customMissions: CustomPlaybookMission[] = []
+    if (Array.isArray(raw.customMissions)) {
+      for (const item of raw.customMissions.slice(0, 4)) {
+        if (!item || typeof item !== "object") continue
+        const rec = item as Record<string, unknown>
+        const id = cleanOptString(rec.id, 40)
+        const title = cleanOptString(rec.title, 90)
+        const swarmGoal = cleanOptString(rec.swarmGoal, 280)
+        const stageId =
+          rec.stageId === "idea" ||
+          rec.stageId === "identity" ||
+          rec.stageId === "build" ||
+          rec.stageId === "sell"
+            ? rec.stageId
+            : "idea"
+        if (id && title && swarmGoal) {
+          customMissions.push({
+            id,
+            stageId,
+            title,
+            description: cleanOptString(rec.description, 180) ?? "",
+            swarmGoal,
+            linkedBriefId: cleanOptString(rec.linkedBriefId, 80),
+          })
+        }
+      }
+    }
+    const customMissionBriefIds: Record<string, string> = {}
+    if (
+      raw.customMissionBriefIds &&
+      typeof raw.customMissionBriefIds === "object" &&
+      !Array.isArray(raw.customMissionBriefIds)
+    ) {
+      for (const [k, v] of Object.entries(raw.customMissionBriefIds as Record<string, unknown>)) {
+        if (typeof v === "string" && v.trim()) {
+          customMissionBriefIds[k] = v.trim()
+        }
+      }
+    }
     return {
       companyName: cleanOptString(raw.companyName, 80),
       tagline: cleanOptString(raw.tagline, 180),
@@ -331,8 +395,13 @@ export function parsePlaybookStateFromMemory(content: string | null | undefined)
       pricing: cleanOptString(raw.pricing, 140),
       advantage: cleanOptString(raw.advantage, 280),
       domain: cleanOptString(raw.domain, 120),
+      painPoint: cleanOptString(raw.painPoint, 260),
+      biggestRisk: cleanOptString(raw.biggestRisk, 260),
+      nameOptions,
+      customMissions,
       completedTaskIds,
       taskBriefIds,
+      customMissionBriefIds,
       updatedAt: cleanOptString(raw.updatedAt, 64),
     }
   } catch {
@@ -349,8 +418,13 @@ export function serializePlaybookStateToMemory(state: PlaybookPersistedState): s
     pricing: cleanOptString(state.pricing, 140),
     advantage: cleanOptString(state.advantage, 280),
     domain: cleanOptString(state.domain, 120),
+    painPoint: cleanOptString(state.painPoint, 260),
+    biggestRisk: cleanOptString(state.biggestRisk, 260),
+    nameOptions: (state.nameOptions ?? []).slice(0, 4),
+    customMissions: (state.customMissions ?? []).slice(0, 4),
     completedTaskIds: Array.from(new Set(state.completedTaskIds.filter(isPlaybookTaskId))),
     taskBriefIds: state.taskBriefIds ?? {},
+    customMissionBriefIds: state.customMissionBriefIds ?? {},
     updatedAt: state.updatedAt ?? new Date().toISOString(),
   }
   const serialized = `${PLAYBOOK_MEMORY_PREFIX}${JSON.stringify(payload)}`

@@ -12,9 +12,11 @@ import type {
 export interface VenturePlaybookProps {
   playbook: HydratedVenturePlaybook
   stagingTaskId: PlaybookTaskId | null
+  stagingCustomMissionId?: string | null
   savingPatch: boolean
   onOpenWorkshop: () => void
   onStageTaskSwarm: (taskId: PlaybookTaskId) => void
+  onStageCustomMission?: (missionId: string) => void
   onSavePatch: (patch: {
     companyName?: string
     tagline?: string
@@ -81,9 +83,11 @@ function TaskStatusIndicator({ status }: { status: PlaybookTaskView["status"] })
 export function VenturePlaybook({
   playbook,
   stagingTaskId,
+  stagingCustomMissionId = null,
   savingPatch,
   onOpenWorkshop,
   onStageTaskSwarm,
+  onStageCustomMission,
   onSavePatch,
   onFocusBrief,
 }: VenturePlaybookProps) {
@@ -205,6 +209,111 @@ export function VenturePlaybook({
             {playbook.completedCount}/{playbook.totalCount} complete
           </span>
         </div>
+
+        {/* Bespoke AI-architected missions + key strategic risk when created from a pitch */}
+        {playbook.state.customMissions && playbook.state.customMissions.length > 0 && (
+          <div
+            className="mt-4 rounded-[8px] border p-3.5"
+            style={{
+              backgroundColor: "var(--dock-canvas)",
+              borderColor: "var(--dock-line-2)",
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className="font-mono text-[11px] uppercase tracking-[0.06em]"
+                style={{ color: "var(--dock-ink-2)" }}
+              >
+                Tailored launch plan · {playbook.state.customMissions.length} missions
+              </span>
+              {playbook.state.biggestRisk && (
+                <span
+                  className="font-mono text-[11px] [overflow-wrap:anywhere]"
+                  style={{ color: "#e8c488" }}
+                >
+                  Key risk: {playbook.state.biggestRisk}
+                </span>
+              )}
+            </div>
+            <div className="mt-3 divide-y" style={{ borderColor: "var(--dock-line)" }}>
+              {playbook.state.customMissions.map((mission, idx) => {
+                const linkedId =
+                  playbook.state.customMissionBriefIds?.[mission.id] ??
+                  mission.linkedBriefId ??
+                  null
+                const isStaging = stagingCustomMissionId === mission.id
+                return (
+                  <div
+                    key={mission.id}
+                    className="flex flex-col gap-2 py-2.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                    style={{ borderColor: "var(--dock-line)" }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className="font-mono text-[10.5px] uppercase"
+                          style={{ color: "var(--dock-ink-2)" }}
+                        >
+                          0{idx + 1} · {mission.stageId}
+                        </span>
+                        <span
+                          className="text-[13.5px] font-medium [overflow-wrap:anywhere]"
+                          style={{ color: "var(--dock-ink)" }}
+                        >
+                          {mission.title}
+                        </span>
+                      </div>
+                      {mission.description && (
+                        <p
+                          className="mt-0.5 text-[12.5px] [overflow-wrap:anywhere]"
+                          style={{ color: "var(--dock-ink-2)" }}
+                        >
+                          {mission.description}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {linkedId && onFocusBrief ? (
+                        <button
+                          type="button"
+                          onClick={() => onFocusBrief(linkedId)}
+                          className={
+                            idx === 0
+                              ? "dock-action shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                              : "inline-flex min-h-[34px] shrink-0 items-center rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                          }
+                          style={
+                            idx === 0
+                              ? undefined
+                              : {
+                                  borderColor: "var(--dock-line-2)",
+                                  color: "var(--dock-ink)",
+                                }
+                          }
+                        >
+                          Review staged swarm
+                        </button>
+                      ) : onStageCustomMission ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(stagingCustomMissionId)}
+                          onClick={() => onStageCustomMission(mission.id)}
+                          className="inline-flex min-h-[34px] shrink-0 items-center rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                          style={{
+                            borderColor: "var(--dock-line-2)",
+                            color: "var(--dock-ink)",
+                          }}
+                        >
+                          {isStaging ? "Staging…" : "Stage swarm ($0)"}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Segmented 4-stage horizontal bar */}
         <div
