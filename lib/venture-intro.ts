@@ -49,10 +49,10 @@ export async function ventureIntro(v: VentureSummary): Promise<string> {
     "",
     "Write the opening message for this project's chat, from the Chief of Staff.",
     "Rules for the message:",
-    "- 4 to 6 sentences, plain text, no headings or lists.",
+    "- 4 to 5 sentences, plain text, no headings or lists.",
     "- Use only the facts listed above. Do not invent metrics, dates, customers, prices or results.",
-    "- For any item listed as 'not set', say that you will decide it.",
-    "- End by asking what the user wants to work on first.",
+    "- For any item listed as 'not set', briefly note that we can lock it together.",
+    "- End by asking the founder to talk through their strategic angle, unfair advantage, and 30-day goals so the swarm has real context to get to work.",
   ].join("\n")
   try {
     const text = await inferenceChat({

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Brief, type BriefEntry } from "@/components/onboarding/Brief"
 import { writeLaunchArrival } from "@/components/onboarding/LaunchCard"
+import { VentureIntakeChat } from "@/components/onboarding/VentureIntakeChat"
 import { WaveBackground } from "@/components/onboarding/WaveBackground"
 import {
   DEFAULT_CHIEF_NAME,
@@ -241,13 +242,12 @@ function OnboardingFlow() {
   useEffect(() => {
     if (!launched) return
     const timers = [
-      setTimeout(() => setLaunchStage(1), 500),
-      setTimeout(() => setLaunchStage(2), 1000),
-      setTimeout(() => setLaunchStage(3), 1500),
-      setTimeout(() => router.replace(`/work?venture=${encodeURIComponent(launched.projectId)}`), 2100),
+      setTimeout(() => setLaunchStage(1), 350),
+      setTimeout(() => setLaunchStage(2), 700),
+      setTimeout(() => setLaunchStage(3), 1050),
     ]
     return () => timers.forEach(clearTimeout)
-  }, [launched, router])
+  }, [launched])
 
   async function post(body: Record<string, unknown>) {
     const res = await fetch("/api/onboarding", {
@@ -563,22 +563,40 @@ function OnboardingFlow() {
         <div className="ob-content">
           {launched ? (
             <div key="launch" className="ob-step">
-              <p className="ob-kicker">Launching venture</p>
+              <p className="ob-kicker">{launchStage >= LAUNCH_STAGES.length ? "Venture ready · Step 2 of 2" : "Launching venture"}</p>
               <h1 className="ob-title" ref={headingRef} tabIndex={-1}>{launched.name}</h1>
-              <ol className="ob-checklist ob-body" aria-label="Launch progress">
-                {LAUNCH_STAGES.map((text, index) => {
-                  const done = launchStage > index
-                  const current = launchStage === index
-                  return (
-                    <li key={text} data-done={done} aria-current={current ? "step" : undefined}>
-                      <span className={`ob-stage-icon${current ? " ob-spinner" : ""}`} aria-hidden>
-                        {done && <svg viewBox="0 0 16 16" width="12" height="12" fill="none"><path d="m3 8 3 3 7-7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>}
-                      </span>
-                      <span>{text}<span className="sr-only">{done ? " (complete)" : current ? " (in progress)" : " (pending)"}</span></span>
-                    </li>
-                  )
-                })}
-              </ol>
+              {launchStage < LAUNCH_STAGES.length ? (
+                <ol className="ob-checklist ob-body" aria-label="Launch progress">
+                  {LAUNCH_STAGES.map((text, index) => {
+                    const done = launchStage > index
+                    const current = launchStage === index
+                    return (
+                      <li key={text} data-done={done} aria-current={current ? "step" : undefined}>
+                        <span className={`ob-stage-icon${current ? " ob-spinner" : ""}`} aria-hidden>
+                          {done && <svg viewBox="0 0 16 16" width="12" height="12" fill="none"><path d="m3 8 3 3 7-7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+                        </span>
+                        <span>{text}<span className="sr-only">{done ? " (complete)" : current ? " (in progress)" : " (pending)"}</span></span>
+                      </li>
+                    )
+                  })}
+                </ol>
+              ) : (
+                <>
+                  <p className="ob-help" style={{ marginTop: "8px" }}>
+                    Talk through your strategic angle, first buyer, and 30-day goals so your swarm has real context to work from.
+                  </p>
+                  <VentureIntakeChat
+                    projectId={launched.projectId}
+                    ventureName={launched.name}
+                    goal={draft.goal.trim()}
+                    conversationId={launched.conversationId}
+                    chiefName={chiefName}
+                    onContinueToWorkspace={() =>
+                      router.replace(`/work?venture=${encodeURIComponent(launched.projectId)}`)
+                    }
+                  />
+                </>
+              )}
               <div className="ob-inline">{brief}</div>
             </div>
           ) : (
