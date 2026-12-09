@@ -1,8 +1,8 @@
 import { inferenceChat } from "@/lib/inference"
 import { CHIEF_RUNTIME_AGENT } from "@/lib/tenancy"
-import { buildChiefPrompt, describeAnswer, type ProfileView, type RuleView } from "@/lib/onboarding-server"
+import { buildChiefPrompt, type ProfileView, type RuleView } from "@/lib/onboarding-server"
 
-// The Chief's opening message for a new venture. Written only from the saved answers.
+// The Chief's opening message for a new venture. Sharp co-founder kickoff, never a form recap.
 
 export interface VentureSummary {
   name: string
@@ -12,33 +12,16 @@ export interface VentureSummary {
 
 const MAX_CHARS = 1200
 
-/** Deterministic text from the same saved answers, used when no model is configured or the call fails. */
+/** Deterministic fallback when no model is configured or the call fails. Never regurgitates onboarding fields. */
 export function fallbackIntro(v: VentureSummary): string {
-  const p = v.profile
-  // A skipped or empty answer reads as a decision the Chief will make, never as a made-up value.
-  const get = (group: string, a: ProfileView["stage"] | undefined): string | null => {
-    if (!a || a.skipped || !a.choice) return null
-    return describeAnswer(group, a) || null
-  }
-  const goal = p?.goal?.trim() || null
-  const stage = get("stage", p?.stage)
-  const direction = get("direction", p?.direction)
-  const customer = get("customer", p?.customer)
-  const pricing = get("pricing", p?.pricing)
-  const acquisition = get("acquisition", p?.acquisition)
-  const activeRules = v.rules.filter((r) => r.enabled).length
-
-  const sentences = [
-    `I'm your Chief of Staff for ${v.name}.`,
-    goal ? `The goal is: ${goal}.` : "The goal is not set, so I'll decide it with you.",
-    `Stage: ${stage ?? "I'll decide it"}. Direction: ${direction ?? "I'll decide it"}.`,
-    `First customer: ${customer ?? "I'll decide it"}. Pricing: ${pricing ?? "I'll decide it"}.`,
-    `Acquisition: ${acquisition ?? "I'll decide it"}.`,
-    activeRules > 0
-      ? `${activeRules} rule${activeRules === 1 ? " is" : "s are"} active for this project. Tell me where you want to start.`
-      : "No project rules are set yet. Tell me where you want to start.",
-  ]
-  return sentences.join(" ")
+  const goal = v.profile?.goal?.trim() || v.name
+  return [
+    `I have your brief for ${v.name}. Before I put the team to work on "${goal}", let's sharpen the strategy so the first swarm hits the right target.`,
+    "",
+    "1. What's the single hair-on-fire wedge you want to nail first instead of boiling the ocean?",
+    "2. What's your unfair angle — why will buyers switch to you over what they do today?",
+    "3. What does a concrete win in the next 30 days look like?",
+  ].join("\n")
 }
 
 /** Writes the opening message with the chat model. Falls back to fallbackIntro on any failure. */
@@ -47,12 +30,16 @@ export async function ventureIntro(v: VentureSummary): Promise<string> {
   const system = [
     block ?? `Current project: ${v.name}`,
     "",
-    "Write the opening message for this project's chat, from the Chief of Staff.",
-    "Rules for the message:",
-    "- 4 to 5 sentences, plain text, no headings or lists.",
-    "- Use only the facts listed above. Do not invent metrics, dates, customers, prices or results.",
-    "- For any item listed as 'not set', briefly note that we can lock it together.",
-    "- End by asking the founder to talk through their strategic angle, unfair advantage, and 30-day goals so the swarm has real context to get to work.",
+    "You are the founder's sharp Chief of Staff kicking off a brand-new venture.",
+    "The founder can already see their saved brief right next to this chat.",
+    "",
+    "Write the opening message. Strict rules:",
+    "- NEVER recite, summarize, or parrot back their onboarding answers (do not list their stage, pricing model, acquisition channel, or rules back to them).",
+    "- Skip cheesy greetings like 'Hey! I'm your Chief of Staff for...'. Start immediately with substance.",
+    "- Open with 1–2 direct sentences naming the sharpest strategic tension or trap in this specific venture idea (based on what they are building).",
+    "- Then ask 3 concise, numbered, high-leverage questions specific to this venture to draw out: (1) their narrowest week-1 paid wedge, (2) their unfair angle or distribution edge, and (3) what a concrete 30-day win looks like so the swarm has real direction.",
+    "- Keep the entire message under 130 words. Sound like a top-tier YC co-founder, not a form-reading assistant.",
+    "- Do not invent metrics, customers, or results.",
   ].join("\n")
   try {
     const text = await inferenceChat({
