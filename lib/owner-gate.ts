@@ -49,6 +49,7 @@ export const BETA_ALLOWED_PREFIXES: readonly string[] = [
   // Workspace-isolated APIs (Supabase RLS + owner-gated file fallbacks)
   "/api/onboarding",
   "/api/workspace",
+  "/api/ventures",
   "/api/invites/redeem",
   "/api/swarm",
   "/api/briefs",
