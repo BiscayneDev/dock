@@ -223,7 +223,7 @@ async function ensureOwnerMembership(workspaceId: string, userId: string): Promi
  * workspace back instead of being handed a new empty owned one, which would
  * otherwise shadow their membership in resolveUserWorkspace. RLS: own rows only.
  */
-export async function ensureWorkspace(supabase: SupabaseClient, user: User): Promise<{ id: string }> {
+export async function ensureWorkspace(supabase: SupabaseClient, user: User): Promise<{ id: string; role: WorkspaceRole }> {
   const email = (user.email ?? "").toLowerCase()
   const { error: userErr } = await supabase.from("users").upsert({ id: user.id, email }, { onConflict: "id" })
   if (userErr) throw new Error(`users: ${userErr.message}`)
@@ -232,7 +232,7 @@ export async function ensureWorkspace(supabase: SupabaseClient, user: User): Pro
   const resolved = await resolveUserWorkspace(supabase, user.id)
   if (resolved) {
     if (resolved.role === "owner") await ensureOwnerMembership(resolved.workspaceId, user.id)
-    return { id: resolved.workspaceId }
+    return { id: resolved.workspaceId, role: resolved.role }
   }
 
   const { data, error } = await supabase
@@ -242,7 +242,7 @@ export async function ensureWorkspace(supabase: SupabaseClient, user: User): Pro
     .single()
   if (error || !data) throw new Error(`workspaces: ${error?.message ?? "insert failed"}`)
   await ensureOwnerMembership(data.id as string, user.id)
-  return data as { id: string }
+  return { id: data.id as string, role: "owner" }
 }
 
 export interface ChiefRecord {

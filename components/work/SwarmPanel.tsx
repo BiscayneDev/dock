@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from "react"
 import Link from "next/link"
+import { RunFeedback } from "./RunFeedback"
 import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
 import { extractHtmlPreviewsFromMarkdown } from "@/lib/html-preview-pure"
 import { readDeepLinkId } from "@/lib/dock-deep-links"
@@ -79,6 +80,7 @@ export type HydratedSwarmBrief = SwarmBriefView & {
 }
 
 export interface SwarmGetResponse {
+  canReviewWork: boolean
   workspaceId: string
   chiefName: string | null
   briefs: HydratedSwarmBrief[]
@@ -328,6 +330,7 @@ export function SwarmPanel({
   const [showAllWorkspace, setShowAllWorkspace] = useState(false)
 
   const [briefs, setBriefs] = useState<HydratedSwarmBrief[]>([])
+  const [canReviewWork, setCanReviewWork] = useState(false)
   const [chiefName, setChiefName] = useState<string | null>(null)
   const [selectedBriefId, setSelectedBriefId] = useState<string | null>(null)
   // Dinghy deep link (/work?brief=<briefId>): seed the selection once, client-only after hydration.
@@ -388,6 +391,7 @@ export function SwarmPanel({
       if (!res.ok) return null
       const data = (await res.json()) as SwarmGetResponse
       if (seq === fetchSeqRef.current) {
+        setCanReviewWork(data.canReviewWork === true)
         setChiefName(typeof data.chiefName === "string" ? data.chiefName : null)
         const incomingBriefs = Array.isArray(data.briefs) ? data.briefs : []
         setBriefs((prev) => {
@@ -2296,6 +2300,9 @@ export function SwarmPanel({
                                             externalEmbedUrl={p.dinghyPageUrl ?? null}
                                           />
                                         ))}
+                                        {canReviewWork && run.status === "succeeded" && run.id && (
+                                          <RunFeedback key={run.id} runId={run.id} output={run.output} />
+                                        )}
                                       </div>
                                     )
                                   })() : (
