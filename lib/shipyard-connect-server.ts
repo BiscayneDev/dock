@@ -206,6 +206,26 @@ export async function disconnectShipyard(
   return { ok: !error, gatewayRevoked };
 }
 
+// Only a successful lookup with no active row permits the caller's fallback policy.
+async function workspaceKey(admin: SupabaseClient, workspaceId: string, env: NodeJS.ProcessEnv) {
+  try {
+    const { data, error } = await admin
+      .from("workspace_shipyard_connections")
+      .select("encrypted_key")
+      .eq("workspace_id", workspaceId)
+      .is("revoked_at", null)
+      .maybeSingle();
+    if (error) return { source: "error" } as const;
+    if (data === null) return null;
+    const secret = encKey(env);
+    const key = secret && data?.encrypted_key && decryptSecret(data.encrypted_key, secret).trim();
+    if (key) return { source: "connection", key } as const;
+  } catch {
+    // A transport or decryption failure is not proof that the workspace has no key.
+  }
+  return { source: "error" } as const;
+}
+
 /**
  * Route-preview key for a workspace: its own connection when one exists, else the global key.
  * A connection that cannot be opened is an error, not a silent fallback to the global key.
@@ -215,22 +235,8 @@ export async function routeKeyForWorkspace(
   workspaceId: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ source: "connection" | "global"; key: string } | { source: "none" } | { source: "error" }> {
-  const { data } = await admin
-    .from("workspace_shipyard_connections")
-    .select("encrypted_key")
-    .eq("workspace_id", workspaceId)
-    .is("revoked_at", null)
-    .maybeSingle();
-  if (data) {
-    const key = encKey(env);
-    const blob = (data as { encrypted_key: string }).encrypted_key;
-    if (!key || !blob) return { source: "error" };
-    try {
-      return { source: "connection", key: decryptSecret(blob, key) };
-    } catch {
-      return { source: "error" };
-    }
-  }
+  const workspace = await workspaceKey(admin, workspaceId, env);
+  if (workspace) return workspace;
   const global = env.SHIPYARD_ROUTE_KEY?.trim();
   return global ? { source: "global", key: global } : { source: "none" };
 }
@@ -247,22 +253,8 @@ export async function resolveRuntimeShipyardKey(
   params: { workspaceId: string; ownerId?: string | null; isOwnerHint?: boolean },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ source: "connection" | "owner_env"; key: string } | { source: "none" } | { source: "error" }> {
-  const { data } = await admin
-    .from("workspace_shipyard_connections")
-    .select("encrypted_key")
-    .eq("workspace_id", params.workspaceId)
-    .is("revoked_at", null)
-    .maybeSingle();
-  if (data) {
-    const key = encKey(env);
-    const blob = (data as { encrypted_key: string }).encrypted_key;
-    if (!key || !blob) return { source: "error" };
-    try {
-      return { source: "connection", key: decryptSecret(blob, key) };
-    } catch {
-      return { source: "error" };
-    }
-  }
+  const workspace = await workspaceKey(admin, params.workspaceId, env);
+  if (workspace) return workspace;
 
   const configuredOwnerEmail = env.DOCK_OWNER_EMAIL?.trim();
   let allowOwnerFallback = params.isOwnerHint === true || !configuredOwnerEmail;
