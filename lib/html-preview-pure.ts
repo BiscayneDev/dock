@@ -15,6 +15,7 @@ export interface ExtractedHtmlPreview {
   id: string
   title: string
   html: string
+  clipped?: boolean
   dinghyPageUrl?: string | null
 }
 
@@ -155,6 +156,7 @@ export function extractHtmlPreviewsFromMarkdown(markdown: string): {
       id,
       title,
       html: clipped,
+      ...(clipped !== trimmedCode ? { clipped: true } : {}),
       dinghyPageUrl: null,
     })
 

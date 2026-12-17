@@ -31,6 +31,7 @@ import {
 } from "@/lib/assistant-store"
 import { createCapturingFetch, createShipyardCapture } from "@/lib/inference/shipyard-capture"
 import { inferenceOrigin, resolveRuntimeShipyardKey } from "@/lib/shipyard-connect-server"
+import { delivery, fence } from "@/lib/artifact-thread"
 import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
 import { adminClient, CHIEF_RUNTIME_AGENT } from "@/lib/tenancy"
 import { chiefSystemPrompt } from "@/lib/onboarding-server"
@@ -511,6 +512,8 @@ export async function POST(request: Request) {
             },
           ]
 
+          const artifact = isChiefWithWorkspace ? delivery(storedText, chiefToolBundle?.htmlPreviews ?? []) : null
+          if (artifact?.fromTool) storedText = `${storedText.slice(0, 95000)}\n\n${fence(artifact)}`
           await appendAssistantMessage(ctx, conversationId, {
             role: "assistant",
             content: storedText,
@@ -518,6 +521,7 @@ export async function POST(request: Request) {
             meta: {
               runId,
               projectId,
+              ...(artifact && { artifactId: artifact.id, artifactTitle: artifact.title, artifactVersion: 1 }),
               ...(allBriefIds.length > 0 ? { briefIds: allBriefIds } : {}),
               ...(toolsUsed.length > 0 ? { toolsUsed } : {}),
               trace: { run: traceRun, events: traceEvents },

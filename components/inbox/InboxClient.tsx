@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { decisionInboxKey, deepLinkNeedsAllFilter, pinDeepLinkedItem, readDeepLinkId } from "@/lib/dock-deep-links"
+import { RecentArtifacts } from "./RecentArtifacts"
 import { DecisionCard } from "./DecisionCard"
 import type { InboxCardItem, InboxCounts, InboxResponse } from "./types"
 
@@ -419,9 +420,11 @@ function InboxInner() {
           Inbox
         </h1>
         <p className="text-[14px]" style={{ color: "var(--dock-ink-2)" }}>
-          Approvals, blockers, and completed run outcomes bound to the artifact they touch.
+          Review the work. Tell Chief what to change.
         </p>
       </header>
+
+      {filter === "all" && !debouncedQuery && !deepLinkId && <RecentArtifacts />}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div

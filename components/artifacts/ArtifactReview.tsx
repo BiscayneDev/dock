@@ -1,0 +1,198 @@
+"use client"
+
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { ArrowUp, ChevronDown, X } from "lucide-react"
+import { INLINE_PREVIEW_SANDBOX } from "@/lib/html-preview-pure"
+import { forkSrcDoc } from "@/lib/preview-fork"
+
+type Props = { id: string; onClose: () => void; onSaved: (version: number) => void }
+type Artifact = {
+  id: string
+  title: string
+  html: string
+  version: number
+  history: { version: number; note: string }[]
+}
+
+const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+const secondary = `min-h-11 cursor-pointer rounded-lg px-3 text-sm hover:bg-white/5 ${focus}`
+
+export function ArtifactReview({ id, onClose, onSaved }: Props) {
+  // A different artifact must never inherit a draft, pending save or cached HTML.
+  return <Review key={id} id={id} onClose={onClose} onSaved={onSaved} />
+}
+
+function Review({ id, onClose, onSaved }: Props) {
+  const titleId = useId()
+  const noteId = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const request = useRef<AbortController | null>(null)
+  const url = `/api/inbox/artifacts/${encodeURIComponent(id)}`
+  const [latest, setLatest] = useState<Artifact>()
+  const [past, setPast] = useState<Artifact>()
+  const [loading, setLoading] = useState<number | "latest" | null>("latest")
+  const [saving, setSaving] = useState(false)
+  const [draft, setDraft] = useState("")
+  const [error, setError] = useState("")
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  const [notice, setNotice] = useState("")
+  const shown = past ?? latest
+  const srcDoc = useMemo(() => shown && forkSrcDoc(shown.html, id), [shown, id])
+
+  const load = useCallback(async (version?: number) => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
+    try {
+      const response = await fetch(version === undefined ? url : `${url}?version=${version}`, { signal, cache: "no-store" })
+      if (!response.ok) throw new Error()
+      const data: Artifact = await response.json()
+      if (signal.aborted) return
+      if (version === undefined) {
+        setRefreshFailed(false)
+        setLatest(data)
+        setPast(undefined)
+      } else setPast(data)
+    } catch {
+      if (!signal.aborted) {
+        if (version === undefined) setRefreshFailed(true)
+        setError("Couldn’t load this version. Try again.")
+      }
+    } finally {
+      if (!signal.aborted) setLoading(null)
+    }
+  }, [url])
+
+  useEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    void load()
+    return () => {
+      request.current?.abort()
+      element.close()
+    }
+  }, [load])
+
+  function select(version?: number) {
+    if (saving) return
+    setError("")
+    setNotice("")
+    setLoading(version ?? "latest")
+    void load(version)
+  }
+
+  const submitting = useRef(false)
+  async function save() {
+    const note = draft.trim()
+    if (submitting.current || !note || !latest || past || refreshFailed || loading !== null) return
+    submitting.current = true
+    setSaving(true)
+    setError("")
+    setNotice("")
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
+    let data: Artifact
+    try {
+      const response = await fetch(url, {
+        method: "POST", signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: latest.version, note }),
+      })
+      if (signal.aborted) return
+      if (response.status === 409) {
+        setNotice("A newer version is available. Review it before resending your note.")
+        setLoading("latest")
+        void load()
+        return
+      }
+      if (!response.ok) throw new Error()
+      data = await response.json()
+    } catch {
+      if (!signal.aborted) setError("Couldn’t send your note. Your draft is still here.")
+      return
+    } finally {
+      submitting.current = false
+      setSaving(false)
+    }
+    if (signal.aborted) return
+    setLatest(data)
+    setDraft("")
+    setNotice(`Version ${data.version} saved.`)
+    onSaved(data.version)
+  }
+
+  const versions = latest && [...new Set([latest.version, ...latest.history.map(item => item.version)])].sort((a,b) => b-a)
+  const context = latest?.history.find(item => item.version === shown?.version)?.note
+  const title = shown?.title || "Artifact review"
+  const busy = loading !== null
+
+  return (
+    <dialog ref={dialog} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[#0a0a0b] p-0 font-sans text-sm text-[#ededef] open:flex open:flex-col backdrop:bg-black">
+      <header className="flex shrink-0 items-center gap-2 border-b border-white/10 px-4 py-3 lg:gap-4 lg:px-8 lg:py-4">
+        <h1 id={titleId} title={title} className="min-w-0 truncate text-xl font-semibold tracking-[-.025em] lg:text-[30px] lg:leading-[1.15]">{title}</h1>
+        {latest && (
+          <div className="relative shrink-0 text-[#a1a1a8]">
+            <select aria-label="Version" value={typeof loading === "number" ? loading : shown?.version} disabled={saving}
+              onChange={event => {
+                const version = Number(event.target.value)
+                select(version === latest.version ? undefined : version)
+              }}
+              className={`h-11 cursor-pointer appearance-none rounded-lg bg-transparent pr-7 pl-3 font-mono text-xs tabular-nums hover:bg-white/5 scheme-dark ${focus}`}>
+              {versions?.map(v => <option key={v} value={v}>v{v}{v === latest.version ? " · Latest" : ""}</option>)}
+            </select>
+            <ChevronDown aria-hidden size={14} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2" />
+          </div>
+        )}
+        <button type="button" aria-label="Close review" onClick={onClose} className={`${secondary} ml-auto shrink-0`}><X size={20} /></button>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="grid min-h-0 min-w-0 flex-1 place-items-center p-3 lg:p-6">
+          {busy || !shown ? (
+            error ? <div><p role="alert">{error}</p><button className={secondary} onClick={() => select()}>Retry</button></div>
+              : <p role="status" className="text-[#a1a1a8]">Loading preview…</p>
+          ) : (
+            <iframe key={shown.version} title="Artifact preview" sandbox={INLINE_PREVIEW_SANDBOX} srcDoc={srcDoc}
+              className="h-full min-h-0 w-full min-w-0 rounded-lg border-0 bg-white" />
+          )}
+        </div>
+        {shown && (
+          <aside className="max-h-[43dvh] shrink-0 space-y-4 overflow-y-auto border-t border-white/10 bg-[#0e0e10] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:max-h-none lg:w-[clamp(320px,25vw,420px)] lg:space-y-6 lg:border-t-0 lg:border-l lg:p-6">
+            {context && <div className={past ? "" : "hidden lg:block"}>
+              <p className="mb-2 font-mono text-[11px] text-[#a1a1a8]">Note for v{shown.version}</p>
+              <p className="max-h-[20dvh] overflow-auto leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{context}</p>
+            </div>}
+            {error && <p role="alert">{error}</p>}
+            {refreshFailed && !past && !busy && <button aria-label="Reload latest" className={secondary} onClick={() => select()}>Reload latest</button>}
+            {notice && <p role="status" className="text-[#a1a1a8]">{notice}</p>}
+            {past ? (
+              <div>
+                <p className="text-[#a1a1a8]">This version is read-only.</p>
+                <button className={`${secondary} -ml-3 underline underline-offset-4`} onClick={() => select()}>Return to latest</button>
+              </div>
+            ) : (
+              <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save() }}>
+                <label htmlFor={noteId} className="block text-base font-medium tracking-tight lg:text-[22px]">Note to Chief</label>
+                <textarea id={noteId} value={draft} disabled={saving || busy} maxLength={2000}
+                  onChange={event => setDraft(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      event.currentTarget.form?.requestSubmit()
+                    }
+                  }}
+                  placeholder="What would you like to change?"
+                  className={`block h-20 w-full resize-none rounded-lg border border-white/35 bg-[#0a0a0b] p-3 text-base leading-relaxed placeholder:text-[#a1a1a8] lg:h-40 lg:text-sm ${focus}`} />
+                <button type="submit" disabled={busy || saving || refreshFailed || !draft.trim()}
+                  className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-[#ededef] px-4 text-[13.5px] font-medium text-[#0a0a0b] enabled:hover:bg-white disabled:cursor-default disabled:opacity-50 ${focus}`}>
+                  {saving ? "Revising preview…" : "Send to Chief"}<ArrowUp size={16} aria-hidden />
+                </button>
+              </form>
+            )}
+          </aside>
+        )}
+      </div>
+    </dialog>
+  )
+}
