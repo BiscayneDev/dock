@@ -1,59 +1,52 @@
 import { NextResponse } from "next/server"
-import { assistantContext } from "@/lib/assistant-store"
+import { payboxOwner } from "@/lib/paybox-owner"
 import { adminClient } from "@/lib/tenancy"
-import {
-  listPayboxCredentials,
-  payboxEnvConfigured,
-  payboxNetwork,
-  selectedWalletCredentialId,
-  getStoredOauth,
-  getSigningKey,
-} from "@/lib/paybox"
 import {
   listPayboxCredentialsForToken,
   loadWorkspacePayboxSecrets,
-  saveWorkspacePayboxConnection,
+  updateWorkspacePayboxBundle,
 } from "@/lib/paybox-workspace-server"
-import { refreshOauth } from "@/lib/paybox-connect"
+import { payboxApiBase, refreshOauth } from "@/lib/paybox-connect"
 
 export const dynamic = "force-dynamic"
 
-export async function GET() {
-  const ctx = await assistantContext()
-  if (!ctx) return NextResponse.json({ error: "Sign in required" }, { status: 401 })
+function reply(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } })
+}
 
+export async function GET() {
+  const ctx = await payboxOwner()
+  if (!ctx) return reply({ error: "Workspace owner required" }, 403)
   const admin = adminClient()
   const wsPaybox = await loadWorkspacePayboxSecrets(admin, { workspaceId: ctx.workspaceId })
 
-  if (wsPaybox) {
+  if (wsPaybox && wsPaybox.ownerId === ctx.userId) {
     let tokens = wsPaybox.oauth
+    const base = payboxApiBase()
+    if (!base.startsWith("https://") || tokens.resource !== base + "/mcp" || !tokens.accessToken)
+      return reply({ error: "Reconnect workspace wallet" }, 409)
     const expiringSoon =
       tokens.expiresAt !== undefined && tokens.expiresAt - Date.now() < 5 * 60_000
     if (tokens.refreshToken && expiringSoon) {
       try {
         tokens = await refreshOauth(tokens)
-        await saveWorkspacePayboxConnection(admin, {
-          workspaceId: ctx.workspaceId,
-          ownerId: ctx.userId,
-          oauth: tokens,
-        })
+        if (!await updateWorkspacePayboxBundle(admin, ctx.workspaceId, wsPaybox, {
+          oauth: tokens, signingKey: wsPaybox.signingKey,
+        })) return reply({ error: "Reload wallet" }, 409)
       } catch {
-        // Keep existing token on transient refresh error
+        return reply({ error: "Wallet refresh unavailable" }, 503)
       }
     }
 
     const credentials = await listPayboxCredentialsForToken(
       tokens.accessToken,
-      wsPaybox.signingKey,
+      undefined, wsPaybox.network,
     )
 
-    const wallet =
-      wsPaybox.walletCredentialId ??
-      credentials.find((c) => Boolean(c.address))?.id ??
-      credentials[0]?.id ??
-      null
-    const selectedAddr =
-      credentials.find((c) => c.id === wallet)?.address ?? wsPaybox.walletAddress ?? null
+    const wallet = wsPaybox.walletCredentialId
+    const matches = credentials.filter(c => c.id === wallet)
+    const selected = matches.length === 1 && matches[0].address === wsPaybox.walletAddress ? matches[0] : null
+    const selectedAddr = selected?.address ?? null
     const network = wsPaybox.network
 
     let balances: { usdc: number; sol: number } | null = null
@@ -84,8 +77,10 @@ export async function GET() {
       }
     }
 
-    return NextResponse.json({
+    return reply({
       configured: true,
+      workspaceConnected: true,
+      signerReady: Boolean(wsPaybox.signingKey?.startsWith("pbxk1.") && selected?.approvalMode === "autonomous"),
       inApp: true,
       hasSigningKey: Boolean(wsPaybox.signingKey),
       credentials,
@@ -96,34 +91,16 @@ export async function GET() {
     })
   }
 
-  // Owner local/env fallback (never leaked to beta workspaces)
-  if (!ctx.isOwner) {
-    return NextResponse.json({
-      configured: false,
-      inApp: false,
-      hasSigningKey: false,
-      credentials: [],
-      wallet: null,
-      walletAddress: null,
-      network: payboxNetwork(),
-      balances: null,
-    })
-  }
-
-  const inApp = (await getStoredOauth()) !== null
-  const configured = payboxEnvConfigured() || inApp
-  const credentials = configured ? await listPayboxCredentials() : []
-  const wallet = await selectedWalletCredentialId()
-  const network = payboxNetwork()
-
-  return NextResponse.json({
-    configured,
-    inApp,
-    hasSigningKey: Boolean(await getSigningKey()) || Boolean(process.env.PAYBOX_SIGNING_KEY),
-    credentials,
-    wallet,
-    walletAddress: credentials.find((c) => c.id === wallet)?.address ?? null,
-    network,
+  return reply({
+    configured: false,
+    workspaceConnected: false,
+    signerReady: false,
+    inApp: false,
+    hasSigningKey: false,
+    credentials: [],
+    wallet: null,
+    walletAddress: null,
+    network: process.env.PAYBOX_NETWORK === "devnet" ? "devnet" : "mainnet",
     balances: null,
   })
 }

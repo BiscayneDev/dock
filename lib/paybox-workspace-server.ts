@@ -33,6 +33,7 @@ interface StoredPayboxRow {
   network: "mainnet" | "devnet"
   encrypted_oauth: string
   created_at: string
+  updated_at: string
 }
 
 async function loadActivePayboxRow(
@@ -41,7 +42,7 @@ async function loadActivePayboxRow(
 ): Promise<StoredPayboxRow | null> {
   const { data, error } = await admin
     .from("workspace_paybox_connections")
-    .select("id, workspace_id, owner_id, wallet_credential_id, wallet_address, network, encrypted_oauth, created_at")
+    .select("id, workspace_id, owner_id, wallet_credential_id, wallet_address, network, encrypted_oauth, created_at, updated_at")
     .eq("workspace_id", workspaceId)
     .is("revoked_at", null)
     .maybeSingle()
@@ -93,6 +94,8 @@ export async function loadWorkspacePayboxSecrets(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{
   rowId: string
+  ownerId: string
+  updatedAt: string
   oauth: PayboxOauth
   signingKey: string | null
   walletCredentialId: string | null
@@ -108,6 +111,8 @@ export async function loadWorkspacePayboxSecrets(
     ) as SealedPayboxBundle
     return {
       rowId: row.id,
+      ownerId: row.owner_id,
+      updatedAt: row.updated_at,
       oauth: parsed.oauth,
       signingKey: parsed.signingKey ?? null,
       walletCredentialId: row.wallet_credential_id,
@@ -117,6 +122,23 @@ export async function loadWorkspacePayboxSecrets(
   } catch {
     return null
   }
+}
+
+// Refresh or key rotation must preserve the exact connection and lose races to revocation.
+export async function updateWorkspacePayboxBundle(
+  admin: SupabaseClient,
+  workspaceId: string,
+  current: NonNullable<Awaited<ReturnType<typeof loadWorkspacePayboxSecrets>>>,
+  bundle: SealedPayboxBundle,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  const key = deriveIntegrationSealKey("paybox", env)
+  const encrypted = sealWorkspaceSecret("pbxv1", JSON.stringify(bundle), key, workspaceId)
+  const { data, error } = await admin.from("workspace_paybox_connections")
+    .update({ encrypted_oauth: encrypted, updated_at: new Date().toISOString() })
+    .eq("id", current.rowId).eq("workspace_id", workspaceId).eq("owner_id", current.ownerId)
+    .eq("updated_at", current.updatedAt).is("revoked_at", null).select("id").maybeSingle()
+  return !error && data?.id === current.rowId
 }
 
 export async function saveWorkspacePayboxConnection(
@@ -133,28 +155,28 @@ export async function saveWorkspacePayboxConnection(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ ok: boolean; error?: string }> {
   const key32 = deriveIntegrationSealKey("paybox", env)
-  const existing = await loadWorkspacePayboxSecrets(admin, { workspaceId: params.workspaceId }, env)
   const bundle: SealedPayboxBundle = {
     oauth: params.oauth,
-    signingKey: params.signingKey !== undefined ? params.signingKey : (existing?.signingKey ?? null),
+    signingKey: params.signingKey ?? null,
   }
   const encrypted = sealWorkspaceSecret("pbxv1", JSON.stringify(bundle), key32, params.workspaceId)
   const nowIso = new Date().toISOString()
 
-  await admin
+  const { error: revokeError } = await admin
     .from("workspace_paybox_connections")
     .update({ revoked_at: nowIso, updated_at: nowIso })
     .eq("workspace_id", params.workspaceId)
     .is("revoked_at", null)
 
+  if (revokeError) return { ok: false }
   const { error } = await admin.from("workspace_paybox_connections").insert({
     workspace_id: params.workspaceId,
     owner_id: params.ownerId,
     wallet_credential_id:
-      params.walletCredentialId !== undefined ? params.walletCredentialId : (existing?.walletCredentialId ?? null),
+      params.walletCredentialId ?? null,
     wallet_address:
-      params.walletAddress !== undefined ? params.walletAddress : (existing?.walletAddress ?? null),
-    network: params.network ?? existing?.network ?? (env.PAYBOX_NETWORK === "devnet" ? "devnet" : "mainnet"),
+      params.walletAddress ?? null,
+    network: params.network ?? (env.PAYBOX_NETWORK === "devnet" ? "devnet" : "mainnet"),
     encrypted_oauth: encrypted,
   })
 
@@ -197,38 +219,40 @@ export async function disconnectWorkspacePaybox(
   return { ok: !error }
 }
 
+// SDK 0.1.0 returns ClientGrantSummary[] and leaves credential.metadata untyped.
+// Require the selected network explicitly. Never infer a Solana wallet from a label.
 export async function listPayboxCredentialsForToken(
   accessToken: string,
-  signingKey?: string | null,
-): Promise<Array<{ id: string; label?: string; kind?: string; address?: string }>> {
+  _signingKey?: string | null,
+  network: "mainnet" | "devnet" = process.env.PAYBOX_NETWORK === "devnet" ? "devnet" : "mainnet",
+  fetchImpl: typeof fetch = fetch,
+) {
   try {
-    const { PayboxClient } = await import("@paybox-sh/sdk")
+    const [{ PayboxClient }, { PublicKey }] = await Promise.all([import("@paybox-sh/sdk"), import("@solana/web3.js")])
     const client = new PayboxClient({
       baseUrl: process.env.PAYBOX_BASE_URL ?? "https://api.paybox.sh",
       token: accessToken,
-      ...(signingKey ? { signingKey } : {}),
+      fetchImpl: (url, init) => fetchImpl(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10_000) }),
     })
-    const result = (await client.listCredentials()) as unknown as {
-      credentials?: Array<{
-        credential?: {
-          id?: string
-          name?: string
-          credential_type?: string
-          metadata?: { address?: string }
-        }
-      }>
-    }
-    return (result.credentials ?? [])
-      .filter((g) => Boolean(g.credential?.id))
-      .map((g) => {
-        const c = g.credential!
-        return {
-          id: c.id ?? "",
-          label: c.name,
-          kind: c.credential_type,
-          address: c.metadata?.address,
-        }
-      })
+    const chain = network === "devnet" ? "solana:devnet" : "solana:mainnet-beta"
+    const grants = await client.listCredentials()
+    return grants.flatMap(({ credential: c, grant }) => {
+      if (!c?.id || c.disabled_at !== null || c.credential_type !== "wallet" ||
+          grant?.credential_id !== c.id || !["autonomous","always_approve"].includes(grant.approval_mode)) return []
+      const { chains, address } = c.metadata
+      let selected: unknown
+      if (Array.isArray(chains) && chains.includes(chain)) selected = address
+      else if (chains && typeof chains === "object" && Object.prototype.hasOwnProperty.call(chains, chain)) {
+        const binding = (chains as Record<string,unknown>)[chain]
+        selected = binding && typeof binding === "object" && "address" in binding ? binding.address : binding
+      }
+      if (typeof selected !== "string" || (address !== undefined && address !== selected) ||
+          !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(selected)) return []
+      try {
+        if (!PublicKey.isOnCurve(new PublicKey(selected))) return []
+      } catch { return [] }
+      return [{ id: c.id, label: c.name, kind: c.credential_type, address: selected, approvalMode: grant.approval_mode }]
+    })
   } catch {
     return []
   }

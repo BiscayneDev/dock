@@ -537,7 +537,7 @@ function BillingAndUsageTab() {
           Wallet &amp; USDC payment rail
         </h2>
         <p className="mt-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
-          PayBox holds keys and signs USDC x402 channels; MoonPay Commerce handles customer paylinks.
+          Use PayBox for agent second opinions and MoonPay Commerce for customer payment links.
         </p>
         <div
           className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border px-3.5 py-3 font-mono text-[12px]"

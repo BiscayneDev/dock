@@ -49,6 +49,7 @@ import { loadInjectableSkills as loadInjectableSkillList } from "@/lib/injectabl
 import { profile, skillInjectionBlock } from "@/lib/agent-templates"
 import { PLAN_GRAPH_INSTRUCTION } from "@/lib/plan-graph"
 import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
+import { requestSecondOpinion } from "@/lib/paybox-inference"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
 import { stageGithubProposalDecision } from "@/lib/github-proposals-server"
@@ -461,6 +462,12 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     googleEnabled: true,
     googleRuntime: creatorPerms.google,
     buoyEnabled: creatorPerms.buoyEnabled,
+    secondOpinion: mode === "build" && run.actorKind === "owner" && run.actingAs === run.ownerId &&
+      creatorPerms.creatorUserId === run.ownerId && run.target === "cloud"
+      ? question => requestSecondOpinion({
+          admin, workspaceId: run.workspaceId, ownerId: run.ownerId, runId: run.id, agentKey: run.agentKey,
+        }, question)
+      : undefined,
     buoyMaxSpendCents: Math.max(0, (run.budgetCents ?? 25) - (run.spentCents ?? 0)),
     commerceEnabled: true,
     commerceConfig: {

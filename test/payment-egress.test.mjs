@@ -120,3 +120,57 @@ test("registry budget, small x402 prices, free results and error redaction", asy
   assert.equal((await probe()).data, "Free result")
   assert.equal(attempts, 3)
 })
+
+import { requestSecondOpinion } from "../lib/paybox-inference.ts"
+import { INFERENCE_URL, TREASURY } from "../lib/payment-egress-pure.ts"
+
+test("the fixed review operation requires build permission and a question only", async () => {
+  const calls = []
+  const ctx = { admin:{}, ownerId:"o", workspaceId:"w", runId:"r", buoyEnabled:true,
+    secondOpinion:async question => { calls.push(question); return {ok:true} } }
+  for (const mode of ["explore","plan"]) assert(!buildWorkerTools({...ctx,mode}).buoy_call)
+  const tool = buildWorkerTools({...ctx,mode:"build"}).buoy_call
+  const call = patch => tool.execute({slug:"shipyard-inference",path,method:"POST",body:{question:"Check this"},...patch},{})
+  for (const patch of [{path:"/other"},{method:"GET"},{queryParams:{}},{body:{question:"Hi",url:origin}},{body:{question:" "}}]) {
+    assert.equal((await call(patch)).ok,false)
+  }
+  assert.equal((await call({})).ok,true)
+  assert.deepEqual(calls,["Check this"])
+})
+
+test("reserve before probing, recheck before paying and require a matching receipt", async () => {
+  const run = { admin:{}, ownerId:"o", workspaceId:"w", runId:"r", agentKey:"chief" }
+  for (const mode of ["deny","changed","revoked","timeout","wrong","ok"]) {
+    const calls = []
+    const result = await requestSecondOpinion(run,"private question",{
+      load:async()=>({ownerId:"o",network:"mainnet",walletAddress:"payer",walletCredentialId:"id",rowId:"c",signingKey:"private"}),
+      budget:()=>({
+        reserve:async()=>{calls.push("reserve"); if(mode==="deny") throw Error(); return {fresh:true}},
+        recheck:async()=>{calls.push("recheck"); if(mode==="revoked") throw Error()},
+        hold:async()=>calls.push("hold"),finalize:async()=>calls.push("settle"),
+      }),
+      sign:async()=>{calls.push("sign");return {signature:"private",signedTransactionBase64:"private"}},
+      fetch:async(url,init)=>{
+        assert.equal(url,INFERENCE_URL)
+        assert.equal(init.redirect,"error")
+        if (init.body==="{}") {
+          calls.push("probe")
+          return new Response(null,{status:402,headers:{"www-authenticate":offer({
+            recipient:mode==="changed"?"TreasuryMpp11111111111111111111111111111111":TREASURY,
+            currency:"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",methodDetails:{...details,network:"mainnet"},
+          },{realm:new URL(url).hostname})}})
+        }
+        calls.push("send")
+        if(mode==="timeout") throw Error("private")
+        return Response.json({choices:[{message:{content:"answer"}}]},{headers:{"payment-receipt":encode({
+          status:"success",method:"solana",challengeId:"a".repeat(43),reference:mode==="wrong"?"other":"private",
+        })}})
+      },
+    })
+    assert.equal(result.ok,mode==="ok")
+    assert.doesNotMatch(JSON.stringify(result),/private/)
+    const expected = {deny:"reserve",changed:"reserve probe hold",revoked:"reserve probe sign recheck hold",
+      timeout:"reserve probe sign recheck send",wrong:"reserve probe sign recheck send",ok:"reserve probe sign recheck send settle"}
+    assert.equal(calls.join(" "),expected[mode])
+  }
+})
