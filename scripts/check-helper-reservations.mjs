@@ -42,10 +42,48 @@ try {
     ${queue.slice(queue.indexOf('create table if not exists public.task_runs'), queue.indexOf('create index'))}`)
   await db.query(file('experimental/helper-reservations.sql'))
   await check(db, await connect('helper_test'), await connect('helper_test'))
+  await db.query(file('experimental/helper-dispatch.sql'))
+  const { checkDispatch } = await import('./check-helper-dispatch.mjs')
+  await checkDispatch(db, await connect('helper_test'), await connect('helper_test'))
+  await checkHandoff(db)
 } finally {
   await Promise.allSettled(clients.map(c => c.end()))
   if (started) exec('pg_ctl', '-w', '-m', 'immediate', 'stop')
   rmSync(dir, { recursive: true, force: true })
+}
+
+// Parent, helper and resumed parent must not rely on a shared connection or JS state.
+async function checkHandoff(db) {
+  const { inspectSnapshot } = await import('./helper-evidence.mjs')
+  const ids = Array.from({ length: 4 }, () => randomUUID())
+  const [parent, workspace, project, owner] = ids
+  for (const [table, id] of [['workspaces', workspace], ['projects', project], ['users', owner]]) {
+    await db.query(`insert into ${table} values ($1)`, [id])
+  }
+  await db.query(`insert into task_runs(id,workspace_id,project_id,owner_id,status,attempts,
+    lease_owner,lease_until,budget_cents,spent_cents) values ($1,$2,$3,$4,'running',1,'builder',now()+'1 hour',5,1)`, ids)
+  await db.query(`insert into helper.allocations(parent_id,workspace_id,project_id,owner_id,parent_attempt,
+    worker,approved,helpers_allowed,mode,depth,deadline,tools,cap_cents,parent_spent,parent_held,max_active,max_total)
+    values ($1,$2,$3,$4,1,'builder',true,true,'build',0,now()+'5 minutes','{grep}',5,1,2,1,2)`, ids)
+  const session = async (sql, params) => {
+    const client = await connect('helper_test')
+    try { return (await client.query(sql, params)).rows[0] }
+    finally {
+      clients.splice(clients.indexOf(client), 1)
+      await client.end()
+    }
+  }
+  const snapshot = { query: 'tempo', files: [{ path: 'src/toy.ts', text: 'start()\nconst tempo = 90' }] }
+  const { id } = await session(`select helper.dispatch($1,$2,$3,1,'tempo',1,$4) as id`, [parent, workspace, project, snapshot])
+  assert.ok(id)
+  const { token, job } = await session('select * from helper.claim_job($1)', [id])
+  const evidence = await inspectSnapshot(job)
+  const { done } = await session('select helper.complete_job($1,$2,$3,0) as done', [id, token, evidence])
+  assert.equal(done, true)
+  const resume = () => session('select helper.resume_job($1) as result', [id])
+  assert.deepEqual((await resume()).result, { hits: [{ path: 'src/toy.ts', line: 2, text: 'const tempo = 90' }] })
+  assert.equal((await resume()).result, null)
+  console.log('PASS disconnected parent → read-only worker thread → fresh session resumes once with exact citation')
 }
 
 async function check(db, a, b) {
