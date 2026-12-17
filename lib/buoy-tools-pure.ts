@@ -185,21 +185,11 @@ export function resolveBuoyTargetUrl(params: {
   return { ok: true, url: built.toString(), viaProxy: Boolean(params.proxyEnabled) }
 }
 
-function normalizeAtomicUsdc(raw: unknown): { amountRaw: string | null; amountUsdc: number | null } {
-  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
-    return { amountRaw: String(raw), amountUsdc: raw }
-  }
-  if (typeof raw === "string" && raw.trim()) {
-    const s = raw.trim()
-    const num = Number(s)
-    if (!Number.isFinite(num) || num < 0) return { amountRaw: s, amountUsdc: null }
-    // x402 atomic USDC amounts on 6-decimal mints (e.g. "10000" = $0.01 USDC, "2000000" = $2.00 USDC)
-    if (/^\d+$/.test(s) && num >= 1_000) {
-      return { amountRaw: s, amountUsdc: Math.round((num / 1_000_000) * 1_000_000) / 1_000_000 }
-    }
-    return { amountRaw: s, amountUsdc: num }
-  }
-  return { amountRaw: null, amountUsdc: null }
+// x402 amount and maxAmountRequired are atomic, including prices below 1,000 units.
+function normalizeAtomicUsdc(raw: unknown) {
+  const units = typeof raw === "number" && Number.isSafeInteger(raw) ? String(raw) : raw
+  if (typeof units !== "string" || !/^[1-9]\d{0,14}$/.test(units)) return { amountRaw: null, amountUsdc: null }
+  return { amountRaw: units, amountUsdc: Number(units) / 1_000_000 }
 }
 
 function extractFirstAccept(parsed: unknown): DecodedX402Challenge | null {
@@ -210,7 +200,7 @@ function extractFirstAccept(parsed: unknown): DecodedX402Challenge | null {
   const first = accepts[0]
   if (!first || typeof first !== "object") return null
   const a = first as Record<string, unknown>
-  const amt = normalizeAtomicUsdc(a.maxAmountRequired ?? a.amount ?? a.price)
+  const amt = normalizeAtomicUsdc(a.maxAmountRequired ?? a.amount)
   return {
     scheme: typeof a.scheme === "string" ? a.scheme : null,
     network: typeof a.network === "string" ? a.network : null,

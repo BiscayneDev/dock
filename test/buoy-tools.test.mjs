@@ -162,7 +162,7 @@ test("buildWorkerTools exposes buoy_discover in all modes when buoyEnabled, and 
         { status: 200, headers: { "content-type": "application/json" } },
       )
     }
-    if (url === "https://openshipyard.xyz/api/v1/listings/nansen-ai-nansen-api") {
+    if (url === "https://openshipyard.xyz/api/v1/registry/nansen-ai-nansen-api") {
       return new Response(
         JSON.stringify({
           success: true,

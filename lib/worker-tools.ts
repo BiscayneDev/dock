@@ -30,7 +30,6 @@ import {
 } from "./chief-chat-tools-pure.ts"
 import {
   DEFAULT_BUOY_CATALOG_ORIGIN,
-  decodeX402Challenge,
   evaluateBuoyCallBudget,
   filterAndRankBuoyCatalog,
   normalizeBuoySlug,
@@ -38,6 +37,7 @@ import {
   resolveBuoyTargetUrl,
   type BuoyRegistryEntry,
 } from "./buoy-tools-pure.ts"
+import { inspectPaymentQuote } from "./payment-egress-pure.ts"
 import { buoyConfigured, discoverServices } from "./buoy.ts"
 import {
   buildMoonPayCommercePaylink,
@@ -1124,6 +1124,32 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         : 25
     let remainingBuoyCents = initialBudgetCents
 
+    async function buoyListing(slug: string) {
+      const target = validatePublicFetchUrl(`${catalogOrigin}/api/v1/registry/${encodeURIComponent(slug)}`)
+      if (!target.ok) return null
+      const res = await fetchFn(target.url, {
+        method: "GET",
+        redirect: "manual",
+        headers: { Accept: "application/json", "User-Agent": WORKER_USER_AGENT },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      })
+      if (!res.ok) return null
+      const { data } = JSON.parse(await readResponseBounded(res)) as {
+        data?: BuoyRegistryEntry & {
+          proxy_enabled?: boolean
+          proxy_slug?: string | null
+          cost_per_call?: number | null
+          default_price_usdc?: number | null
+          free_tier_calls?: number | null
+          endpoints?: Array<{ method?: string; path?: string; summary?: string | null; description?: string | null }>
+        }
+      }
+      if (data?.slug !== slug) return null
+      const price = data.cost_per_call ?? data.cost?.per_call ?? data.default_price_usdc ?? 0
+      if (!Number.isFinite(price) || price < 0) return null
+      return { ...data, price }
+    }
+
     candidates.buoy_discover = tool({
       description:
         "Discover x402-payable APIs and endpoint schemas in the OpenShipyard Buoy catalog (e.g. Nansen, Arkham, AgentMail, company/people intelligence). Pass query to search the 21+ APIs, or pass slug to inspect one API's exact endpoints and USDC prices.",
@@ -1142,38 +1168,10 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         }
         const cleanSlug = normalizeBuoySlug(slug)
         if (cleanSlug) {
-          const listingUrl = `${catalogOrigin}/api/v1/listings/${encodeURIComponent(cleanSlug)}`
-          const urlCheck = validatePublicFetchUrl(listingUrl)
-          if (!urlCheck.ok) return { ok: false, error: urlCheck.reason }
           try {
-            const res = await fetchFn(urlCheck.url, {
-              method: "GET",
-              headers: { Accept: "application/json", "User-Agent": WORKER_USER_AGENT },
-              signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-            })
-            if (!res.ok) return { ok: false, error: `listing_http_${res.status}` }
-            const parsed = (await res.json()) as {
-              success?: boolean
-              data?: {
-                slug?: string
-                name?: string
-                description?: string
-                base_url?: string
-                proxy_enabled?: boolean
-                cost_per_call?: number | null
-                default_price_usdc?: number | null
-                free_tier_calls?: number | null
-                endpoints?: Array<{
-                  method?: string
-                  path?: string
-                  summary?: string | null
-                  description?: string | null
-                }>
-              }
-            }
-            const d = parsed.data
-            if (!d?.slug) return { ok: false, error: "listing_not_found" }
-            const fallbackPrice = d.cost_per_call ?? d.default_price_usdc ?? 0
+            const d = await buoyListing(cleanSlug)
+            if (!d) return { ok: false, error: "listing_not_found" }
+            const fallbackPrice = d.price
             return {
               ok: true,
               listing: {
@@ -1183,12 +1181,12 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
                 baseUrl: d.base_url ?? "",
                 proxyEnabled: Boolean(d.proxy_enabled),
                 defaultPriceUsdc: fallbackPrice,
-                freeTierCalls: d.free_tier_calls ?? null,
+                freeTierCalls: d.free_tier_calls ?? d.cost?.free_tier_calls ?? null,
                 endpoints: (d.endpoints ?? []).slice(0, 20).map((ep) => ({
                   method: ep.method ?? "GET",
                   path: ep.path ?? "/",
                   summary: ep.summary ?? "",
-                  priceUsdc: parseEndpointPriceUsdc(ep.description, fallbackPrice),
+                  priceUsdc: parseEndpointPriceUsdc(ep.description ?? ep.summary, fallbackPrice),
                   details: (ep.description ?? "").slice(0, 180),
                 })),
               },
@@ -1235,7 +1233,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
 
     candidates.buoy_call = tool({
       description:
-        "Invoke or probe an endpoint from a verified Buoy x402 API listing within this specialist's approved brief budget. Returns live 200 data (free tier / test mode / public) or decodes the verified live 402 x402 USDC challenge.",
+        "Invoke or probe an endpoint from a verified Buoy x402 API listing within this specialist's approved brief budget. Returns free results or an unverified MPP or x402 price for owner review. Never pays or retries a charge.",
       inputSchema: jsonSchema<{
         slug: string
         method?: "GET" | "POST"
@@ -1268,33 +1266,11 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         const cleanSlug = normalizeBuoySlug(slug)
         if (!cleanSlug) return { ok: false, error: "invalid_slug" }
 
-        const listingCheck = validatePublicFetchUrl(
-          `${catalogOrigin}/api/v1/listings/${encodeURIComponent(cleanSlug)}`,
-        )
-        if (!listingCheck.ok) return { ok: false, error: listingCheck.reason }
-
         try {
-          const listingRes = await fetchFn(listingCheck.url, {
-            method: "GET",
-            headers: { Accept: "application/json", "User-Agent": WORKER_USER_AGENT },
-            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-          })
-          if (!listingRes.ok) {
-            return { ok: false, error: `listing_lookup_${listingRes.status}` }
-          }
-          const listingJson = (await listingRes.json()) as {
-            data?: {
-              slug?: string
-              name?: string
-              base_url?: string
-              proxy_enabled?: boolean
-              cost_per_call?: number | null
-              default_price_usdc?: number | null
-              endpoints?: Array<{ method?: string; path?: string; description?: string | null }>
-            }
-          }
-          const listing = listingJson.data
-          if (!listing?.base_url) return { ok: false, error: "listing_missing_base_url" }
+          const listing = await buoyListing(cleanSlug)
+          if (!listing?.base_url) return { ok: false, error: "listing_not_found" }
+          const targetSlug = listing.proxy_enabled ? normalizeBuoySlug(listing.proxy_slug) : cleanSlug
+          if (!targetSlug) return { ok: false, error: "proxy_unavailable" }
 
           const upperMethod = method === "POST" ? "POST" : "GET"
           const matchedEp = (listing.endpoints ?? []).find(
@@ -1302,9 +1278,10 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
               (ep.method ?? "GET").toUpperCase() === upperMethod &&
               ep.path === path.trim(),
           )
+          if (!matchedEp) return { ok: false, error: "unlisted_endpoint" }
           const priceUsdc = parseEndpointPriceUsdc(
-            matchedEp?.description,
-            listing.cost_per_call ?? listing.default_price_usdc ?? 0,
+            matchedEp.description ?? matchedEp.summary,
+            listing.price,
           )
 
           const budgetCheck = evaluateBuoyCallBudget({
@@ -1325,7 +1302,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
 
           const target = resolveBuoyTargetUrl({
             catalogOrigin,
-            slug: cleanSlug,
+            slug: targetSlug,
             baseUrl: listing.base_url,
             proxyEnabled: Boolean(listing.proxy_enabled),
             path,
@@ -1340,8 +1317,6 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
             Accept: "application/json, text/plain;q=0.9, */*;q=0.5",
             "User-Agent": WORKER_USER_AGENT,
           }
-          const payerAddress = (process.env.BUOY_PAYER_ADDRESS ?? "").trim()
-          if (payerAddress) headers["X-Payer-Address"] = payerAddress
           let reqBody: string | undefined
           if (upperMethod === "POST" && body && typeof body === "object") {
             headers["Content-Type"] = "application/json"
@@ -1358,20 +1333,21 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
           const rawText = await readResponseBounded(callRes, MAX_FETCH_BYTES)
 
           if (callRes.status === 402) {
-            const challenge = decodeX402Challenge({
-              paymentRequiredHeader: callRes.headers.get("payment-required"),
-              bodyText: rawText,
+            const challenge = inspectPaymentQuote({
+              headers: callRes.headers, bodyText: rawText, url: ssrf.url, requestBody: reqBody,
             })
+            if (!challenge) return { ok: false, status: 402, error: "unsupported_payment_challenge" }
+            const overBudget = Number(challenge.amountRaw) > remainingBuoyCents * 10_000
             return {
-              ok: true,
+              ok: !overBudget,
               status: 402,
               paymentRequired: true,
+              approvalRequired: true,
               slug: cleanSlug,
-              listing: listing.name ?? cleanSlug,
-              endpoint: `${upperMethod} ${path}`,
               listedPriceUsdc: priceUsdc,
               challenge,
-              note: "Live x402 endpoint verified. Connect a PayBox x402 signer or approve a Buoy SHIPusd quote to settle paid calls.",
+              ...(overBudget ? { error: "quote_exceeds_budget" } : {}),
+              note: "Unverified quote. Owner approval required. No payment sent.",
             }
           }
 
@@ -1382,7 +1358,6 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
               slug: cleanSlug,
               endpoint: `${upperMethod} ${path}`,
               error: `endpoint_http_${callRes.status}`,
-              preview: rawText.slice(0, 300),
             }
           }
 
@@ -1402,8 +1377,8 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
             testMode,
             data: htmlToReadableText(rawText, MAX_READABLE_CHARS),
           }
-        } catch (err) {
-          return { ok: false, error: err instanceof Error ? err.message : "buoy_call_failed" }
+        } catch {
+          return { ok: false, error: "buoy_call_failed" }
         }
       },
     })
