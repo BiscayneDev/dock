@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { useChat, type UIMessage } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { Copy, Check, RotateCcw, ChevronRight } from "lucide-react"
@@ -88,7 +88,35 @@ function RunTrace({ conversationId, runId }: { conversationId: string; runId: st
   )
 }
 
+// Composer edits and unrelated stream updates must not reparse completed answers.
+const AnswerBody = memo(function AnswerBody({ visible, onRefine }: {
+  visible: string
+  onRefine?: (draft: string) => void
+}) {
+  const { cleanedMarkdown: prose, previews } = extractHtmlPreviewsFromMarkdown(visible)
+  return (
+    <>
+      {prose && (
+        <p className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]" style={{ color: "var(--ink)" }}>
+          {prose}
+        </p>
+      )}
+      {previews.map((preview) => (
+        <InlineHtmlPreview
+          key={preview.id}
+          id={preview.id}
+          title={preview.title}
+          html={preview.html}
+          onRefine={onRefine}
+          externalEmbedUrl={preview.dinghyPageUrl ?? null}
+        />
+      ))}
+    </>
+  )
+})
+
 function AnswerMessage({
+  onRefine,
   text,
   agent,
   isLast,
@@ -101,6 +129,7 @@ function AnswerMessage({
   onSettled,
   onMakeTask,
 }: {
+  onRefine?: (draft: string) => void
   text: string
   agent: AgentDef
   isLast: boolean
@@ -115,7 +144,6 @@ function AnswerMessage({
 }) {
   const [copied, setCopied] = useState(false)
   const visible = stripBriefBlocks(text)
-  const { cleanedMarkdown: prose, previews } = extractHtmlPreviewsFromMarkdown(visible)
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -139,27 +167,14 @@ function AnswerMessage({
                 : toolName === "inspect_workspace"
                   ? "inspected workspace"
                   : toolName === "stage_swarm_brief"
-                    ? "staged 4-agent swarm"
+                    ? "team proposal"
                     : toolName === "render_html_preview"
                       ? "rendered html preview"
                       : toolName}
             </span>
           ))}
       </div>
-      {prose && (
-        <p className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]" style={{ color: "var(--ink)" }}>
-          {prose}
-        </p>
-      )}
-      {previews.map((preview) => (
-        <InlineHtmlPreview
-          key={preview.id}
-          id={preview.id}
-          title={preview.title}
-          html={preview.html}
-          externalEmbedUrl={preview.dinghyPageUrl ?? null}
-        />
-      ))}
+      <AnswerBody visible={visible} onRefine={onRefine} />
       {briefIds?.map((id) => (
         <BriefCard key={id} briefId={id} onSettled={onSettled} />
       ))}
@@ -236,6 +251,11 @@ export function ChatThread({
   projectEditable?: boolean
 }) {
   const [input, setInput] = useState("")
+  const composer = useRef<HTMLDivElement>(null)
+  const refine = useCallback((draft: string) => {
+    setInput(current => current ? `${current}\n\n${draft}` : draft)
+    composer.current?.querySelector("textarea")?.focus()
+  }, [])
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [attachError, setAttachError] = useState<string | null>(null)
   // Effective model: null = Auto (no `model` field is sent).
@@ -399,6 +419,7 @@ export function ChatThread({
                   onRefresh().catch(() => null)
                 }}
                 onMakeTask={makeTask}
+                onRefine={busy ? undefined : refine}
               />
             )
           })}
@@ -417,7 +438,7 @@ export function ChatThread({
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-[680px] px-6 pb-5 pt-2">
+      <div ref={composer} className="mx-auto w-full max-w-[680px] px-6 pb-5 pt-2">
         {attachError && (
           <p className="mb-2 text-[12px]" style={{ color: "#f59e0b" }}>
             {attachError}

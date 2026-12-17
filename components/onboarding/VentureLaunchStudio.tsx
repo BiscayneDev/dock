@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useChat, type UIMessage } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
+import { saveExploreDraft } from "@/lib/explore-draft"
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
 import { stripBriefBlocks } from "@/lib/briefs"
 import { getText } from "@/components/assistant/shared"
@@ -37,8 +38,19 @@ export function VentureLaunchStudio({ workspaceId, chiefName }: VentureLaunchStu
   const [error, setError] = useState<string | null>(null)
   const [session, setSession] = useState<ActiveSession | null>(null)
 
-  async function handleStart(e?: FormEvent) {
+  function handleExplore(e?: FormEvent) {
     e?.preventDefault()
+    if (architecting) return
+    const url = saveExploreDraft(workspaceId, pitch)
+    if (!url) {
+      setError("Couldn’t open a draft in this tab. Your idea is still here. Check browser storage and try again.")
+      return
+    }
+    setError(null)
+    router.push(url)
+  }
+
+  async function handleStart() {
     const clean = pitch.trim()
     if (clean.length < 12 || architecting) return
     setError(null)
@@ -132,7 +144,7 @@ export function VentureLaunchStudio({ workspaceId, chiefName }: VentureLaunchStu
               Dock
             </Link>
             <span className="font-mono text-[11px]" style={{ color: "#6b6b73" }}>
-              / New venture
+              / New idea
             </span>
           </div>
           <Link
@@ -151,24 +163,23 @@ export function VentureLaunchStudio({ workspaceId, chiefName }: VentureLaunchStu
               className="font-mono text-[11px] uppercase tracking-[0.06em]"
               style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
             >
-              Launch with {displayChief}
+              Start with {displayChief}
             </p>
             <h1
               className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.025em] sm:text-[32px]"
               style={{ color: "var(--dock-ink, #ededef)" }}
             >
-              What company are we building?
+              What are you curious about?
             </h1>
             <p
               className="mt-2.5 text-[14px] leading-relaxed"
               style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
             >
-              Drop the raw idea — who hurts today, what they pay, and how you want to win.{" "}
-              {displayChief} will turn it into a concrete plan, pressure-test the wedge with you,
-              and stage your first 4-agent swarm ($0 draft).
+              Try a few words, a question, or nothing at all. Explore opens a draft you can
+              edit before sending. It won’t create a project or start any work.
             </p>
 
-            <form onSubmit={(e) => void handleStart(e)} className="mt-6 flex flex-col gap-3">
+            <form onSubmit={handleExplore} className="mt-6 flex flex-col gap-3">
               <textarea
                 autoFocus
                 rows={7}
@@ -177,13 +188,15 @@ export function VentureLaunchStudio({ workspaceId, chiefName }: VentureLaunchStu
                 disabled={architecting}
                 onChange={(e) => setPitch(e.target.value)}
                 onKeyDown={(e) => {
+                  // Keep plain Enter local to the textarea, not the onboarding wizard.
+                  if (e.key === "Enter") e.stopPropagation()
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
                     e.preventDefault()
-                    void handleStart()
+                    handleExplore()
                   }
                 }}
-                placeholder="Example: AI-native law firm for crypto startups. Founders spend $10k–$50k and wait weeks for legal opinions to onboard with payment/banking providers, even though they use the same 10+ providers and just need country guidance + a cleared-to-operate opinion..."
-                aria-label="Describe your business idea"
+                placeholder="Could we make a drum machine that plays the rhythm of my typing?"
+                aria-label="Describe your idea"
                 className="w-full resize-y rounded-[10px] border p-4 text-[14px] leading-relaxed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
                 style={{
                   backgroundColor: "var(--dock-panel, #0e0e10)",
@@ -207,13 +220,22 @@ export function VentureLaunchStudio({ workspaceId, chiefName }: VentureLaunchStu
                     {pitch.length}/{MAX_PITCH_CHARS}
                   </span>
                 </div>
-
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="submit"
-                  disabled={architecting || pitch.trim().length < 12}
+                  disabled={architecting}
                   className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
                 >
-                  {architecting ? "Building your launch plan…" : `Start with ${displayChief} →`}
+                  Explore with {displayChief} →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleStart()}
+                  disabled={architecting || pitch.trim().length < 12}
+                  className="rounded-lg border border-white/20 px-4 py-2 text-[14px] hover:bg-white/5 disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+                >
+                  {architecting ? "Building your launch plan…" : "Launch venture"}
                 </button>
               </div>
 
@@ -238,10 +260,10 @@ export function VentureLaunchStudio({ workspaceId, chiefName }: VentureLaunchStu
                 className="font-mono text-[11px] uppercase tracking-[0.06em]"
                 style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
               >
-                Live venture blueprint
+                Venture blueprint
               </span>
               <span className="font-mono text-[11px]" style={{ color: "#6b6b73" }}>
-                {architecting ? "Synthesizing…" : "Waiting for your pitch"}
+                {architecting ? "Synthesizing…" : "Optional"}
               </span>
             </div>
 
@@ -249,8 +271,8 @@ export function VentureLaunchStudio({ workspaceId, chiefName }: VentureLaunchStu
               className="mt-3 text-[13.5px] leading-relaxed"
               style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
             >
-              As soon as you drop your idea, Dock structures it here and updates it live as you
-              talk with {displayChief}:
+              Ready to build a business? Write a pitch (at least 12 characters) and choose
+              Launch venture to create a project and have {displayChief} draft a plan:
             </p>
 
             <dl

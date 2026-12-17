@@ -38,7 +38,7 @@ import { recordTurn } from "@/lib/memory"
 import { buildProtocolPrompt, MAKE_TASK_INSTRUCTION, parseBriefBlocks, parseMention, pickChief } from "@/lib/briefs"
 import { createBriefs, loadRoster, maxBriefBudgetCents } from "@/lib/briefs-store"
 import { buildChiefExecutiveTools } from "@/lib/chief-chat-tools"
-import { CHIEF_EXECUTIVE_TOOLS_PROMPT } from "@/lib/chief-chat-tools-pure"
+import { CHIEF_EXECUTIVE_TOOLS_PROMPT, parseChiefBriefs } from "@/lib/chief-chat-tools-pure"
 
 const HISTORY_TURNS = 20
 const HISTORY_CHARS = 12000
@@ -300,6 +300,11 @@ export async function POST(request: Request) {
           chiefToolBundle ? CHIEF_EXECUTIVE_TOOLS_PROMPT : null,
           projectId ? buildProtocolPrompt(roster) : null,
           projectId && makeTask ? MAKE_TASK_INSTRUCTION : null,
+          projectId && chiefToolBundle
+            ? makeTask
+              ? "For this task use only one brief block, not the staging tool. Choose the smallest suitable non-Chief team."
+              : "For explicit delegation use stage_swarm_brief instead of a brief block. Never use both."
+            : null,
         ].filter(Boolean)
         const system = systemParts.length > 0 ? systemParts.join("\n\n") : null
 
@@ -332,6 +337,13 @@ export async function POST(request: Request) {
             telemetry = null
           }
 
+          if (!reply.trim() && chiefToolBundle?.usedTools.includes("stage_swarm_brief")) {
+            reply = chiefToolBundle.stagedBriefIds.length > 0
+              ? "Proposed brief staged for review. No work starts or money is spent until you approve."
+              : "I couldn't confirm a proposed brief. Check Work before trying again."
+            writer.write({ type: "text-delta", id: textId, delta: reply })
+          }
+
           // AI SDK v6 safeguard: if Chief spent its steps executing tools without a final prose step,
           // or if an upstream stream attempt closed empty, synthesize/recover via a plain generateText turn.
           if (!reply.trim() && resolvedModel) {
@@ -355,12 +367,6 @@ export async function POST(request: Request) {
               }
             } catch (fallbackErr) {
               upstreamStreamError = upstreamStreamError ?? fallbackErr
-            }
-
-            if (!reply.trim() && chiefToolBundle && chiefToolBundle.stagedBriefIds.length > 0) {
-              reply =
-                "Staged a $0.00 proposed 4-specialist Swarm Brief below. Review the assignments and approve inline or open Work to stream all four specialists live."
-              writer.write({ type: "text-delta", id: textId, delta: reply })
             }
           }
 
@@ -386,13 +392,15 @@ export async function POST(request: Request) {
           let storedText = reply
           let fencedBriefIds: string[] = []
           if (projectId) {
-            const parsed = parseBriefBlocks(reply, maxBriefBudgetCents())
+            const parsed = chiefToolBundle
+              ? parseChiefBriefs(reply, roster, chiefAgent, maxBriefBudgetCents(), chiefToolBundle.usedTools)
+              : parseBriefBlocks(reply, maxBriefBudgetCents())
             storedText = parsed.text
             if (parsed.proposals.length > 0) {
               const known = new Set(roster.map((a) => a.key))
               const chief = pickChief(roster)?.key ?? agent
               const resolve = (key: string | null) => (key && known.has(key) ? key : chief)
-              const proposals = parsed.proposals.map((p) => ({
+              const proposals = chiefToolBundle ? parsed.proposals : parsed.proposals.map((p) => ({
                 ...p,
                 agentKey: resolve(p.agentKey),
                 assignments: p.assignments.map((a) => ({ ...a, agentKey: resolve(a.agentKey) })),
@@ -402,6 +410,7 @@ export async function POST(request: Request) {
                 { workspaceId: ctx.workspaceId, ownerId: ctx.userId },
                 { projectId, conversationId, proposals, defaultAgentKey: chief },
               ).catch((error) => {
+                if (chiefToolBundle) storedText = "I couldn't confirm the proposal. Check Work before trying again."
                 console.error("[briefs] could not store proposals", error)
                 return []
               })

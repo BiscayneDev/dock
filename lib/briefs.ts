@@ -311,7 +311,7 @@ export function buildProtocolPrompt(roster: Array<{ key: string; displayName: st
     ? roster.map((a) => `- "${a.key}": ${a.displayName}`).join("\n")
     : "- (no roster agents yet; leave agent out and the chief will do it)"
   return `
-You work inside a project's central thread. Chat, questions and discussion happen here freely.
+You work inside a project's central thread. For brainstorming and casual questions, respond naturally and emit no task block.
 Real tasks (building, writing, researching, sending, publishing, changing anything, spending money) are
 delegated to subagents, and they never start from chat. When the owner asks for a task, reply in one or two
 sentences and then append exactly one fenced block tagged brief, containing JSON and nothing else. The block
@@ -326,6 +326,7 @@ Rules:
 - "assignments" has one entry per subagent that does part of the task (1 to 4). Each prompt must stand on its
   own: the goal, the facts and decisions from this thread that matter to that agent, what to produce, what done
   looks like, and what to leave alone. A subagent cannot see this thread.
+- If a tool already staged this request, do not append a duplicate brief.
 - Your job is to distill the owner's request into a task that the roster can carry out. Choose the agents,
   split the work, and name skills where a subagent should use one.
 - Deliverables are concrete and checkable. Keep budget_cents as small as the job allows.

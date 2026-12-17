@@ -6,6 +6,7 @@
  * `proposed` ($0 spent, 0 runs created until owner approval).
  */
 
+import { detectRiskFlags } from "./briefs.ts"
 import { planSwarm } from "./swarm-plan.ts"
 
 export const LAUNCH_SPECIALIST_KEYS = ["scout", "builder", "deal-flow", "baron"] as const
@@ -364,5 +365,68 @@ export function composeLaunchSwarmBrief(input: LaunchSwarmInput): LaunchSwarmPro
     agentKey: assignments[0].agentKey,
     assignments,
     riskFlags: [],
+  }
+}
+
+export interface ScopedJob {
+  agentKey: string
+  prompt: string
+}
+
+export interface ScopedSwarmInput {
+  goal: string
+  context?: string
+  assignments: ScopedJob[]
+  roster: LaunchRosterEntry[]
+  chiefKey: string
+  budgetCents: number
+  maxBudgetCents: number
+}
+
+export function validScopedTeam(
+  assignments: Array<{ agentKey: string | null; prompt: string }>,
+  roster: LaunchRosterEntry[],
+  chiefKey: string,
+  budgetCents: number,
+  maxBudgetCents: number,
+): boolean {
+  if (!Array.isArray(assignments) || assignments.length < 1 || assignments.length > 4 || !Array.isArray(roster)) return false
+  // Approval divides the total into equal shares with a one-cent floor per run.
+  if (!Number.isSafeInteger(maxBudgetCents) || !Number.isSafeInteger(budgetCents) ||
+      budgetCents < assignments.length || budgetCents > maxBudgetCents) return false
+  const seen = new Set<string>()
+  for (const job of assignments) {
+    const key = job?.agentKey
+    if (typeof key !== "string" || !/^[a-z0-9_-]{1,64}$/.test(key) || key === chiefKey || seen.has(key)) return false
+    const matches = roster.filter(r => r?.key === key)
+    if (matches.length !== 1 || matches[0].isChief) return false
+    if (typeof job.prompt !== "string" || !job.prompt.trim() || job.prompt.length > LAUNCH_PROMPT_MAX) return false
+    seen.add(key)
+  }
+  return true
+}
+
+/** Workers see their assignment, not the conversation or the shared brief. */
+export function composeScopedSwarmBrief(input: ScopedSwarmInput): LaunchSwarmProposal | null {
+  if (!input || typeof input.goal !== "string" || (input.context !== undefined && typeof input.context !== "string")) return null
+  const goal = input.goal.trim()
+  const context = input.context?.trim() ?? ""
+  if (!goal || goal.length > LAUNCH_GOAL_MAX || context.length > LAUNCH_CONTEXT_MAX) return null
+  if (!validScopedTeam(input.assignments, input.roster, input.chiefKey, input.budgetCents, input.maxBudgetCents)) return null
+  const assignments = input.assignments.map(({ agentKey, prompt }, index) => ({
+    agentKey,
+    id: `s${index + 1}`,
+    skills: [],
+    prompt: [`Goal: ${goal}`, context && `Context: ${context}`, `Task: ${prompt.trim()}`].filter(Boolean).join("\n"),
+  }))
+  if (assignments.some(a => a.prompt.length > LAUNCH_PROMPT_MAX)) return null
+  return {
+    goal,
+    context,
+    budgetCents: input.budgetCents,
+    agentKey: assignments[0].agentKey,
+    assignments,
+    deliverables: input.assignments.map(a => a.prompt.trim().slice(0, LAUNCH_DELIVERABLE_MAX)),
+    riskFlags: detectRiskFlags(assignments.map(a => a.prompt).join("\n")),
   }
 }

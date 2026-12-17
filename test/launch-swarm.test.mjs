@@ -1,6 +1,7 @@
 // Launch Swarm Brief composer (pure, zero runtime imports).
 // Run: node --test test/launch-swarm.test.mjs
 import { test } from "node:test"
+import * as swarm from "../lib/launch-swarm.ts"
 import assert from "node:assert/strict"
 import {
   DEFAULT_SPECIALIST_ROLE_MAP,
@@ -171,4 +172,40 @@ test("composeLaunchSwarmBrief: enforces strict <1200 context and <=1500 prompt c
   for (const a of brief.assignments) {
     assert.ok(a.prompt.length <= 1500, `${a.agentKey} prompt was ${a.prompt.length} chars`)
   }
+})
+
+const toy = {
+  goal: "Make a music toy",
+  context: "Offline only",
+  roster: [{ key: "builder", displayName: "Builder" }],
+  chiefKey: "captain",
+  assignments: [{ agentKey: "builder", prompt: "Deliver a playable HTML drum pad with keyboard controls." }],
+  budgetCents: 1,
+  maxBudgetCents: 20,
+}
+
+test("scoped toy proposal carries the goal and constraints to just one builder within one cent", () => {
+  const p = swarm.composeScopedSwarmBrief(toy)
+  assert.equal(p.budgetCents, 1)
+  assert.equal(p.agentKey, "builder")
+  assert.deepEqual(p.assignments.map(a => a.agentKey), ["builder"])
+  for (const text of [toy.goal, toy.context, toy.assignments[0].prompt]) assert.ok(p.assignments[0].prompt.includes(text))
+  assert.doesNotMatch(JSON.stringify(p), /launch|pricing|customer|acquisition|payment/i)
+  assert.deepEqual(p.deliverables, [toy.assignments[0].prompt])
+})
+
+test("scoped teams reject invalid keys, jobs, limits and insufficient shares without substitution", () => {
+  const keys = ["builder", "sound", "editor", "scout", "extra"]
+  const roster = [...keys, "captain", "other"].map(key => ({ key, displayName: key, isChief: key === "other" }))
+  const jobs = keys.map(agentKey => ({ agentKey, prompt: `Produce ${agentKey} notes.` }))
+  const valid = { ...toy, budgetCents: 4, roster, assignments: jobs.slice(0, 4) }
+  assert.deepEqual(swarm.composeScopedSwarmBrief(valid).assignments.map(a => a.agentKey), keys.slice(0, 4))
+  for (const overrides of [
+    { goal: " " }, { goal: "g".repeat(281) }, { roster: [] }, { context: 2 }, { maxBudgetCents: 3 },
+    ...[0, 3, -1, 4.1, NaN, Infinity, 21, "4"].map(budgetCents => ({ budgetCents })),
+    ...[[], jobs, null, [null], [jobs[0], jobs[0]], [jobs[0], { ...jobs[1], agentKey: "missing" }],
+      ...["other", "captain", "unknown", ""].map(agentKey => [{ ...jobs[0], agentKey }]),
+      ...[null, "  ", "x".repeat(1500)].map(prompt => [{ ...jobs[0], prompt }]),
+    ].map(assignments => ({ assignments })),
+  ]) assert.equal(swarm.composeScopedSwarmBrief({ ...valid, ...overrides }), null, JSON.stringify(overrides))
 })
