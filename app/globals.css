@@ -638,3 +638,47 @@ input::placeholder {
 @media (prefers-reduced-motion: reduce) { .dock-entry *, .dock-rail * { animation: none !important; transition: none !important; } }
 
 .dock-workspace { background: var(--dock-canvas); --surface-0: var(--dock-canvas); --surface-1: var(--dock-panel); --ink: var(--dock-ink); --ink-2: var(--dock-ink-2); --line: var(--dock-line); --line-strong: var(--dock-line-2); }
+
+/* Scoped to the native connection sheet so other settings keep their layout. */
+html:has(dialog.dock-connect[open]) { overflow: hidden; }
+dialog.dock-connect {
+  margin: auto;
+  width: min(30rem, calc(100vw - 2rem));
+  max-height: 90dvh;
+  padding: clamp(20px, 5vw, 28px);
+  border-radius: 20px;
+  color: var(--dock-ink);
+  background: var(--dock-panel);
+  border: 1px solid var(--dock-line-2);
+  box-shadow: 0 22px 90px #0009;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.dock-connect::backdrop { background: #030306a8; backdrop-filter: blur(6px); }
+.dock-connect :is(button, a, input, select):focus-visible { outline: 2px solid var(--dock-ready); outline-offset: 2px; }
+.dock-connect :is(input, select, dd) { min-width: 0; max-width: 100%; }
+.dock-connect [role="status"], .dock-connect [role="alert"] { margin-top: 12px; color: var(--dock-ready); font-size: 13px; }
+.dock-connect [role="alert"] { color: #fca5a5; }
+.dock-continue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  border-radius: 10px;
+  background: var(--dock-ink);
+  color: var(--dock-canvas);
+  font-size: 14px;
+  font-weight: 550;
+}
+.dock-continue:hover { opacity: .9; }
+@media (max-width: 540px) {
+  dialog.dock-connect { margin: auto auto 0; width: 100%; max-width: none; border-radius: 20px 20px 0 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .dock-connect :is(button, a) { min-height: 44px; }
+  .dock-connect :is(input, select) { font-size: 16px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dock-connect[open] { animation: dock-connect-in 180ms ease-out; }
+  @keyframes dock-connect-in { from { opacity: 0; transform: translateY(10px); } }
+}

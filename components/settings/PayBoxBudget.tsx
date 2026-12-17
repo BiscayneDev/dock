@@ -13,13 +13,17 @@ const endpoint = "/api/paybox/budget"
 const control = "mt-1 block min-h-10 w-full rounded-lg border border-[var(--dock-line-2)] bg-[var(--dock-panel)] px-2 text-sm text-[var(--dock-ink)]"
 const action = "min-h-10 rounded-lg border border-[var(--dock-line-2)] px-3 font-medium text-[var(--dock-ink)] hover:bg-[var(--dock-selection)] disabled:opacity-50"
 
-export default function PayBoxBudget({ mainnetWallet }: { mainnetWallet?: string | null }) {
+export default function PayBoxBudget({ mainnetWallet, autonomous }: { autonomous?: boolean; mainnetWallet?: string | null }) {
   const [data, setData] = useState<Budget | null>(null)
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [calls, setCalls] = useState("10")
+  const agent = useRef<HTMLSelectElement>(null)
   const approval = useRef<HTMLInputElement>(null)
   const signingKey = useRef<HTMLInputElement>(null)
+
+  useEffect(() => { if (editing) agent.current?.focus() }, [editing])
 
   async function refresh(signal?: AbortSignal) {
     try {
@@ -67,6 +71,7 @@ export default function PayBoxBudget({ mainnetWallet }: { mainnetWallet?: string
         method: form ? "POST" : "DELETE", headers: { "Content-Type": "application/json" }, body,
       })
       if (!response.ok || (await response.json()).ok !== true) throw new Error()
+      setEditing(false)
       await refresh()
     } catch {
       setData(null)
@@ -90,7 +95,7 @@ export default function PayBoxBudget({ mainnetWallet }: { mainnetWallet?: string
         <button type="button" disabled={busy} onClick={() => { setBusy(true); setData(null); void refresh().finally(() => setBusy(false)) }} className="underline">Refresh limit</button>
       </div>
       {error && <p role="alert" className="text-red-400">{error}</p>}
-      {data && <p>For cloud tasks you start in Build mode. The agent sends its question to Shipyard Inference.</p>}
+      {data && <p>An agent can ask Shipyard Inference for feedback on cloud tasks you start in Build mode. Each request costs 0.001 USDC plus network fees.</p>}
       {grant ? (
         <div className="space-y-2" aria-live="polite">
           <p className="break-words text-sm text-[var(--dock-ink)]">
@@ -106,14 +111,18 @@ export default function PayBoxBudget({ mainnetWallet }: { mainnetWallet?: string
         </div>
       ) : data && (!connected ? (
         <p>Connect a mainnet wallet to set a request limit.</p>
+      ) : !autonomous ? (
+        <p>To allow automatic requests, reconnect with an autonomous wallet grant in PayBox.</p>
       ) : !data.agents.length ? (
         <p>Add an agent before approving requests.</p>
+      ) : !editing ? (
+        <button type="button" className="dock-continue" onClick={() => setEditing(true)}>Set a request limit</button>
       ) : (
         <form key={data.connectionId} autoComplete="off" onSubmit={event => { event.preventDefault(); void update(event.currentTarget) }}>
           <fieldset onChange={e => { if (approval.current && e.nativeEvent.target !== approval.current) approval.current.checked = false }} disabled={busy} className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr]">
+            <div className="grid gap-3 grid-cols-2 [&>label:first-child]:col-span-2 [&>label]:min-w-0">
               <label>Agent
-                <select required name="agentKey" defaultValue="" className={control}>
+                <select ref={agent} required name="agentKey" defaultValue="" className={control}>
                   <option value="" disabled>Choose an agent</option>
                   {data.agents.map(a => <option value={a.key} key={a.key}>{a.name} ({a.key})</option>)}
                 </select>
@@ -132,15 +141,16 @@ export default function PayBoxBudget({ mainnetWallet }: { mainnetWallet?: string
                 <input ref={signingKey} className={control} required type="password" autoComplete="off" pattern="pbxk1[.].+" placeholder="pbxk1.…" />
               </label>
             )}
-            <p>Each request costs 0.001 USDC plus a Solana fee of up to 5,000 lamports for one signature.</p>
+            <p>The Solana fee is capped at 5,000 lamports per request.</p>
             {valid && <p className="font-medium text-[var(--dock-ink)]">Maximum total · {(count / 1000).toFixed(3)} USDC + {(count * 0.000005).toFixed(6)} SOL</p>}
             <label className="flex items-center gap-2">
               <input ref={approval} required type="checkbox" />
               Allow this agent to pay automatically within these limits.
             </label>
-            <button className={action} disabled={!valid} type="submit">
+            <button className="dock-continue disabled:opacity-50" disabled={!valid} type="submit">
               Approve automatic payments
             </button>
+            <button type="button" className="w-full py-2" onClick={() => setEditing(false)}>Cancel</button>
           </fieldset>
         </form>
       ))}

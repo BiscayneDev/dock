@@ -1,5 +1,6 @@
 "use client"
 
+import ConnectionRow, { ContinueLink } from "./ConnectionRow"
 import { useCallback, useEffect, useState } from "react"
 
 interface GithubConnectionView {
@@ -36,16 +37,7 @@ export default function GitHubConnectCard() {
     }
   }, [])
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get("github") === "connected") {
-      setNotice("GitHub account connected for this workspace.")
-    } else if (params.get("github") === "error") {
-      const reason = params.get("reason")
-      setError(reason ? `Could not connect GitHub (${reason}).` : "Could not connect GitHub.")
-    }
-    void load()
-  }, [load])
+  useEffect(() => { void load() }, [load])
 
   async function saveConnection(e: React.FormEvent) {
     e.preventDefault()
@@ -121,65 +113,24 @@ export default function GitHubConnectCard() {
   }
 
   return (
-    <section className="space-y-4">
-      <div>
-        <h2 className="text-sm font-semibold" style={{ color: "var(--dock-ink, #f4f4f6)" }}>
-          GitHub repository access
-        </h2>
-        <p className="mt-0.5 text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-          Isolates code reads and approval-gated draft PRs to this workspace&apos;s own encrypted GitHub token (Contents + Pull requests).
-        </p>
-      </div>
-
-      <div
-        className="space-y-3 rounded-[10px] border p-4"
-        style={{
-          backgroundColor: "var(--dock-panel, #0e0e10)",
-          borderColor: "var(--dock-line, rgba(255,255,255,0.08))",
-        }}
-      >
-        {!status && !error && (
-          <p className="text-sm" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-            Loading…
-          </p>
-        )}
-
-        {status && status.source !== "workspace" && !showConnectForm && (
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-0.5">
-              <p className="text-sm" style={{ color: "var(--dock-ink, #f4f4f6)" }}>
-                {status.source === "instance_env"
-                  ? "Using instance environment GITHUB_TOKEN (owner fallback)."
-                  : "Not connected."}
-              </p>
-              <p className="text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-                Connect with GitHub OAuth in one click, or paste a fine-grained repository token.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href="/api/connect/github/start?returnTo=/settings"
-                className="inline-flex min-h-[36px] items-center rounded-[8px] border px-3.5 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] [@media(pointer:coarse)]:min-h-[44px]"
-                style={{
-                  borderColor: "var(--dock-line-2, rgba(255,255,255,0.14))",
-                  color: "var(--dock-ink, #f4f4f6)",
-                }}
-              >
-                Connect with GitHub
-              </a>
-              <button
-                type="button"
-                onClick={() => setShowConnectForm(true)}
-                disabled={busy}
-                className="inline-flex min-h-[36px] items-center rounded-[8px] px-3 py-1.5 text-xs [@media(pointer:coarse)]:min-h-[44px]"
-                style={{ color: "var(--dock-ink-2, #9b9ba4)" }}
-              >
-                Use token instead
-              </button>
-            </div>
-          </div>
-        )}
-
+    <ConnectionRow app="github" connected={status ? status.source === "workspace" : undefined} account={status?.githubLogin ? "@" + status.githubLogin : null}
+      error={error} notice={notice} reload={load} reset={() => {
+        setConfirmingDisconnect(false)
+        setShowConnectForm(false)
+        setTokenInput("")
+        setEditingRepo(false)
+        setRepoInput(status?.defaultRepo ?? "")
+        setNotice(null)
+        if (status) setError(null)
+      }}>
+      {status && status.source !== "workspace" && !showConnectForm && (
+        <div className="space-y-2">
+          {status.source === "instance_env" && <p className="text-xs">Currently using the instance owner’s account.</p>}
+          <ContinueLink href="/api/connect/github/start?returnTo=/settings">Continue with GitHub</ContinueLink>
+          <button type="button" onClick={() => setShowConnectForm(true)} disabled={busy}
+            className="w-full py-2 text-sm text-[var(--dock-ink-2)]">Use a token instead</button>
+        </div>
+      )}
         {showConnectForm && (
           <form onSubmit={saveConnection} className="space-y-3">
             <div>
@@ -260,7 +211,7 @@ export default function GitHubConnectCard() {
           </form>
         )}
 
-        {status?.source === "workspace" && !showConnectForm && (
+      {status?.source === "workspace" && !showConnectForm && (
           <div className="space-y-3">
             <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 text-sm">
               <dt style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>Account</dt>
@@ -386,18 +337,6 @@ export default function GitHubConnectCard() {
             </div>
           </div>
         )}
-
-        {notice && (
-          <p className="text-xs" style={{ color: "var(--dock-ink, #f4f4f6)" }}>
-            {notice}
-          </p>
-        )}
-        {error && (
-          <p className="text-xs" style={{ color: "#e8836b" }}>
-            {error}
-          </p>
-        )}
-      </div>
-    </section>
+    </ConnectionRow>
   )
 }

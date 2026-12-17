@@ -1,5 +1,6 @@
 "use client"
 
+import ConnectionRow from "./ConnectionRow"
 import { useCallback, useEffect, useState } from "react"
 
 // Settings: connect Dinghy (iMessage). Shows a one-time code to text to Dinghy, the connection status, and unlink.
@@ -86,19 +87,14 @@ export default function ConnectDinghyCard() {
   }
 
   return (
-    <section className="space-y-4">
-      <div>
-        <h2 className="text-sm font-semibold text-white">Connect Dinghy</h2>
-        <p className="text-xs text-zinc-500 mt-0.5">
-          Text your Chief of Staff from iMessage through Dinghy. Approvals for money actions come back to Dinghy for your
-          yes or no.
-        </p>
-      </div>
-
-      <div className="space-y-3 rounded-xl p-4" style={{ backgroundColor: "var(--dock-panel)", border: "1px solid var(--dock-line)" }}>
-        {status === null ? (
-          <p className="text-xs text-zinc-600">Loading...</p>
-        ) : status.connected ? (
+    <ConnectionRow app="dinghy" connected={status?.connected}
+      error={error} reload={load} reset={() => {
+        setConfirming(false)
+        setPairing(null)
+        setCopied(false)
+        if (status) setError(null)
+      }}>
+      {status?.connected && (
           <div className="flex flex-wrap items-center gap-3">
             <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: "#22c55e" }} aria-hidden />
             <p className="min-w-0 flex-1 text-sm text-zinc-200">
@@ -139,22 +135,12 @@ export default function ConnectDinghyCard() {
               </button>
             )}
           </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: "#62657a" }} aria-hidden />
-            <p className="min-w-0 flex-1 text-sm text-zinc-400">Not connected</p>
-            <button
-              type="button"
-              onClick={startPairing}
-              disabled={busy}
-              className="min-h-[36px] rounded-[8px] border px-3 py-1.5 text-[13px] font-medium transition-colors hover:bg-white/10 disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
-              style={{ backgroundColor: "var(--dock-selection)", borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
-            >
-              {busy ? "Starting..." : "Get a pairing code"}
-            </button>
-          </div>
-        )}
-
+      )}
+      {status && !status.connected && !pairing && (
+        <button type="button" onClick={startPairing} disabled={busy} className="dock-continue">
+          {busy ? "Starting…" : "Create pairing link"}
+        </button>
+      )}
         {pairing && !status?.connected && (
           <div className="space-y-3 rounded-md p-3" style={{ backgroundColor: "#0a0a0f", border: "1px solid var(--dock-line)" }}>
             <p className="text-xs text-zinc-400">
@@ -195,13 +181,6 @@ export default function ConnectDinghyCard() {
             </p>
           </div>
         )}
-
-        {error && (
-          <p role="alert" className="text-xs text-red-400">
-            {error}
-          </p>
-        )}
-      </div>
-    </section>
+    </ConnectionRow>
   )
 }

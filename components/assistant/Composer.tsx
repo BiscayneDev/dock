@@ -120,22 +120,14 @@ export function IntegrationPicker({ integrations }: { integrations: IntegrationS
                     {i.connected ? i.description ?? "Connected" : i.description ?? i.error ?? "Not connected"}
                   </p>
                 </div>
-                {i.connected ? (
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    title="Connected"
-                    style={{ background: "#22c55e" }}
-                  />
-                ) : i.connectUrl ? (
+                {(i.connected ? i.manageUrl : i.connectUrl) ? (
                   <a
-                    href={i.connectUrl}
-                    className="shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/10"
-                    style={{
-                      borderColor: "var(--line-strong)",
-                      color: "var(--ink)",
-                    }}
+                    href={i.connected ? i.manageUrl : i.connectUrl}
+                    aria-label={(i.connected ? "Manage " : "Connect ") + i.name}
+                    className="shrink-0 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors hover:bg-white/10"
+                    style={{ borderColor: "var(--line-strong)", color: i.connected ? "var(--dock-ready)" : "var(--ink)" }}
                   >
-                    Connect
+                    {i.connected ? "Manage" : "Connect"}
                   </a>
                 ) : (
                   <span
