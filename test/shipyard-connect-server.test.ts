@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import {
-  startShipyardConnect, finishShipyardConnect, routeKeyForWorkspace, disconnectShipyard, connectionView,
+  startShipyardConnect, finishShipyardConnect, routeKeyForWorkspace, resolveRuntimeShipyardKey, disconnectShipyard, connectionView,
 } from "../lib/shipyard-connect-server.ts";
 import { encryptSecret, pkceChallenge, decryptSecret } from "../lib/shipyard-connect.ts";
 
@@ -154,4 +154,28 @@ test("disconnect: revokes at the gateway with the key, then retires the local ke
   assert.equal(row.encrypted_key, "");
   assert.ok(row.revoked_at);
   assert.deepEqual(await connectionView(fakeAdmin({ connections: [row] }), WS), { connected: false });
+});
+
+test("workspace lookup failures and blank keys never select instance credentials", async () => {
+  const env = { ...ENV, SHIPYARD_ROUTE_KEY: "fixture-global" } as NodeJS.ProcessEnv;
+  const broken = {
+    select() { return this }, eq() { return this }, is() { return this },
+    async maybeSingle() { return { data: null, error: { message: "unavailable" } } },
+  };
+  const failed = { ...fakeAdmin(), from: () => broken } as unknown as ReturnType<typeof fakeAdmin>;
+  const blank = fakeAdmin({ connections: [{ workspace_id: WS, encrypted_key: encryptSecret("   ", ENC) }] });
+  for (const admin of [failed, blank]) {
+    assert.deepEqual(await routeKeyForWorkspace(admin, WS, env), { source: "error" });
+    assert.deepEqual(await resolveRuntimeShipyardKey(admin, { workspaceId: WS }, env), { source: "error" });
+  }
+});
+
+test("runtime fallback respects the configured owner and workspace precedence", async () => {
+  const env = { ...ENV, SHIPYARD_ROUTE_KEY: "instance", DOCK_OWNER_EMAIL: "owner@example.invalid" } as NodeJS.ProcessEnv;
+  const params = { workspaceId: WS };
+  assert.deepEqual(await resolveRuntimeShipyardKey(fakeAdmin(), params, env), { source: "none" });
+  const owner = { ...params, isOwnerHint: true };
+  assert.deepEqual(await resolveRuntimeShipyardKey(fakeAdmin(), owner, env), { source: "owner_env", key: "instance" });
+  const admin = fakeAdmin({ connections: [{ workspace_id: WS, encrypted_key: encryptSecret("local", ENC) }] });
+  assert.deepEqual(await resolveRuntimeShipyardKey(admin, owner, env), { source: "connection", key: "local" });
 });
