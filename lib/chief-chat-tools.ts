@@ -1,8 +1,8 @@
 import { jsonSchema, tool } from "ai"
 import type { AssistantContext } from "@/lib/assistant-store"
-import { createBriefs } from "@/lib/briefs-store"
+import { createBriefs, maxBriefBudgetCents } from "@/lib/briefs-store"
 import type { RosterEntry } from "@/lib/briefs"
-import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
+import { composeLaunchSwarmBrief, composeScopedSwarmBrief, validScopedTeam, type ScopedJob } from "@/lib/launch-swarm"
 import { supabaseKnowledgeRepo } from "@/lib/knowledge-store"
 import { adminClient } from "@/lib/tenancy"
 import {
@@ -16,7 +16,6 @@ import {
   stageCommerceProposalDecision,
 } from "@/lib/commerce-rail-server"
 import {
-  clampChiefSwarmBudgetCents,
   normalizeChiefSwarmGoal,
   rankKnowledgeDocsForQuery,
 } from "@/lib/chief-chat-tools-pure"
@@ -56,6 +55,7 @@ export function buildChiefExecutiveTools(input: {
   roster: RosterEntry[]
 }): ChiefExecutiveToolBundle {
   const stagedBriefIds: string[] = []
+  const maxBudgetCents = Math.min(200, maxBriefBudgetCents())
   const htmlPreviews: StagedHtmlPreview[] = []
   const usedTools: string[] = []
   const toolSpans: ChiefToolSpan[] = []
@@ -333,45 +333,51 @@ export function buildChiefExecutiveTools(input: {
 
     stage_swarm_brief: tool({
       description:
-        "Stage a $0.00 proposed 4-specialist Swarm Brief (Researcher, Builder, Growth, Operations) so the owner can approve & stream it live on Work or inline in chat. Never spends money until approved.",
-      inputSchema: jsonSchema<{ goal: string; context?: string; budgetCents?: number }>({
+        "Only on explicit delegation: propose the smallest suitable team for owner approval. Use one builder for a toy. Never add commercial work unless requested. Do not also emit a brief block.",
+      inputSchema: jsonSchema<{ goal: string; context?: string; assignments?: ScopedJob[]; budgetCents?: number }>({
         type: "object",
+        additionalProperties: false,
         properties: {
-          goal: {
-            type: "string",
-            description: "Concrete venture or execution objective for the 4-specialist swarm (8-280 chars).",
+          goal: { type: "string", minLength: 8, maxLength: 280 },
+          context: { type: "string", maxLength: 1199, description: "Shared constraints and relevant facts." },
+          assignments: {
+            type: "array", minItems: 1, maxItems: 4,
+            description: "Required except for explicit venture launches. Choose distinct roster keys and self-contained jobs. Include the concrete output and verification. Each complete prompt with goal and context must fit 1500 characters.",
+            items: {
+              type: "object", additionalProperties: false, required: ["agentKey", "prompt"],
+              properties: {
+                agentKey: {
+                  type: "string",
+                  description: `Available keys: ${input.roster.filter(r => !r.isChief && r.key !== input.chiefKey).map(r => r.key).join(", ") || "none"}`,
+                },
+                prompt: { type: "string", minLength: 1, maxLength: 1500 },
+              },
+            },
           },
-          context: {
-            type: "string",
-            description: "Optional background constraints, links, or target customer details.",
-          },
-          budgetCents: {
-            type: "number",
-            description: "Optional hard cap in cents across all 4 specialists (default 40 = $0.40).",
-          },
+          budgetCents: { type: "integer", minimum: 1, maximum: maxBudgetCents, description: "Total hard cap in cents. Allow at least one cent per assignment." },
         },
         required: ["goal"],
       }),
-      execute: async ({ goal, context, budgetCents }) => {
+      execute: async ({ goal, context, assignments, budgetCents = Math.min(40, maxBudgetCents) }) => {
+        // Reserve the turn before awaiting storage; parallel calls must not duplicate a proposal.
+        if (usedTools.includes("stage_swarm_brief")) return { ok: false, error: "Already attempted staging this turn." }
         recordTool("stage_swarm_brief")
         const goalCheck = normalizeChiefSwarmGoal(goal)
-        if (!goalCheck.ok) {
-          return { ok: false, error: goalCheck.error }
+        if (!goalCheck.ok) return { ok: false, error: goalCheck.error }
+        if (assignments === undefined && !/^(?:please )?(?:launch|go[- ]to[- ]market)\b/i.test(goalCheck.goal)) {
+          return { ok: false, error: "Supply explicit specialist assignments for a non-launch project." }
         }
-        const cappedBudget = clampChiefSwarmBudgetCents(budgetCents)
         try {
-          const proposal = composeLaunchSwarmBrief({
-            goal: goalCheck.goal,
-            story: typeof context === "string" && context.trim() ? context.trim() : null,
-            budgetCents: cappedBudget,
-            roster: input.roster.map((r) => ({
-              key: r.key,
-              displayName: r.displayName,
-              isChief: r.isChief,
-            })),
-          })
-          if (!proposal) {
-            return { ok: false, error: "Could not compose swarm brief." }
+          const proposal = assignments !== undefined
+            ? composeScopedSwarmBrief({
+                goal: goalCheck.goal, context, assignments, budgetCents, maxBudgetCents,
+                roster: input.roster, chiefKey: input.chiefKey,
+              })
+            : composeLaunchSwarmBrief({ goal: goalCheck.goal, story: context, budgetCents, roster: input.roster })
+          // The legacy launch composer can substitute absent keys and clamp low budgets up.
+          if (!proposal || proposal.budgetCents !== budgetCents ||
+              !validScopedTeam(proposal.assignments, input.roster, input.chiefKey, budgetCents, maxBudgetCents)) {
+            return { ok: false, error: "Invalid team, prompt length or total budget. No proposal staged." }
           }
           const created = await createBriefs(
             input.ctx.supabase,

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { DEFAULT_CHIEF_PERSONA, currentUser, sessionClient } from "@/lib/tenancy"
+import { CHIEF_COMPANION } from "@/lib/chief-companion"
 import { promptBlock } from "@/lib/memory"
 import {
   MAX_CUSTOM_RULES,
@@ -287,7 +288,7 @@ export async function chiefSystemPrompt(projectId: string | null = null, query =
     if (!workspaceId) return null
     const memory = await memoryBlock({ userId: user.id, workspaceId }, query, projectId)
     const core = await chiefCorePrompt(supabase, workspaceId, projectId)
-    return [core, memory].filter((part): part is string => Boolean(part)).join("\n\n") || null
+    return [CHIEF_COMPANION, core, memory].filter((part): part is string => Boolean(part)).join("\n\n") || null
   } catch {
     return null
   }

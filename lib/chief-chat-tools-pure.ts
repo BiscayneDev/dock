@@ -1,5 +1,6 @@
 // Pure Chief of Staff executive tool validation & ranking helpers (Option B).
-// Zero external imports so `node --test` runs this module directly under Node 25.
+import { stripBriefBlocks, validateBrief, type RosterEntry } from "./briefs.ts"
+import { validScopedTeam } from "./launch-swarm.ts"
 
 export interface RankableKnowledgeDoc {
   docId: string
@@ -28,7 +29,7 @@ export const CHIEF_EXECUTIVE_TOOLS_PROMPT = [
   "- `github_activity`: inspect repositories, open pull requests, or issues from the owner's connected GitHub account.",
   "- `recall_knowledge`: search saved Beacon Knowledge documents before answering questions about prior research, policies, pricing, or decisions.",
   "- `inspect_workspace`: inspect active/recent Swarm Briefs, 7-day Venture P&L (USDC earned vs. agent spend), pending `/inbox` approvals, and specialist crew status.",
-  "- `stage_swarm_brief`: ONLY when the owner explicitly asks to launch, delegate, or run a multi-step initiative with their crew, stage a `$0.00` proposed 4-specialist Swarm Brief (`state: proposed` — zero spend until the owner approves). Never call `stage_swarm_brief` for casual or factual Q&A.",
+  "- `stage_swarm_brief`: ONLY on explicit delegation, propose the smallest suitable team (1–4 distinct available non-Chief keys). One builder can make a music toy. Supply self-contained assignments; add no business goals unless requested. Omit assignments only for an explicit venture launch. Zero spend until owner approval. Never stage for questions or brainstorming. Use either the tool once or one requested brief block, never both. Report only confirmed results, not work started.",
   "- `create_usdc_paylink`: generate an instant MoonPay Commerce USDC customer paylink (Solana USDC first, Base USDC second). Selling needs no confirmation.",
   "- `propose_x402_endpoint`: stage a hosted Seller-Side x402 USDC API/content endpoint (or price update) into `/inbox` and Dinghy iMessage for Y/N owner approval before going live.",
   "- `render_html_preview`: when the owner asks for a UI mockup, landing section, interactive calculator, pricing table, or visual prototype, validate and stage a self-contained HTML/CSS/JS preview (`<= 96 KB`) AND include the ```html preview fenced block in your reply so Dock renders it live inline in the thread.",
@@ -102,4 +103,26 @@ export function normalizeChiefSwarmGoal(rawGoal: unknown): { ok: true; goal: str
 export function clampChiefSwarmBudgetCents(rawBudgetCents: unknown): number {
   const n = typeof rawBudgetCents === "number" && Number.isFinite(rawBudgetCents) ? Math.round(rawBudgetCents) : 40
   return Math.max(4, Math.min(200, n))
+}
+
+/** The project task shortcut uses fenced JSON. A tool attempt owns the turn, even on failure. */
+export function parseChiefBriefs(reply: string, roster: RosterEntry[], chiefKey: string, maxCents: number, usedTools: string[]) {
+  const text = stripBriefBlocks(reply)
+  if (usedTools.includes("stage_swarm_brief")) return { text, proposals: [] }
+  const blocks = Array.from(reply.matchAll(/```brief[ \t]*\r?\n([\s\S]*?)```/g))
+  if (!blocks.length) return { text, proposals: [] }
+  const rejected = { text: "Brief not staged. Check the assignments and budget, then try again.", proposals: [] }
+  if (blocks.length !== 1) return rejected
+  try {
+    const raw = JSON.parse(blocks[0][1])
+    // The legacy validator otherwise invents a missing assignment and clamps over-budget requests.
+    if (!Array.isArray(raw?.assignments)) return rejected
+    const proposal = validateBrief(raw, Number.MAX_SAFE_INTEGER)
+    if (typeof proposal === "string" || !validScopedTeam(proposal.assignments, roster, chiefKey, proposal.budgetCents, maxCents)) {
+      return rejected
+    }
+    return { text, proposals: [proposal] }
+  } catch {
+    return rejected
+  }
 }

@@ -1,6 +1,7 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { consumeExploreDraft } from "@/lib/explore-draft"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Plus, RotateCcw } from "lucide-react"
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
@@ -46,6 +47,7 @@ const dim = { color: "var(--ink-3)" }
 const ink = { color: "var(--ink)" }
 
 interface WorkspaceAgents {
+  workspaceId: string
   chief: { id: string; displayName: string; role: string; runtimeAgent: string } | null
 }
 
@@ -78,10 +80,11 @@ function agentMonogram(name: string, isChief = false): string {
 // The user's Chief of Staff comes first. It runs on its runtime key (runtimeAgent),
 // so chat, model routing (AGENT_MODEL_VIC) and conversations keep using the existing path.
 // File-based roster agents stay below it; a file agent with the same runtime key is hidden.
-function useAgents(): { agents: AgentDef[]; roster: AgentRecord[] } {
+function useAgents() {
   const router = useRouter()
   const [fileRoster, setFileRoster] = useState<AgentRecord[]>([])
-  const [chief, setChief] = useState<WorkspaceAgents["chief"]>(null)
+  const [workspace, setWorkspace] = useState<WorkspaceAgents | null>(null)
+  const chief = workspace?.chief
   useEffect(() => {
     let cancelled = false
     fetch("/api/agents", { cache: "no-store" })
@@ -98,7 +101,7 @@ function useAgents(): { agents: AgentDef[]; roster: AgentRecord[] } {
           router.replace("/onboarding")
           return
         }
-        setChief(ws.chief)
+        setWorkspace(ws)
       })
       .catch(() => null)
     return () => {
@@ -126,7 +129,7 @@ function useAgents(): { agents: AgentDef[]; roster: AgentRecord[] } {
         : AGENTS.map((a) => ({ ...a, emoji: "" })),
     [roster],
   )
-  return { agents, roster }
+  return { agents, roster, workspaceId: workspace?.workspaceId }
 }
 
 function useIntegrations(): IntegrationStatus[] {
@@ -185,17 +188,25 @@ function defaultAgent(agents: AgentDef[]): AgentDef {
   return base.emoji ? { ...base, emoji: "" } : base
 }
 
+type FirstMessage = { conversationId: string; text: string }
+
 function HomeView({
   agents,
   integrations,
   catalog,
   prefill,
+  explore,
+  workspaceId,
+  onFirstMessage,
   projects,
 }: {
   agents: AgentDef[]
   integrations: IntegrationStatus[]
   catalog: ModelCatalog
   prefill: string | null
+  explore: string | null
+  workspaceId?: string
+  onFirstMessage: (message: FirstMessage) => void
   projects: ProjectOption[]
 }) {
   const router = useRouter()
@@ -213,13 +224,24 @@ function HomeView({
     setModelState(readStoredModel(catalog.defaultModel))
   }, [catalog.defaultModel])
 
-  // ?prefill=<text> (from the Launch button, command palette, dashboard) fills the composer once, then clears the param.
+  const consumed = useRef<string | null>(null)
   useEffect(() => {
-    if (prefill) {
+    if (explore !== null) {
+      // Wait for the authenticated workspace and its Chief, not the fallback roster.
+      if (!workspaceId || consumed.current === explore) return
+      consumed.current = explore
+      const idea = consumeExploreDraft(workspaceId, explore)
+      if (idea !== null) {
+        setAgentId(null)
+        setProjectId(null)
+        setText(idea)
+      }
+      router.replace("/assistant")
+    } else if (prefill) {
       setText(prefill)
       router.replace("/assistant")
     }
-  }, [prefill, router])
+  }, [explore, workspaceId, prefill, router])
 
   function setModel(ref: ModelRef) {
     setModelState(ref)
@@ -252,12 +274,14 @@ function HomeView({
         })
         if (!res.ok) throw new Error("create failed")
         const conversation = (await res.json()) as { id: string }
-        router.push(`/assistant?id=${encodeURIComponent(conversation.id)}&q=${encodeURIComponent(trimmed)}`)
+        // Only an explicit Send hands text to the thread. Keep it out of browser history.
+        onFirstMessage({ conversationId: conversation.id, text: trimmed })
+        router.push(`/assistant?id=${encodeURIComponent(conversation.id)}`)
       } catch {
         setSending(false)
       }
     },
-    [router, selected.id, sending, projectId],
+    [router, selected.id, sending, projectId, onFirstMessage],
   )
 
   return (
@@ -350,6 +374,8 @@ function ThreadView({
   integrations,
   catalog,
   conversationId,
+  firstMessage,
+  clearFirstMessage,
   projects,
 }: {
   agents: AgentDef[]
@@ -357,6 +383,8 @@ function ThreadView({
   integrations: IntegrationStatus[]
   catalog: ModelCatalog
   conversationId: string
+  firstMessage: string | null
+  clearFirstMessage: () => void
   projects: ProjectOption[]
 }) {
   const router = useRouter()
@@ -526,8 +554,11 @@ function ThreadView({
           agents={agents}
           onAgentChange={setAgent}
           initialMessages={initialMessages}
-          pendingMessage={pending}
-          onPendingSent={() => setPending(null)}
+          pendingMessage={firstMessage ?? pending}
+          onPendingSent={() => {
+            clearFirstMessage()
+            setPending(null)
+          }}
           integrations={integrations}
           catalog={catalog}
           onRefresh={async () => {
@@ -597,9 +628,11 @@ function ThreadView({
 
 function AssistantInner() {
   const searchParams = useSearchParams()
-  const id = searchParams.get("id")
+  const explore = searchParams.get("explore")
+  const id = explore === null ? searchParams.get("id") : null
+  const [firstMessage, setFirstMessage] = useState<FirstMessage | null>(null)
   const prefill = searchParams.get("prefill")
-  const { agents, roster } = useAgents()
+  const { agents, roster, workspaceId } = useAgents()
   const integrations = useIntegrations()
   const catalog = useModelCatalog()
   const projects = useProjects()
@@ -616,10 +649,21 @@ function AssistantInner() {
             integrations={integrations}
             catalog={catalog}
             conversationId={id}
+            firstMessage={firstMessage?.conversationId === id ? firstMessage.text : null}
+            clearFirstMessage={() => setFirstMessage(null)}
             projects={projects}
           />
         ) : (
-          <HomeView agents={agents} integrations={integrations} catalog={catalog} prefill={prefill} projects={projects} />
+          <HomeView
+            agents={agents}
+            integrations={integrations}
+            catalog={catalog}
+            prefill={prefill}
+            explore={explore}
+            workspaceId={workspaceId}
+            onFirstMessage={setFirstMessage}
+            projects={projects}
+          />
         )}
       </div>
     </div>
