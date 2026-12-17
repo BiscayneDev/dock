@@ -15,7 +15,7 @@ function decode(text: string) {
 
 // Accept one quoted, exact Solana USDC charge of the form emitted by Shipyard Inference.
 // Unknown, malformed or mixed offers fail closed. Only the issuer can authenticate the quote.
-function inspectMpp(header: string, url: URL, body: string) {
+function parseMpp(header: string, url: URL, body: string) {
   if (!/^Payment /i.test(header)) return null
   const fields: Record<string, string> = Object.create(null)
   const param = /[ \t]*([a-zA-Z]+)[ \t]*=[ \t]*"((?:[^"\\\x00-\x1f]|\\["\\])*)"[ \t]*(,|$)/y
@@ -41,7 +41,8 @@ function inspectMpp(header: string, url: URL, body: string) {
     typeof recipient !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(recipient) ||
     (network !== "mainnet" && network !== "devnet") ||
     currency !== (network === "mainnet" ? MAINNET : DEVNET)) return null
-  return quote("mpp", network, amount)
+  const price = quote("mpp", network, amount)
+  return price && { fields, recipient, price }
 }
 
 function quote(protocol: "mpp" | "x402", network: string, amountRaw: unknown) {
@@ -52,7 +53,7 @@ function quote(protocol: "mpp" | "x402", network: string, amountRaw: unknown) {
 export function inspectPaymentQuote(input: { headers: Headers; bodyText: string; url: string; requestBody?: string }) {
   try {
     const auth = input.headers.get("www-authenticate")
-    if (auth !== null) return auth.length <= MAX_HEADER ? inspectMpp(auth, new URL(input.url), input.requestBody ?? "") : null
+    if (auth !== null) return auth.length <= MAX_HEADER ? parseMpp(auth, new URL(input.url), input.requestBody ?? "")?.price ?? null : null
     const header = input.headers.get("payment-required")
     if (header !== null && (!header || header.length > MAX_HEADER)) return null
     const offer = decodeX402Challenge({ paymentRequiredHeader: header, bodyText: header ? "" : input.bodyText })
@@ -71,4 +72,24 @@ export function inspectPaymentQuote(input: { headers: Headers; bodyText: string;
   } catch {
     return null
   }
+}
+
+// Server policy. A catalog entry, caller or response can never select a payee.
+export const INFERENCE_URL = "https://shipyard-inference.vercel.app/v1/chat/completions"
+export const TREASURY = "2WbJwRGg4EtGWPon6J4E6cZA3GefYDKmgYwH8Cv3ej9z"
+export const CALL_UNITS = "1000"
+export const inferenceScope = createHash("sha256").update(JSON.stringify([
+  "POST", INFERENCE_URL, "solana/charge", MAINNET, TREASURY, CALL_UNITS,
+])).digest("hex")
+
+export function exactInferenceOffer(headers: Headers) {
+  const auth = headers.get("www-authenticate")
+  if (!auth || auth.length > MAX_HEADER || headers.has("payment-required")) return null
+  const offer = parseMpp(auth, new URL(INFERENCE_URL), "{}")
+  if (!offer || offer.price.network !== "mainnet" || offer.price.amountRaw !== CALL_UNITS ||
+      offer.recipient !== TREASURY || !offer.fields.opaque || offer.fields.digest ||
+      !/^[A-Za-z0-9_-]{43}$/.test(offer.fields.id)) return null
+  const expiresAt = Date.parse(offer.fields.expires)
+  if (expiresAt > Date.now() + 330_000 || expiresAt <= Date.now() + 10_000) return null
+  return { challenge: offer.fields, expiresAt }
 }

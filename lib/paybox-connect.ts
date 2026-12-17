@@ -10,9 +10,7 @@
  * PKCE authorize redirect (user approves with a passkey in the browser) →
  * callback exchanges the code for access/refresh tokens.
  *
- * The verifier + state ride in short-lived httpOnly cookies (serverless-safe);
- * tokens persist via the paybox store (KV / data/paybox.json / instance
- * memory). No secrets are ever rendered to the client.
+ * The owner-bound PKCE cookie and workspace OAuth record are sealed separately.
  */
 
 import { createHash, randomBytes } from "crypto"
@@ -181,6 +179,4 @@ export async function refreshOauth(current: PayboxOauth): Promise<PayboxOauth> {
   }
 }
 
-export const CONNECT_STATE_COOKIE = "paybox_connect_state"
-export const CONNECT_VERIFIER_COOKIE = "paybox_connect_verifier"
-export const CONNECT_CLIENT_COOKIE = "paybox_connect_client"
+export const CONNECT_STATE_COOKIE = "paybox_workspace_pkce"

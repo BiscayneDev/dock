@@ -114,6 +114,7 @@ export interface WorkerToolsContext {
   recordEvent?: (kind: string, data: Record<string, unknown>) => Promise<void>
   fetchImpl?: typeof fetch
   knowledgeRepo?: Pick<KnowledgeRepo, "listDocs">
+  secondOpinion?: (question: string) => Promise<{ ok: boolean; answer?: string; error?: string }>
   buoyEnabled?: boolean
   buoyCatalogOrigin?: string
   buoyMaxSpendCents?: number
@@ -1233,7 +1234,9 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
 
     candidates.buoy_call = tool({
       description:
-        "Invoke or probe an endpoint from a verified Buoy x402 API listing within this specialist's approved brief budget. Returns free results or an unverified MPP or x402 price for owner review. Never pays or retries a charge.",
+        "Invoke or probe an endpoint from a verified Buoy x402 API listing within this specialist's approved brief budget. Returns free results or an unverified MPP or x402 price for owner review. External listings are quote-only." +
+        (ctx.secondOpinion && ctx.mode === "build" ?
+          " For an independent review when needed, use slug shipyard-inference, POST /v1/chat/completions with only {question: string}. This uses one owner-approved call if available. Omit private data and secrets. Never retry." : ""),
       inputSchema: jsonSchema<{
         slug: string
         method?: "GET" | "POST"
@@ -1265,6 +1268,15 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         }
         const cleanSlug = normalizeBuoySlug(slug)
         if (!cleanSlug) return { ok: false, error: "invalid_slug" }
+        if (cleanSlug === "shipyard-inference") {
+          if (!ctx.secondOpinion || ctx.mode !== "build" || slug !== cleanSlug || method !== "POST" ||
+              path !== "/v1/chat/completions" || queryParams !== undefined || !body ||
+              Object.keys(body).length !== 1 || typeof body.question !== "string" ||
+              !body.question.trim() || body.question.length > 4000) {
+            return { ok: false, error: "Second opinion unavailable." }
+          }
+          return ctx.secondOpinion(body.question.trim())
+        }
 
         try {
           const listing = await buoyListing(cleanSlug)

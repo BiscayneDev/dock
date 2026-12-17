@@ -1,102 +1,45 @@
-import { NextResponse } from "next/server"
-import { assistantContext } from "@/lib/assistant-store"
+import { NextResponse, type NextRequest } from "next/server"
+import { payboxOwner } from "@/lib/paybox-owner"
 import { adminClient } from "@/lib/tenancy"
-import {
-  completeConnect,
-  CONNECT_STATE_COOKIE,
-  CONNECT_VERIFIER_COOKIE,
-  CONNECT_CLIENT_COOKIE,
-} from "@/lib/paybox-connect"
-import { saveConnectedOauth } from "@/lib/paybox"
-import {
-  listPayboxCredentialsForToken,
-  saveWorkspacePayboxConnection,
-} from "@/lib/paybox-workspace-server"
-import { appendQueryFlag, sanitizeReturnTo } from "@/lib/oauth-pkce"
-import { PAYBOX_RETURN_COOKIE } from "../route"
+import { completeConnect, CONNECT_STATE_COOKIE } from "@/lib/paybox-connect"
+import { listPayboxCredentialsForToken, saveWorkspacePayboxConnection } from "@/lib/paybox-workspace-server"
+import { appendQueryFlag, deriveIntegrationSealKey, sanitizeReturnTo, unsealWorkspaceSecret } from "@/lib/oauth-pkce"
+import { revokePayboxBudget } from "@/lib/paybox-budget"
 
 export const dynamic = "force-dynamic"
 
-function readCookie(request: Request, name: string): string | undefined {
-  const raw = request.headers.get("cookie")
-  if (!raw) return undefined
-  for (const part of raw.split(";")) {
-    const trimmed = part.trim()
-    if (trimmed.startsWith(`${name}=`)) {
-      return decodeURIComponent(trimmed.slice(name.length + 1))
-    }
-  }
-  return undefined
-}
-
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   const url = new URL(request.url)
-  const returnTo = sanitizeReturnTo(readCookie(request, PAYBOX_RETURN_COOKIE), "/settings")
-
-  const back = (status: string, reason?: string): NextResponse => {
-    const dest = appendQueryFlag(returnTo, "paybox", status, reason)
-    const res = NextResponse.redirect(`${url.origin}${dest}`, { headers: { "Cache-Control": "no-store" } })
-    for (const name of [
-      CONNECT_STATE_COOKIE,
-      CONNECT_VERIFIER_COOKIE,
-      CONNECT_CLIENT_COOKIE,
-      PAYBOX_RETURN_COOKIE,
-    ]) {
-      res.cookies.set(name, "", { httpOnly: true, maxAge: 0, path: "/" })
-    }
+  let returnTo = "/settings"
+  function back(status: "connected" | "error") {
+    const res = NextResponse.redirect(url.origin + appendQueryFlag(returnTo, "paybox", status), {
+      headers: { "Cache-Control": "no-store" },
+    })
+    res.cookies.set(CONNECT_STATE_COOKIE, "", { maxAge: 0, path: "/api/paybox", httpOnly: true })
     return res
   }
-
-  const ctx = await assistantContext()
-  if (!ctx) return back("error", "sign_in")
-
-  const code = url.searchParams.get("code")
-  const state = url.searchParams.get("state")
-  const error = url.searchParams.get("error")
-
-  if (error) {
-    return back("error", error)
-  }
-
-  const cookieState = readCookie(request, CONNECT_STATE_COOKIE)
-  const verifier = readCookie(request, CONNECT_VERIFIER_COOKIE)
-  const clientId = readCookie(request, CONNECT_CLIENT_COOKIE)
-
-  if (!code || !state || !cookieState || state !== cookieState) {
-    return back("error", "connect session expired — try again")
-  }
-  if (!verifier || !clientId) {
-    return back("error", "missing connect cookies — try again")
-  }
-
   try {
-    const oauth = await completeConnect(url.origin, code, verifier, clientId)
-
-    // Best-effort: inspect granted wallet credentials right away so wallet_address is saved
-    let walletCredentialId: string | null = null
-    let walletAddress: string | null = null
-    const creds = await listPayboxCredentialsForToken(oauth.accessToken)
-    const primary = creds.find((c) => Boolean(c.address)) ?? creds[0]
-    if (primary) {
-      walletCredentialId = primary.id || null
-      walletAddress = primary.address ?? null
-    }
-
-    await saveWorkspacePayboxConnection(adminClient(), {
-      workspaceId: ctx.workspaceId,
-      ownerId: ctx.userId,
-      oauth,
-      walletCredentialId,
-      walletAddress,
+    const ctx = await payboxOwner()
+    const cookie = request.cookies.get(CONNECT_STATE_COOKIE)?.value
+    const code = url.searchParams.get("code")
+    if (!ctx || !cookie || !code || url.searchParams.has("error")) return back("error")
+    const binding = JSON.stringify([ctx.workspaceId, ctx.userId, url.origin])
+    const session = JSON.parse(unsealWorkspaceSecret("pkcev1", cookie, deriveIntegrationSealKey("pkce-cookie"), binding))
+    if (!session.state || session.state !== url.searchParams.get("state") ||
+        !session.clientId || !session.verifier || !(session.expiresAt > Date.now())) return back("error")
+    returnTo = sanitizeReturnTo(session.returnTo, "/settings")
+    const oauth = await completeConnect(url.origin, code, session.verifier, session.clientId)
+    const network = process.env.PAYBOX_NETWORK === "devnet" ? "devnet" : "mainnet"
+    const wallets = await listPayboxCredentialsForToken(oauth.accessToken, undefined, network)
+    const primary = wallets.find(c => c.approvalMode === "autonomous") ?? wallets[0]
+    if (!primary) return back("error")
+    await revokePayboxBudget(ctx.supabase, ctx)
+    const saved = await saveWorkspacePayboxConnection(adminClient(), {
+      workspaceId: ctx.workspaceId, ownerId: ctx.userId, network, oauth,
+      walletCredentialId: primary.id, walletAddress: primary.address,
     })
-
-    if (ctx.isOwner) {
-      await saveConnectedOauth(oauth).catch(() => null)
-    }
-
-    return back("connected")
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "token exchange failed"
-    return back("error", message)
+    return back(saved.ok ? "connected" : "error")
+  } catch {
+    return back("error")
   }
 }

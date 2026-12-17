@@ -1,49 +1,28 @@
 import { NextResponse } from "next/server"
-import { assistantContext } from "@/lib/assistant-store"
-import {
-  startConnect,
-  CONNECT_STATE_COOKIE,
-  CONNECT_VERIFIER_COOKIE,
-  CONNECT_CLIENT_COOKIE,
-} from "@/lib/paybox-connect"
-import { appendQueryFlag, sanitizeReturnTo } from "@/lib/oauth-pkce"
+import { payboxOwner } from "@/lib/paybox-owner"
+import { startConnect, CONNECT_STATE_COOKIE } from "@/lib/paybox-connect"
+import { deriveIntegrationSealKey, sealWorkspaceSecret, sanitizeReturnTo } from "@/lib/oauth-pkce"
 
 export const dynamic = "force-dynamic"
 
-export const PAYBOX_RETURN_COOKIE = "dock_paybox_return"
-
-/**
- * Start the in-app Connect Paybox flow: dynamically registers an OAuth client
- * with this deployment's callback URI (`https://api.paybox.sh/oauth/register`),
- * then redirects the browser to PayBox for passkey approval.
- */
 export async function GET(request: Request) {
   const url = new URL(request.url)
-  const returnTo = sanitizeReturnTo(url.searchParams.get("returnTo"), "/settings")
-  const ctx = await assistantContext()
-  if (!ctx) {
-    return NextResponse.redirect(`${url.origin}/login?next=${encodeURIComponent(returnTo)}`)
-  }
-
+  const ctx = await payboxOwner()
+  if (!ctx) return NextResponse.json({ error: "Workspace owner required" }, { status: 403 })
   try {
-    const start = await startConnect(url.origin)
-    const res = NextResponse.redirect(start.authorizeUrl, { headers: { "Cache-Control": "no-store" } })
-    const cookieOptions = {
-      httpOnly: true,
-      secure: url.protocol === "https:",
-      sameSite: "lax" as const,
-      maxAge: 600,
-      path: "/",
-    }
-    res.cookies.set(CONNECT_STATE_COOKIE, start.state, cookieOptions)
-    res.cookies.set(CONNECT_VERIFIER_COOKIE, start.verifier, cookieOptions)
-    res.cookies.set(CONNECT_CLIENT_COOKIE, start.clientId, cookieOptions)
-    res.cookies.set(PAYBOX_RETURN_COOKIE, returnTo, cookieOptions)
+    const key = deriveIntegrationSealKey("pkce-cookie")
+    const { authorizeUrl, state, verifier, clientId } = await startConnect(url.origin)
+    const binding = JSON.stringify([ctx.workspaceId, ctx.userId, url.origin])
+    const cookie = sealWorkspaceSecret("pkcev1", JSON.stringify({
+      state, verifier, clientId, expiresAt: Date.now() + 600_000,
+      returnTo: sanitizeReturnTo(url.searchParams.get("returnTo"), "/settings"),
+    }), key, binding)
+    const res = NextResponse.redirect(authorizeUrl, { headers: { "Cache-Control": "no-store" } })
+    res.cookies.set(CONNECT_STATE_COOKIE, cookie, {
+      httpOnly: true, secure: url.protocol === "https:", sameSite: "lax", maxAge: 600, path: "/api/paybox",
+    })
     return res
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not start Paybox connect"
-    return NextResponse.redirect(
-      `${url.origin}${appendQueryFlag(returnTo, "paybox", "error", message)}`,
-    )
+  } catch {
+    return NextResponse.json({ error: "Could not start PayBox connection" }, { status: 503 })
   }
 }

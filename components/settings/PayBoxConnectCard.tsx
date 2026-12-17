@@ -1,5 +1,6 @@
 "use client"
 
+import PayBoxBudget from "./PayBoxBudget"
 import { useCallback, useEffect, useState } from "react"
 
 interface PayboxStatusResponse {
@@ -23,6 +24,11 @@ export default function PayBoxConnectCard() {
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/paybox/status", { cache: "no-store" })
+      if (res.status === 403) {
+        setStatus(null)
+        setError("Only the workspace owner can manage PayBox.")
+        return
+      }
       if (!res.ok) throw new Error("load")
       setStatus((await res.json()) as PayboxStatusResponse)
       setError(null)
@@ -49,6 +55,7 @@ export default function PayBoxConnectCard() {
     try {
       const res = await fetch("/api/paybox/disconnect", { method: "POST" })
       if (!res.ok) throw new Error("Could not disconnect PayBox")
+      setStatus(null)
       setConfirming(false)
       setNotice("PayBox wallet disconnected from this workspace.")
       await load()
@@ -63,10 +70,10 @@ export default function PayBoxConnectCard() {
     <section className="space-y-4">
       <div>
         <h2 className="text-sm font-semibold" style={{ color: "var(--dock-ink, #f4f4f6)" }}>
-          PayBox Passkey Wallet (MoonPay On-Ramp &amp; x402)
+          PayBox wallet
         </h2>
         <p className="mt-0.5 text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-          Non-custodial passkey wallet for settling x402 API calls and MoonPay USDC top-ups — private keys never leave PayBox.
+          Connect with a passkey to manage your wallet. Second opinions need separate approval.
         </p>
       </div>
 
@@ -90,7 +97,7 @@ export default function PayBoxConnectCard() {
                 Not connected.
               </p>
               <p className="text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-                Approve wallet access with your passkey on PayBox (dynamic OAuth + workspace-isolated grant).
+                Choose a Solana mainnet wallet in PayBox. Automatic calls require an autonomous grant.
               </p>
             </div>
             <a
@@ -108,13 +115,13 @@ export default function PayBoxConnectCard() {
 
         {status?.configured && (
           <div className="space-y-3">
-            <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 text-sm">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-1.5 text-sm">
               <dt style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>Wallet</dt>
-              <dd className="font-mono text-xs" style={{ color: "var(--dock-ink, #f4f4f6)" }}>
+              <dd className="break-all font-mono text-xs" style={{ color: "var(--dock-ink, #f4f4f6)" }}>
                 {status.walletAddress ?? status.wallet ?? "Passkey grant active"}
               </dd>
               <dt style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>Network</dt>
-              <dd className="font-mono text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
+              <dd className="break-all font-mono text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
                 Solana ({status.network})
                 {status.balances ? ` · $${status.balances.usdc.toFixed(2)} USDC` : ""}
               </dd>
@@ -169,6 +176,10 @@ export default function PayBoxConnectCard() {
               )}
             </div>
           </div>
+        )}
+
+        {(status || error) && !busy && (
+          <PayBoxBudget mainnetWallet={status?.configured && status.network === "mainnet" ? status.walletAddress : null} />
         )}
 
         {notice && (
