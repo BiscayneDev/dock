@@ -1,5 +1,6 @@
 "use client"
 
+import ConnectionRow from "./ConnectionRow"
 import { useCallback, useEffect, useState } from "react"
 
 // Settings: connect this workspace to Shipyard Inference. Connect opens the Shipyard consent screen;
@@ -11,17 +12,6 @@ interface ConnectionStatus {
   scopes?: string[]
   budgetUsd?: number
   createdAt?: string
-}
-
-const REASONS: Record<string, string> = {
-  denied: "You declined the connection.",
-  bad_state: "That connection link was invalid or already used. Start again.",
-  state_expired: "That connection link expired. Start again.",
-  user_mismatch: "That connection was started by a different account.",
-  exchange_failed: "Shipyard did not issue a key. Start again.",
-  store_failed: "Dock could not save the connection. Try again.",
-  not_configured: "Shipyard connection is not set up on this deployment.",
-  sign_in: "Sign in again to finish connecting.",
 }
 
 export default function ShipyardConnectCard() {
@@ -36,18 +26,13 @@ export default function ShipyardConnectCard() {
       const res = await fetch("/api/connect/shipyard", { cache: "no-store" })
       if (!res.ok) throw new Error("load")
       setStatus((await res.json()) as ConnectionStatus)
+      setError(null)
     } catch {
       setError("Could not load the Shipyard connection")
     }
   }, [])
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get("shipyard") === "connected") setNotice("Shipyard connected for this workspace.")
-    const reason = params.get("reason")
-    if (params.get("shipyard") === "error") setError(REASONS[reason ?? ""] ?? "Could not connect to Shipyard.")
-    load()
-  }, [load])
+  useEffect(() => { void load() }, [load])
 
   async function connect() {
     setBusy(true)
@@ -80,30 +65,18 @@ export default function ShipyardConnectCard() {
   }
 
   return (
-    <section className="space-y-4">
-      <div>
-        <h2 className="text-sm font-semibold text-white">Shipyard</h2>
-        <p className="text-xs text-zinc-500 mt-0.5">Route this workspace&apos;s model calls through your Shipyard account, with a spend limit.</p>
-      </div>
-
-      <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-3">
-        {!status && !error && <p className="text-sm text-zinc-500">Loading…</p>}
-
-        {status && !status.connected && (
-          <div className="flex items-center justify-between gap-4">
-            <p className="text-sm text-zinc-400">Not connected.</p>
-            <button
-              type="button"
-              onClick={connect}
-              disabled={busy}
-              className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
-            >
-              {busy ? "Opening Shipyard…" : "Connect Shipyard"}
-            </button>
-          </div>
-        )}
-
-        {status?.connected && (
+    <ConnectionRow app="shipyard" connected={status?.connected}
+      error={error} notice={notice} reload={load} reset={() => {
+        setConfirming(false)
+        setNotice(null)
+        if (status) setError(null)
+      }}>
+      {status && !status.connected && (
+        <button type="button" onClick={connect} disabled={busy} className="dock-continue">
+          {busy ? "Opening Shipyard…" : "Continue with Shipyard"}
+        </button>
+      )}
+      {status?.connected && (
           <div className="space-y-3">
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt className="text-zinc-500">Status</dt>
@@ -137,10 +110,6 @@ export default function ShipyardConnectCard() {
             )}
           </div>
         )}
-
-        {notice && <p className="text-sm text-emerald-400">{notice}</p>}
-        {error && <p className="text-sm text-red-400">{error}</p>}
-      </div>
-    </section>
+    </ConnectionRow>
   )
 }

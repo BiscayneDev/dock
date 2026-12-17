@@ -687,7 +687,7 @@ function SettingsInner() {
           Settings
         </h1>
         <p className="mt-1.5 text-[14px]" style={{ color: "var(--dock-ink-2)" }}>
-          Inference routing, spend guardrails, event automation, and workspace access.
+          Manage your apps, automation and workspace access.
         </p>
       </div>
 
@@ -725,12 +725,22 @@ function SettingsInner() {
 
       {activeTab === "connections" && (
         <div className="space-y-8 pt-1">
-          <ShipyardConnectCard />
-          <GoogleConnectCard />
-          <GitHubConnectCard />
-          <PayBoxConnectCard />
-          <CommerceConnectCard />
-          <ConnectDinghyCard />
+          <section aria-label="Workspace apps">
+            <h2 className="mb-3 text-sm font-medium">Workspace apps</h2>
+            <div className="divide-y divide-[var(--dock-line)] overflow-hidden rounded-2xl border border-[var(--dock-line)] bg-[var(--dock-panel)]">
+              <GoogleConnectCard />
+              <GitHubConnectCard />
+              <ConnectDinghyCard />
+              <ShipyardConnectCard />
+            </div>
+          </section>
+          <section aria-label="Payments">
+            <h2 className="mb-3 text-sm font-medium">Payments</h2>
+            <div className="divide-y divide-[var(--dock-line)] overflow-hidden rounded-2xl border border-[var(--dock-line)] bg-[var(--dock-panel)]">
+              <PayBoxConnectCard />
+              <CommerceConnectCard />
+            </div>
+          </section>
           <AgentAccessCard />
         </div>
       )}

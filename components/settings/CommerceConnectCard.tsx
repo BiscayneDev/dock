@@ -1,5 +1,6 @@
 "use client"
 
+import ConnectionRow from "./ConnectionRow"
 import { useCallback, useEffect, useState } from "react"
 
 interface CommerceConnectionView {
@@ -82,7 +83,7 @@ export default function CommerceConnectCard() {
       setWebhookSecretInput("")
       setConfirmingPayoutChange(false)
       setEditing(false)
-      setNotice("Saved non-custodial USDC revenue configuration.")
+      setNotice("Payment settings saved.")
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save USDC revenue configuration.")
     } finally {
@@ -101,7 +102,7 @@ export default function CommerceConnectCard() {
       await load()
       setNotice("Disconnected MoonPay Commerce and cleared receiving addresses.")
     } catch {
-      setError("Could not disconnect USDC revenue rail.")
+      setError("Could not disconnect MoonPay Commerce.")
     } finally {
       setBusy(false)
     }
@@ -124,62 +125,30 @@ export default function CommerceConnectCard() {
     color: "var(--dock-ink)",
   } as const
 
+  function resetForm() {
+    setEditing(false)
+    setConfirmingDisconnect(false)
+    setConfirmingPayoutChange(false)
+    setApiKeyInput("")
+    setWebhookSecretInput("")
+    setSlugInput(status?.workspaceSlug ?? "")
+    setSolInput(status?.solanaUsdcAddress ?? "")
+    setBaseInput(status?.baseUsdcAddress ?? "")
+  }
+
   return (
-    <section
-      className="rounded-[10px] border p-5"
-      style={{
-        backgroundColor: "var(--dock-panel)",
-        borderColor: "var(--dock-line)",
-      }}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-[15px] font-medium" style={{ color: "var(--dock-ink)" }}>
-              USDC Revenue Rail (MoonPay Commerce &amp; x402)
-            </h2>
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px]"
-              style={{
-                borderColor: "var(--dock-line-2)",
-                color: status?.connected ? "var(--dock-ink)" : "var(--dock-ink-2)",
-              }}
-            >
-              <span
-                aria-hidden="true"
-                className="h-[5px] w-[5px] rounded-full"
-                style={{
-                  backgroundColor: status?.connected ? "var(--dock-ready)" : "rgba(255,255,255,0.24)",
-                }}
-              />
-              {status?.connected ? "Active" : "Not connected"}
-            </span>
-          </div>
-          <p className="mt-1 max-w-[60ch] text-[13px] leading-[1.5]" style={{ color: "var(--dock-ink-2)" }}>
-            Non-custodial Solana USDC (primary) and Base USDC (secondary) receiving wallets plus MoonPay Commerce webhook verification. Agents sell via paylinks and Y/N-approved x402 seller endpoints; funds settle straight to your wallet.
-          </p>
-        </div>
-
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(true)
-              setNotice(null)
-              setError(null)
-            }}
-            className="min-h-[34px] rounded-[8px] border px-3 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] [@media(pointer:coarse)]:min-h-[44px]"
-            style={{
-              borderColor: "var(--dock-line-2)",
-              color: "var(--dock-ink)",
-            }}
-          >
-            {status?.connected ? "Update wallets & keys" : "Connect USDC rail"}
-          </button>
-        )}
-      </div>
-
-      {status && (
+    <ConnectionRow app="commerce" connected={status?.connected}
+      error={error} notice={notice} reload={load} reset={() => {
+        resetForm()
+        setNotice(null)
+        if (status) setError(null)
+      }}>
+      {status && !editing && (
+        <button type="button" className="dock-continue" onClick={() => { setEditing(true); setNotice(null); setError(null) }}>
+          {status.connected ? "Manage addresses and keys" : "Set up payment links"}
+        </button>
+      )}
+      {status?.connected && !editing && (
         <div
           className="mt-4 space-y-2 rounded-[8px] border p-3.5 text-[12.5px]"
           style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}
@@ -232,10 +201,10 @@ export default function CommerceConnectCard() {
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+              <label htmlFor="commerce-solInput" className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
                 Solana USDC address (primary)
               </label>
-              <input
+              <input id="commerce-solInput"
                 type="text"
                 value={solInput}
                 onChange={(e) => setSolInput(e.target.value)}
@@ -246,10 +215,10 @@ export default function CommerceConnectCard() {
             </div>
 
             <div>
-              <label className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+              <label htmlFor="commerce-baseInput" className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
                 Base USDC address (secondary)
               </label>
-              <input
+              <input id="commerce-baseInput"
                 type="text"
                 value={baseInput}
                 onChange={(e) => setBaseInput(e.target.value)}
@@ -262,10 +231,10 @@ export default function CommerceConnectCard() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+              <label htmlFor="commerce-slugInput" className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
                 Seller slug
               </label>
-              <input
+              <input id="commerce-slugInput"
                 type="text"
                 value={slugInput}
                 onChange={(e) => setSlugInput(e.target.value)}
@@ -276,10 +245,10 @@ export default function CommerceConnectCard() {
             </div>
 
             <div>
-              <label className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+              <label htmlFor="commerce-apiKeyInput" className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
                 MoonPay Commerce API key (optional)
               </label>
-              <input
+              <input id="commerce-apiKeyInput"
                 type="password"
                 value={apiKeyInput}
                 onChange={(e) => setApiKeyInput(e.target.value)}
@@ -290,10 +259,10 @@ export default function CommerceConnectCard() {
             </div>
 
             <div>
-              <label className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
+              <label htmlFor="commerce-webhookSecretInput" className="mb-1 block font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
                 Webhook signing secret (optional)
               </label>
-              <input
+              <input id="commerce-webhookSecretInput"
                 type="password"
                 value={webhookSecretInput}
                 onChange={(e) => setWebhookSecretInput(e.target.value)}
@@ -357,7 +326,7 @@ export default function CommerceConnectCard() {
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  setEditing(false)
+                  resetForm()
                   setConfirmingPayoutChange(false)
                 }}
                 className="min-h-[34px] rounded-[8px] border px-3 py-1 text-[13px]"
@@ -375,23 +344,12 @@ export default function CommerceConnectCard() {
                   color: "var(--dock-ink)",
                 }}
               >
-                {busy ? "Saving…" : "Save USDC rail"}
+                {busy ? "Saving…" : "Save settings"}
               </button>
             </div>
           </div>
         </form>
       )}
-
-      {error && (
-        <p className="mt-3 text-[12.5px]" style={{ color: "#f0b9b9" }}>
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="mt-3 text-[12.5px]" style={{ color: "var(--dock-ink-2)" }}>
-          {notice}
-        </p>
-      )}
-    </section>
+    </ConnectionRow>
   )
 }

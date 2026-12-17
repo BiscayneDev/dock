@@ -87,12 +87,8 @@ export async function GET() {
   )
   const shipyardReady = shipyardConn.connected || hasOwnerInferenceEnv
 
-  const walletAddr =
-    payboxConn.walletAddress ||
-    commerceConn?.solanaUsdcAddress ||
-    commerceConn?.baseUsdcAddress ||
-    null
-  const walletReady = Boolean(payboxConn.connected || commerceConn?.connected)
+  const walletAddr = payboxConn.walletAddress
+  const walletReady = payboxConn.connected
 
   const statuses: ServiceStatus[] = [
     {
@@ -105,8 +101,8 @@ export async function GET() {
           : "Connect AI inference router",
       connected: shipyardReady,
       account: shipyardReady ? "Jev Auto" : null,
-      connectUrl: "/api/connect/shipyard/start?returnTo=/assistant",
-      manageUrl: "/settings",
+      connectUrl: "/settings?connect=shipyard",
+      manageUrl: "/settings?connect=shipyard",
     },
     {
       id: "google",
@@ -116,8 +112,8 @@ export async function GET() {
         : "Connect Google Calendar & Gmail",
       connected: googleConn.connected,
       account: googleConn.googleEmail,
-      connectUrl: "/api/connect/google/start?returnTo=/assistant",
-      manageUrl: "/settings",
+      connectUrl: "/settings?connect=google",
+      manageUrl: "/settings?connect=google",
     },
     {
       id: "github",
@@ -127,20 +123,28 @@ export async function GET() {
         : "Connect repos, PRs & issues",
       connected: githubConn.connected,
       account: githubConn.githubLogin ? `@${githubConn.githubLogin}` : null,
-      connectUrl: "/api/connect/github/start?returnTo=/assistant",
-      manageUrl: "/settings",
+      connectUrl: "/settings?connect=github",
+      manageUrl: "/settings?connect=github",
     },
     {
       id: "paybox",
-      name: "PayBox & USDC Wallet",
+      name: "PayBox",
       description: walletReady
-        ? `${shortAddress(walletAddr) ?? "USDC rail active"} · Solana / Base`
-        : "Connect passkey wallet & USDC rail",
+        ? `${shortAddress(walletAddr) ?? "Wallet connected"} · Solana`
+        : "Set limits for second opinions",
       connected: walletReady,
       account: shortAddress(walletAddr),
       walletAddress: walletAddr,
-      connectUrl: "/api/paybox/connect?returnTo=/assistant",
-      manageUrl: "/settings",
+      connectUrl: "/settings?connect=paybox",
+      manageUrl: "/settings?connect=paybox",
+    },
+    {
+      id: "commerce",
+      name: "MoonPay Commerce",
+      description: "Customer payment links",
+      connected: Boolean(commerceConn?.connected),
+      connectUrl: "/settings?connect=commerce",
+      manageUrl: "/settings?connect=commerce",
     },
     {
       id: "dinghy",
@@ -150,8 +154,8 @@ export async function GET() {
         : "Pair iMessage approvals & alerts",
       connected: dinghyConn.connected,
       account: dinghyConn.connected ? "iMessage" : null,
-      connectUrl: "/settings#dinghy",
-      manageUrl: "/settings#dinghy",
+      connectUrl: "/settings?connect=dinghy",
+      manageUrl: "/settings?connect=dinghy",
     },
   ]
 

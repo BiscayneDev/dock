@@ -1,5 +1,6 @@
 "use client"
 
+import ConnectionRow, { ContinueLink } from "./ConnectionRow"
 import { useCallback, useEffect, useState } from "react"
 
 interface GoogleConnectionView {
@@ -28,16 +29,7 @@ export default function GoogleConnectCard() {
     }
   }, [])
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get("google") === "connected") {
-      setNotice("Google Calendar & Gmail connected for this workspace.")
-    } else if (params.get("google") === "error") {
-      const reason = params.get("reason")
-      setError(reason ? `Could not connect Google (${reason}).` : "Could not connect Google.")
-    }
-    void load()
-  }, [load])
+  useEffect(() => { void load() }, [load])
 
   async function disconnect() {
     setBusy(true)
@@ -56,56 +48,20 @@ export default function GoogleConnectCard() {
     } finally {
       setBusy(false)
     }
+
   }
 
   return (
-    <section className="space-y-4">
-      <div>
-        <h2 className="text-sm font-semibold" style={{ color: "var(--dock-ink, #f4f4f6)" }}>
-          Google Calendar &amp; Gmail
-        </h2>
-        <p className="mt-0.5 text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-          Lets Chief inspect upcoming meetings, summarize threads, and prepare briefings scoped strictly to this workspace.
-        </p>
-      </div>
-
-      <div
-        className="space-y-3 rounded-[10px] border p-4"
-        style={{
-          backgroundColor: "var(--dock-panel, #0e0e10)",
-          borderColor: "var(--dock-line, rgba(255,255,255,0.08))",
-        }}
-      >
-        {!status && !error && (
-          <p className="text-sm" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-            Loading…
-          </p>
-        )}
-
-        {status && !status.connected && (
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-0.5">
-              <p className="text-sm" style={{ color: "var(--dock-ink, #f4f4f6)" }}>
-                Not connected.
-              </p>
-              <p className="text-xs" style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>
-                Authorize with Google OAuth (Calendar + Gmail scopes, AES-256-GCM sealed per workspace).
-              </p>
-            </div>
-            <a
-              href="/api/connect/google/start?returnTo=/settings"
-              className="inline-flex min-h-[36px] items-center rounded-[8px] border px-3.5 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] [@media(pointer:coarse)]:min-h-[44px]"
-              style={{
-                borderColor: "var(--dock-line-2, rgba(255,255,255,0.14))",
-                color: "var(--dock-ink, #f4f4f6)",
-              }}
-            >
-              Connect Google
-            </a>
-          </div>
-        )}
-
-        {status?.connected && (
+    <ConnectionRow app="google" connected={status?.connected} account={status?.googleEmail}
+      error={error} notice={notice} reload={load} reset={() => {
+        setConfirming(false)
+        setNotice(null)
+        if (status) setError(null)
+      }}>
+      {status && !status.connected && (
+        <ContinueLink href="/api/connect/google/start?returnTo=/settings">Continue with Google</ContinueLink>
+      )}
+      {status?.connected && (
           <div className="space-y-3">
             <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 text-sm">
               <dt style={{ color: "var(--dock-ink-2, #9b9ba4)" }}>Account</dt>
@@ -168,18 +124,6 @@ export default function GoogleConnectCard() {
             </div>
           </div>
         )}
-
-        {notice && (
-          <p className="text-xs" style={{ color: "var(--dock-ready, #34d399)" }}>
-            {notice}
-          </p>
-        )}
-        {error && (
-          <p className="text-xs" style={{ color: "#f87171" }}>
-            {error}
-          </p>
-        )}
-      </div>
-    </section>
+    </ConnectionRow>
   )
 }
