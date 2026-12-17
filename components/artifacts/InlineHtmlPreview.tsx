@@ -4,8 +4,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   buildSandboxedPreviewSrcDoc,
   INLINE_PREVIEW_SANDBOX,
+  MAX_HTML_PREVIEW_BYTES,
+  utf8ByteLength,
 } from "@/lib/html-preview-pure"
 import { previewExcerpt, previewFeedbackDraft } from "@/lib/preview-feedback"
+import { PreviewFork } from "./PreviewFork"
 
 export interface InlineHtmlPreviewProps {
   id: string
@@ -37,6 +40,10 @@ export function InlineHtmlPreview({
   const [frameHeight, setFrameHeight] = useState<number>(DEFAULT_INLINE_HEIGHT)
   const [copied, setCopied] = useState(false)
 
+  const [fork, setFork] = useState<{
+    id: string; title: string; html: string; expanded: boolean
+  } | null>(null)
+  const forkButton = useRef<HTMLButtonElement>(null)
   const inlineFrame = useRef<HTMLIFrameElement>(null)
   const expandedFrame = useRef<HTMLIFrameElement>(null)
   const source = useRef<HTMLPreElement>(null)
@@ -91,7 +98,11 @@ export function InlineHtmlPreview({
     }
   }, [expanded])
 
-  const canRefine = hasHtmlSource && !externalEmbedUrl && onRefine
+  const local = hasHtmlSource && !externalEmbedUrl && onRefine
+  const canRefine = !fork && local
+  if (fork && (!local || fork.id !== id || fork.html !== html || fork.title !== title || fork.expanded !== expanded)) {
+    setFork(null)
+  }
   if (feedback && (!canRefine || feedback.id !== id || feedback.html !== html || feedback.title !== title)) {
     setFeedback(null)
   }
@@ -101,6 +112,30 @@ export function InlineHtmlPreview({
   }
 
   const displayTitle = (title || "html preview").trim() || "html preview"
+
+  const forkAction = mode === "code" && canRefine && !feedback && utf8ByteLength(html) <= MAX_HTML_PREVIEW_BYTES && (
+    <button
+      ref={forkButton}
+      type="button"
+      title="Edit a temporary local copy"
+      onClick={() => setFork({ id, title, html, expanded })}
+      className="min-h-7 rounded-lg px-2 font-mono text-[11px] text-[#ededef] hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-11"
+    >
+      Fork
+    </button>
+  )
+  const editor = fork && (
+    <PreviewFork
+      id={id}
+      html={html}
+      frame={expanded ? expandedFrame : inlineFrame}
+      height={frameHeight}
+      onDiscard={() => {
+        setFork(null)
+        requestAnimationFrame(() => forkButton.current?.focus())
+      }}
+    />
+  )
 
   function openFeedback() {
     const range = window.getSelection()
@@ -123,6 +158,7 @@ export function InlineHtmlPreview({
       <section
         aria-label={`Inline preview: ${displayTitle}`}
         data-inline-html-preview={id}
+        inert={expanded}
         className="w-full min-w-0 overflow-hidden rounded-[8px] border"
         style={{
           backgroundColor: "#0e0e10",
@@ -145,7 +181,7 @@ export function InlineHtmlPreview({
             {displayTitle}
           </span>
 
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <div className={fork ? "hidden" : "flex min-w-0 flex-wrap items-center gap-1"}>
             {hasHtmlSource && (
               <>
                 <button
@@ -177,6 +213,7 @@ export function InlineHtmlPreview({
               </>
             )}
 
+            {!expanded && forkAction}
             {canRefine && (
               <button
                 ref={refineButton}
@@ -228,10 +265,10 @@ export function InlineHtmlPreview({
           />
         )}
 
-        {mode === "code" && hasHtmlSource ? (
+        {editor && !expanded ? editor : mode === "code" && hasHtmlSource ? (
           <div className="relative" style={{ backgroundColor: "var(--dock-canvas, #0a0a0b)" }}>
             <div
-              className="flex items-center justify-between border-b px-3 py-1.5"
+              className="flex flex-wrap items-center justify-between border-b px-3 py-1.5"
               style={{ borderColor: "var(--dock-line, rgba(255, 255, 255, 0.08))" }}
             >
               <span className="font-mono text-[10.5px]" style={{ color: "#6b6b73" }}>
@@ -320,8 +357,8 @@ export function InlineHtmlPreview({
                 {displayTitle}
               </span>
 
-              <div className="flex shrink-0 items-center gap-1.5">
-                {hasHtmlSource && (
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {hasHtmlSource && !fork && (
                   <>
                     <button
                       type="button"
@@ -355,6 +392,7 @@ export function InlineHtmlPreview({
                     </button>
                   </>
                 )}
+                {forkAction}
                 {validExternalUrl && (
                   <a
                     href={validExternalUrl}
@@ -382,7 +420,7 @@ export function InlineHtmlPreview({
             </header>
 
             <div className="min-h-0 flex-1 overflow-auto" style={{ backgroundColor: "#0e0e10" }}>
-              {mode === "code" && hasHtmlSource ? (
+              {editor ?? (mode === "code" && hasHtmlSource ? (
                 <pre
                   className="h-full overflow-auto p-4 font-mono text-[12.5px] leading-[1.6]"
                   style={{
@@ -422,7 +460,7 @@ export function InlineHtmlPreview({
                     backgroundColor: "#0e0e10",
                   }}
                 />
-              ) : null}
+              ) : null)}
             </div>
           </div>
         </div>
