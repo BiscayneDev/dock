@@ -174,8 +174,15 @@ function Review({ id, onClose, onSaved }: Props) {
             ) : (
               <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save() }}>
                 <label htmlFor={noteId} className="block text-base font-medium tracking-tight lg:text-[22px]">Note to Chief</label>
-                <textarea id={noteId} value={draft} disabled={saving || busy} onChange={event => setDraft(event.target.value)}
-                  placeholder={`What should change in v${shown.version}?`}
+                <textarea id={noteId} value={draft} disabled={saving || busy} maxLength={2000}
+                  onChange={event => setDraft(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      event.currentTarget.form?.requestSubmit()
+                    }
+                  }}
+                  placeholder="What would you like to change?"
                   className={`block h-20 w-full resize-none rounded-lg border border-white/35 bg-[#0a0a0b] p-3 text-base leading-relaxed placeholder:text-[#a1a1a8] lg:h-40 lg:text-sm ${focus}`} />
                 <button type="submit" disabled={busy || saving || refreshFailed || !draft.trim()}
                   className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-[#ededef] px-4 text-[13.5px] font-medium text-[#0a0a0b] enabled:hover:bg-white disabled:cursor-default disabled:opacity-50 ${focus}`}>

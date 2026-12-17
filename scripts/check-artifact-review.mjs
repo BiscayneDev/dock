@@ -32,9 +32,9 @@ const bundle = await build({
         if (status !== 200) return new Response(null, { status })
       }
       const v = query ? version : latest
-      return Response.json({ id:'sample', title:'Studio ' + 'longtitle'.repeat(18),
-        version:v, html:'<h1>Draft '+v+'</h1>',
-        history:Array.from({length:v}, (_,i)=>({version:i+1,note:'Direction '+(i+1)})) })
+      return Response.json({ id:'sample', title:'Field Notes',
+        version:v, html:'<!doctype html><style>body{margin:7%;background:#f7f5ed;color:#15382e;font:16px system-ui}h1{font:normal clamp(48px,10vw,120px)/.96 Georgia;letter-spacing:-.06em;margin:16vh 0 24px}header{border-bottom:1px solid;padding-bottom:16px;font:12px monospace}button{background:#15382e;color:white;border:0;border-radius:40px;padding:14px 22px}</style><header>FIELD NOTES &nbsp; / &nbsp; Draft '+v+'</header><h1>Out of<br>the office.</h1><button>Read the journal →</button>',
+        history:Array.from({length:v}, (_,i)=>({version:i+1,note:'Make the headline feel more editorial. Keep the green.'})) })
     }
     root.render(<StrictMode><ArtifactReview id="sample" onClose={()=>root.unmount()}
       onSaved={v=>saved.push(v)} /></StrictMode>)
@@ -61,6 +61,7 @@ try {
   assert.match(await page.$eval('iframe', el => el.srcdoc), /img-src data:;/)
   for (const [width,height] of [[1440,900],[390,844],[360,720],[1024,768]]) {
     await page.setViewport({ width,height })
+    if (process.env.REVIEW_SHOTS) await page.screenshot({ path: `${process.env.REVIEW_SHOTS}/review-${width}.png` })
     assert.ok(await page.evaluate(() => {
       const box = sel => document.querySelector(sel).getBoundingClientRect()
       const d = box('dialog'), f = box('iframe'), t = box('textarea')
@@ -98,7 +99,11 @@ try {
   await page.click('button[aria-label="Reload latest"]')
   await preview(3)
   assert.equal(await page.$eval('textarea', t => t.value), draft)
-  await page.click(send)
+  assert.equal(await page.$eval('textarea', t => t.maxLength), 2000)
+  await page.focus('textarea')
+  await page.keyboard.down('Control')
+  await page.keyboard.press('Enter')
+  await page.keyboard.up('Control')
   await finish(200)
   await preview(4)
   assert.deepEqual(await page.evaluate(() => window.saved), [4])
