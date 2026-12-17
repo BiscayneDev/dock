@@ -110,6 +110,7 @@ export interface SwarmBriefView extends Omit<Brief, "assignments"> {
 }
 
 export interface SwarmGetResponse {
+  canReviewWork: boolean
   workspaceId: string
   chiefName: string | null
   briefs: SwarmBriefView[]
@@ -156,7 +157,7 @@ async function authenticate() {
   }
   const ws = await ensureWorkspace(supabase, user)
   const state = await loadWorkspaceState(supabase, ws.id)
-  return { supabase, userId: user.id, workspaceId: ws.id, state }
+  return { supabase, userId: user.id, workspaceId: ws.id, canReviewWork: ws.role === "owner", state }
 }
 
 function eventDetail(ev: RunEvent): Record<string, unknown> {
@@ -471,6 +472,7 @@ export async function GET(request: Request) {
     const hydrated = await hydrateBriefs(supabase, workspaceId, state, briefs)
 
     const payload: SwarmGetResponse = {
+      canReviewWork: ctx.canReviewWork,
       workspaceId,
       chiefName: state.chief?.displayName ?? null,
       briefs: hydrated,
