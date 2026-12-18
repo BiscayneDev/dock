@@ -32,3 +32,11 @@ test('Loft sees only current, approved and screened notes',async()=>{
     workspace:'team',run:'run',version:1,training:false,rating:'withdraw',revision:1,
   }})
 })
+
+test('UUID spelling does not change the projected run', async () => {
+  const run = 'cdabcdef-1234-4123-8192-abcdefffffff'
+  const response = await handleLearning(new Request(path+'?view=loft'), {
+    ...ctx, supabase:{rpc:async()=>({data:{...review, stale:false}})}
+  }, run.toUpperCase())
+  assert.equal((await response.json()).event.run, run)
+})
