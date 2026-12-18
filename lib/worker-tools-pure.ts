@@ -397,6 +397,10 @@ export function summarizeToolCallLabel(toolName: string, args: unknown): string 
     case "propose_payout_change": {
       return clipLabel("Staging USDC payout address change for owner approval")
     }
+    case "render_html_preview": {
+      const title = typeof record.title === "string" ? record.title.trim() : ""
+      return clipLabel(title ? `Render HTML preview: ${title}` : "Render HTML preview")
+    }
     default: {
       const safeName = typeof toolName === "string" && toolName.trim() ? toolName.trim() : "tool"
       return clipLabel(`Running ${safeName}`)

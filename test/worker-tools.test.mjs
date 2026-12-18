@@ -204,6 +204,11 @@ test("summarizeToolCallLabel formats all worker tools concisely within 100 chars
     summarizeToolCallLabel("write_deliverable", { title: "Competitor Matrix Q4" }),
     "Writing deliverable: Competitor Matrix Q4",
   )
+  assert.equal(
+    summarizeToolCallLabel("render_html_preview", { title: "landing-page" }),
+    "Render HTML preview: landing-page",
+  )
+  assert.equal(summarizeToolCallLabel("render_html_preview", {}), "Render HTML preview")
   assert.equal(summarizeToolCallLabel("custom_probe", {}), "Running custom_probe")
 
   const huge = summarizeToolCallLabel("web_search", { query: "x".repeat(250) })
@@ -471,4 +476,75 @@ test("Chief worker run exposes stage_swarm_brief and inspect_workspace in build 
   assert.equal(stageRes.spentCents, 0)
   assert.equal(stageRes.briefId, "brief-123")
   assert.equal(stagedParams.budgetCents, 40)
+})
+
+test("render_html_preview is gated by htmlPreviewEnabled and RunMode, validates HTML, and invokes onHtmlPreview", async () => {
+  // Plan and explore modes filter out render_html_preview even when htmlPreviewEnabled: true
+  for (const mode of /** @type {const} */ (["plan", "explore"])) {
+    const gatedTools = buildWorkerTools({
+      admin: fakeAdmin,
+      workspaceId: "ws-1",
+      ownerId: "user-1",
+      runId: "run-1",
+      mode,
+      htmlPreviewEnabled: true,
+    })
+    assert.equal("render_html_preview" in gatedTools, false, `must not expose render_html_preview in ${mode}`)
+  }
+
+  const previews = []
+  const events = []
+  const buildPreviewTools = buildWorkerTools({
+    admin: fakeAdmin,
+    workspaceId: "ws-1",
+    ownerId: "user-1",
+    runId: "run-html",
+    mode: "build",
+    htmlPreviewEnabled: true,
+    recordEvent: async (kind, data) => {
+      events.push({ kind, data })
+    },
+    onHtmlPreview: (p) => {
+      previews.push(p)
+    },
+  })
+
+  assert.ok("render_html_preview" in buildPreviewTools)
+
+  // Valid HTML succeeds and calls onHtmlPreview + recordEvent
+  const validHtml = "<!doctype html><html><body><main><h1>Shipyard Launchpad</h1><p>Verified pricing</p></main></body></html>"
+  const okRes = await buildPreviewTools.render_html_preview.execute(
+    { title: 'Launchpad "v1"', html: validHtml },
+    /** @type {any} */ ({}),
+  )
+  assert.equal(okRes.ok, true)
+  assert.equal(okRes.title, 'Launchpad "v1"')
+  assert.equal(okRes.byteLength, Buffer.byteLength(validHtml, "utf8"))
+  assert.match(okRes.instruction, /```html title="Launchpad 'v1'"/)
+  assert.deepEqual(previews, [{ title: 'Launchpad "v1"', html: validHtml }])
+  assert.deepEqual(events, [
+    { kind: "html_preview", data: { title: 'Launchpad "v1"', byteLength: Buffer.byteLength(validHtml, "utf8") } },
+  ])
+
+  // Embedded triple backticks fail cleanly
+  const fencedHtml = "<!doctype html><html><body><pre>```js\nconsole.log(1)\n```</pre></body></html>"
+  const backtickRes = await buildPreviewTools.render_html_preview.execute(
+    { title: "Bad Fences", html: fencedHtml },
+    /** @type {any} */ ({}),
+  )
+  assert.deepEqual(backtickRes, {
+    ok: false,
+    error: "HTML preview must not contain markdown code fences.",
+  })
+  assert.equal(previews.length, 1)
+
+  // Oversized HTML (> 96 KB) fails cleanly
+  const hugeHtml = `<!doctype html><html><body><div>${"x".repeat(97 * 1024)}</div></body></html>`
+  const hugeRes = await buildPreviewTools.render_html_preview.execute(
+    { title: "Too Large", html: hugeHtml },
+    /** @type {any} */ ({}),
+  )
+  assert.equal(hugeRes.ok, false)
+  assert.match(hugeRes.error, /exceeds the 96 KB limit/)
+  assert.equal(previews.length, 1)
 })

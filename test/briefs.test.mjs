@@ -214,6 +214,33 @@ test("assignments: id and dependsOn are preserved through validation", () => {
   assert.deepEqual(p.assignments[1].dependsOn, ["research"])
 })
 
+test("assignments: landingBinding plain object is preserved and non-object/array values are ignored", () => {
+  const p = validateBrief(
+    {
+      goal: "Build landing page",
+      deliverables: ["index.html"],
+      assignments: [
+        {
+          id: "build",
+          agent: "builder",
+          prompt: "Build hero and pricing.",
+          landingBinding: { repo: "shipyard/web", path: "public/index.html" },
+        },
+        {
+          id: "review",
+          agent: "scout",
+          prompt: "Audit copy.",
+          landingBinding: ["invalid-array"],
+        },
+      ],
+    },
+    MAX,
+  )
+  assert.equal(typeof p, "object")
+  assert.deepEqual(p.assignments[0].landingBinding, { repo: "shipyard/web", path: "public/index.html" })
+  assert.equal(p.assignments[1].landingBinding, undefined)
+})
+
 test("assignments: unknown or cyclic dependencies reject the block", () => {
   const unknown = validateBrief(
     {

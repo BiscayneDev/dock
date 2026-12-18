@@ -25,6 +25,7 @@ import {
   type FallbackSynthesisInput,
 } from "@/lib/swarm-synthesis-server"
 import { processRun, type WorkerStreamEvent } from "@/lib/worker"
+import { nextStreamWaveAction } from "@/lib/worker-upstream-pure"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -39,7 +40,6 @@ const SSE_HEADERS: Record<string, string> = {
 const KEEPALIVE_INTERVAL_MS = 12_000
 const TAIL_POLL_MS = 800
 const MAX_STREAM_MS = 240_000
-const TERMINAL_RUN_STATUSES = new Set<string>(["succeeded", "failed", "cancelled"])
 
 type RawRow = Record<string, unknown>
 
@@ -180,26 +180,16 @@ export async function POST(request: Request) {
           200,
         )
 
-        const { data: queuedRows, error: queuedErr } = await admin
+        const { data: initialRows, error: initialErr } = await admin
           .from("task_runs")
           .select("*")
           .eq("workspace_id", workspaceId)
           .contains("payload", { briefId })
-          .eq("status", "queued")
           .order("created_at", { ascending: true })
-          .limit(8)
-        if (queuedErr) throw new Error(`task_runs: ${queuedErr.message}`)
+          .limit(12)
+        if (initialErr) throw new Error(`task_runs: ${initialErr.message}`)
 
-        const candidates = (queuedRows ?? []) as unknown as RawRow[]
-        let totalRunCount = candidates.length
-        if (totalRunCount === 0) {
-          const { count } = await admin
-            .from("task_runs")
-            .select("id", { count: "exact", head: true })
-            .eq("workspace_id", workspaceId)
-            .contains("payload", { briefId })
-          totalRunCount = count ?? brief.assignments.length
-        }
+        const totalRunCount = (initialRows ?? []).length || brief.assignments.length
 
         send({
           type: "swarm_started",
@@ -329,23 +319,37 @@ export async function POST(request: Request) {
           }
         }
 
-        if (candidates.length > 0) {
-          await Promise.all(candidates.map((candidate) => claimAndStreamOne(candidate)))
-        }
-
-        // Wait briefly if another worker holds a sibling run that is still finishing.
-        while (Date.now() < deadlineMs - 5_000) {
-          const { data: checkRows } = await admin
+        while (!request.signal.aborted && !closed && Date.now() < deadlineMs - 5_000) {
+          const { data: waveRows, error: waveErr } = await admin
             .from("task_runs")
-            .select("status")
+            .select("*")
             .eq("workspace_id", workspaceId)
             .contains("payload", { briefId })
-          const statuses = ((checkRows ?? []) as Array<{ status: string }>).map((r) => r.status)
-          if (statuses.length === 0 || statuses.every((s) => TERMINAL_RUN_STATUSES.has(s))) {
+            .order("created_at", { ascending: true })
+            .limit(12)
+          if (waveErr) throw new Error(`task_runs: ${waveErr.message}`)
+
+          const rawRows = (waveRows ?? []) as unknown as RawRow[]
+          const rows = rawRows.map((r) => ({
+            id: String(r.id ?? ""),
+            status: String(r.status ?? ""),
+            payload: r.payload,
+          }))
+          const action = nextStreamWaveAction(rows)
+          if (action.kind === "done") {
             break
           }
+          if (action.kind === "claim") {
+            const rawById = new Map(rawRows.map((r) => [String(r.id ?? ""), r]))
+            const waveCandidates = action.runIds
+              .map((id) => rawById.get(id))
+              .filter((r): r is RawRow => Boolean(r))
+            if (waveCandidates.length > 0) {
+              await Promise.all(waveCandidates.map((c) => claimAndStreamOne(c)))
+            }
+            continue
+          }
           await sleepWithAbort(TAIL_POLL_MS, request.signal)
-          if (request.signal.aborted) break
         }
 
         send({ type: "chief_synthesizing", briefId })

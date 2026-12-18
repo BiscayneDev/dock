@@ -191,6 +191,9 @@ export async function createBriefs(
           ...(a.id ? { id: a.id } : {}),
           ...(a.dependsOn && a.dependsOn.length > 0 ? { dependsOn: a.dependsOn } : {}),
           ...(a.requiresProposal ? { requiresProposal: true } : {}),
+          ...(a.landingBinding && typeof a.landingBinding === "object" && !Array.isArray(a.landingBinding)
+            ? { landingBinding: a.landingBinding }
+            : {}),
         })),
         budget_cents: p.budgetCents,
         risk_flags: p.riskFlags,
@@ -397,7 +400,16 @@ export async function approveBrief(
       })
       const dependsOnStepIds = (stepAssignments[node.index].dependsOn ?? []).filter((id) => runIdByStepId.has(id))
       const dependsOnRunIds = dependsOnStepIds.map((id) => runIdByStepId.get(id) as string)
-      const payload = { ...run.payload, stepId: node.id, dependsOnStepIds, dependsOnRunIds, ...(a.requiresProposal ? { requiresProposal: true } : {}) }
+      const payload = {
+        ...run.payload,
+        stepId: node.id,
+        dependsOnStepIds,
+        dependsOnRunIds,
+        ...(a.requiresProposal ? { requiresProposal: true } : {}),
+        ...(a.landingBinding && typeof a.landingBinding === "object" && !Array.isArray(a.landingBinding)
+          ? { landingBinding: a.landingBinding }
+          : {}),
+      }
       const { error: stampError } = await client.from("task_runs").update({ payload }).eq("id", run.id)
       if (stampError) throw new Error(`runs: ${stampError.message}`)
       runs.push({ ...run, payload })

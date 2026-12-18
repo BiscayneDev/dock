@@ -47,6 +47,8 @@ export interface Assignment {
   requiresProposal?: boolean
   /** Step ids that must succeed before this assignment may run. */
   dependsOn?: string[]
+  /** Optional landing-page binding metadata forwarded into task_runs.payload and Inbox artifact messages. */
+  landingBinding?: Record<string, unknown>
 }
 
 export const MAX_SKILLS_PER_ASSIGNMENT = 8
@@ -151,6 +153,9 @@ function parseAssignments(raw: unknown): Assignment[] | string {
     const assignment: Assignment = { agentKey, prompt, skills }
     if (id) assignment.id = id
     if (dependsOn && dependsOn.length > 0) assignment.dependsOn = dependsOn
+    if (a.landingBinding && typeof a.landingBinding === "object" && !Array.isArray(a.landingBinding)) {
+      assignment.landingBinding = a.landingBinding as Record<string, unknown>
+    }
     out.push(assignment)
   }
 
