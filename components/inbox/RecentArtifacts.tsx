@@ -24,7 +24,7 @@ export function RecentArtifacts() {
   if (!items.length) return null
   return (
     <section aria-label="Recent work" className="text-[var(--dock-ink)]">
-      <h2 className="mb-1 text-xs font-medium text-[var(--dock-ink-2)]">Recent work from Chief</h2>
+      <h2 className="mb-1 text-[15px] font-semibold">Ready to review</h2>
       {items.map((item) => (
         <button
           key={item.id}
@@ -35,6 +35,7 @@ export function RecentArtifacts() {
           <FileCode2 size={16} aria-hidden className="shrink-0 text-[var(--dock-ink-2)]" />
           <span className="flex-1 truncate font-medium">{item.title}</span>
           <span className="font-mono text-xs text-[var(--dock-ink-2)]">v{item.version}</span>
+          <span className="text-xs">Open</span>
           <ArrowUpRight size={16} aria-hidden className="mr-1 shrink-0" />
         </button>
       ))}

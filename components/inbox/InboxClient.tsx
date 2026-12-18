@@ -1,9 +1,17 @@
 "use client"
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { overview, subject, threadHref } from "@/lib/inbox-overview"
+import { ArrowUpRight, ChevronDown, CircleCheck, CircleDashed, CircleAlert, Search } from "lucide-react"
+import { filterInbox, searchInbox } from "@/lib/inbox-query"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { decisionInboxKey, deepLinkNeedsAllFilter, pinDeepLinkedItem, readDeepLinkId } from "@/lib/dock-deep-links"
+import {
+  decisionInboxKey,
+  deepLinkNeedsAllFilter,
+  pinDeepLinkedItem,
+  readDeepLinkId,
+} from "@/lib/dock-deep-links"
 import { RecentArtifacts } from "./RecentArtifacts"
 import { DecisionCard } from "./DecisionCard"
 import type { InboxCardItem, InboxCounts, InboxResponse } from "./types"
@@ -13,8 +21,8 @@ type InboxFilter = "all" | "needs-you" | "running" | "done"
 const FILTERS: Array<{ id: InboxFilter; label: string }> = [
   { id: "all", label: "All" },
   { id: "needs-you", label: "Needs you" },
-  { id: "running", label: "Running" },
-  { id: "done", label: "Done" },
+  { id: "running", label: "Ongoing" },
+  { id: "done", label: "History" },
 ]
 
 const POLL_MS = 15_000
@@ -36,39 +44,7 @@ function relative(iso: string): string {
   return `${Math.floor(h / 24)}d ago`
 }
 
-function statusChip(label: string, tone: "ready" | "error" | "muted") {
-  const dotColor =
-    tone === "ready"
-      ? "var(--dock-ready)"
-      : tone === "error"
-        ? "#f0b9b9"
-        : "#6b6b73"
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px]"
-      style={{
-        color: tone === "error" ? "#f0b9b9" : "var(--dock-ink)",
-        borderColor: "var(--dock-line-2)",
-      }}
-      role="status"
-    >
-      <span
-        aria-hidden="true"
-        className="h-[5px] w-[5px] rounded-full"
-        style={{ backgroundColor: dotColor }}
-      />
-      {label}
-    </span>
-  )
-}
-
-function AlertCard({
-  item,
-  onChanged,
-}: {
-  item: InboxCardItem
-  onChanged: () => Promise<void> | void
-}) {
+function AlertCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => Promise<void> | void }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const id = String(item.raw?.id ?? "")
@@ -161,13 +137,7 @@ function AlertCard({
   )
 }
 
-function BriefCard({
-  item,
-  onChanged,
-}: {
-  item: InboxCardItem
-  onChanged: () => Promise<void> | void
-}) {
+function BriefCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => Promise<void> | void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const id = String(item.raw?.id ?? "")
@@ -263,66 +233,60 @@ function BriefCard({
   )
 }
 
-function RunCard({ item }: { item: InboxCardItem }) {
-  const tone =
-    item.status === "failed" || item.status === "cancelled"
-      ? "error"
-      : item.status === "succeeded"
-        ? "ready"
-        : "muted"
+function ActivityRow({ item, children }: { item: InboxCardItem; children?: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const payload = item.raw?.payload as { prompt?: unknown } | undefined
+  const failed = item.status === "failed"
+  const Icon = failed || item.needsHuman ? CircleAlert : item.group === "running" ? CircleDashed : CircleCheck
+  const thread = threadHref(item)
+  const title = children
+    ? subject(null, item.title)
+    : item.needsHuman && item.type === "run"
+      ? item.title
+      : subject(payload?.prompt, item.summary || item.title)
+  const agent =
+    item.type === "message" ? item.title : item.kind === "run" ? "Task" : item.kind.replaceAll("_", " ")
+  const status = item.status === "succeeded" ? "Completed" : item.status.replaceAll("_", " ")
   return (
-    <li
-      className="flex flex-col gap-2 rounded-[10px] border p-4"
-      style={{
-        backgroundColor: "var(--dock-panel)",
-        borderColor: "var(--dock-line)",
-      }}
-    >
-      <header className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] uppercase tracking-[0.045em]" style={{ color: "var(--dock-ink-2)" }}>
-          Run
+    <li className="border-b border-[var(--dock-line)] last:border-0">
+      <button
+        type="button"
+        data-inbox-row
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="group flex w-full items-center gap-3 rounded-md py-3.5 text-left hover:bg-[var(--dock-panel)]"
+      >
+        <Icon
+          aria-hidden
+          size={16}
+          className={`shrink-0 ${failed ? "text-[#f0b9b9]" : "text-[var(--dock-ink-2)]"}`}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">{title}</span>
+          <span className="mt-1 block truncate text-xs text-[var(--dock-ink-2)]">
+            {agent} · {status}
+          </span>
         </span>
-        <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+        <time dateTime={item.updatedAt} className="shrink-0 text-xs tabular-nums text-[var(--dock-ink-2)]">
           {relative(item.updatedAt)}
-        </span>
-      </header>
-      <p className="text-[14px] font-medium" style={{ color: "var(--dock-ink)" }}>
-        {item.title}
-      </p>
-      <div className="flex flex-wrap items-center gap-3">
-        {statusChip(item.status, tone)}
-        <Link
-          href="/work"
-          className="text-[12.5px] underline-offset-4 hover:underline"
-          style={{ color: "var(--dock-ink-2)" }}
-        >
-          Inspect in Work -&gt;
-        </Link>
-      </div>
-    </li>
-  )
-}
-
-function MessageCard({ item }: { item: InboxCardItem }) {
-  return (
-    <li
-      className="flex flex-col gap-1.5 rounded-[10px] border p-4"
-      style={{
-        backgroundColor: "var(--dock-panel)",
-        borderColor: "var(--dock-line)",
-      }}
-    >
-      <header className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] uppercase tracking-[0.045em]" style={{ color: "var(--dock-ink-2)" }}>
-          {item.kind}
-        </span>
-        <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
-          {relative(item.createdAt)}
-        </span>
-      </header>
-      <p className="text-[13.5px] leading-[1.55]" style={{ color: "var(--dock-ink)" }}>
-        {item.summary}
-      </p>
+        </time>
+        <ChevronDown aria-hidden size={15} className={open ? "rotate-180" : ""} />
+      </button>
+      {open &&
+        (children ? (
+          <ul className="pb-4">{children}</ul>
+        ) : (
+          <div className="space-y-3 pb-5 pl-7 text-sm leading-relaxed">
+            {item.summary && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.summary}</p>}
+            <Link
+              className="inline-flex min-h-11 items-center gap-1 underline underline-offset-4"
+              href={thread ?? (item.type === "run" ? "/work" : "/assistant")}
+            >
+              {thread ? "Continue conversation" : item.type === "run" ? "Open Work" : "Talk to Chief"}
+              <ArrowUpRight size={14} />
+            </Link>
+          </div>
+        ))}
     </li>
   )
 }
@@ -336,7 +300,7 @@ function InboxInner() {
 
   const [filter, setFilter] = useState<InboxFilter>(urlFilter)
   const [search, setSearch] = useState("")
-  const [debouncedQuery, setDebouncedQuery] = useState("")
+  const query = search.trim()
   const [data, setData] = useState<InboxResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -344,11 +308,6 @@ function InboxInner() {
   useEffect(() => {
     setFilter(urlFilter)
   }, [urlFilter])
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(search.trim()), 180)
-    return () => clearTimeout(t)
-  }, [search])
 
   const selectFilter = useCallback(
     (next: InboxFilter) => {
@@ -362,21 +321,25 @@ function InboxInner() {
     [router, searchParams],
   )
 
+  const pending = useRef(0)
   const load = useCallback(async () => {
+    const generation = ++pending.current
     try {
-      const res = await fetch(`/api/inbox?filter=${filter}&q=${encodeURIComponent(debouncedQuery)}`, {
+      const res = await fetch("/api/inbox?filter=all&q=", {
         cache: "no-store",
       })
       const json = (await res.json()) as InboxResponse & { error?: string }
       if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`)
+      if (pending.current !== generation) return
       setData(json)
       setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load the inbox.")
+      if (pending.current === generation)
+        setError(e instanceof Error ? e.message : "Could not load the inbox.")
     } finally {
-      setLoading(false)
+      if (pending.current === generation) setLoading(false)
     }
-  }, [filter, debouncedQuery])
+  }, [])
 
   useEffect(() => {
     void load()
@@ -388,7 +351,8 @@ function InboxInner() {
   }, [load])
 
   const counts: InboxCounts = data?.counts ?? { all: 0, "needs-you": 0, running: 0, done: 0 }
-  const items = pinDeepLinkedItem(data?.items ?? [], deepLinkKey)
+  const matches = filterInbox(searchInbox(data?.items ?? [], query), filter) as InboxCardItem[]
+  const items = pinDeepLinkedItem(matches, deepLinkKey)
 
   // Deep link (?d=<decisionId>): widen a narrowed filter once when the target is not in view,
   // then scroll it into view once. Without ?d= nothing here runs.
@@ -396,7 +360,7 @@ function InboxInner() {
   const scrolledRef = useRef(false)
   useEffect(() => {
     if (!deepLinkId || !data || widenedRef.current) return
-    if (deepLinkNeedsAllFilter(data.items, deepLinkKey, filter)) {
+    if (deepLinkNeedsAllFilter(filterInbox(data.items, filter), deepLinkKey, filter)) {
       widenedRef.current = true
       selectFilter("all")
     }
@@ -410,72 +374,112 @@ function InboxInner() {
     }
   }, [data, deepLinkId])
 
+  const home = filter === "all" && !query && !deepLinkId
+  const { attention, active, recent } = overview(items)
+  const complete =
+    !error && data?.sources.decisions && data.sources.runs && data.sources.briefs && data.sources.messages
+  const rows = (entries: InboxCardItem[]) => (
+    <ul>
+      {entries.map((item) => {
+        const highlighted = deepLinkKey !== null && item.key.toLowerCase() === deepLinkKey
+        const card =
+          item.type === "decision" ? (
+            <DecisionCard key={item.key} item={item} onChanged={load} highlighted={highlighted} />
+          ) : item.type === "alert" ? (
+            <AlertCard key={item.key} item={item} onChanged={load} />
+          ) : item.type === "brief" ? (
+            <BriefCard key={item.key} item={item} onChanged={load} />
+          ) : null
+        if (card)
+          return item.group === "needs-you" || highlighted ? (
+            card
+          ) : (
+            <ActivityRow item={item} key={item.key}>
+              {card}
+            </ActivityRow>
+          )
+        return <ActivityRow key={item.key} item={item} />
+      })}
+    </ul>
+  )
+  const section = (label: string, entries: InboxCardItem[], key: InboxFilter) =>
+    entries.length ? (
+      <section>
+        <div className="flex items-center justify-between">
+          <h2 className="py-2 text-[15px] font-semibold">{label}</h2>
+          {counts[key] > entries.length && (
+            <button
+              type="button"
+              className="min-h-11 text-xs text-[var(--dock-ink-2)] hover:underline"
+              onClick={() => selectFilter(key)}
+            >
+              View all {counts[key]} →
+            </button>
+          )}
+        </div>
+        {rows(entries)}
+      </section>
+    ) : null
   return (
     <div
-      className="mx-auto flex w-full max-w-[820px] flex-col gap-5 px-5 pb-24 pt-2 lg:px-8"
+      className="mx-auto flex w-full max-w-[820px] flex-col gap-6 px-5 pb-24 pt-3 text-[var(--dock-ink)] lg:px-8"
       data-testid="inbox"
+      onKeyDown={(event) => {
+        if (
+          event.ctrlKey ||
+          event.metaKey ||
+          event.altKey ||
+          event.nativeEvent.isComposing ||
+          !(event.target instanceof HTMLElement)
+        )
+          return
+        const row = event.target.closest("[data-inbox-row]")
+        if (!row) return
+        const keys = ["j", "k", "ArrowUp", "ArrowDown"]
+        if (!keys.includes(event.key)) return
+        const buttons = Array.from(
+          event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-inbox-row]"),
+        )
+        const index = buttons.findIndex((b) => b === row)
+        event.preventDefault()
+        buttons[index + (event.key === "j" || event.key === "ArrowDown" ? 1 : -1)]?.focus()
+      }}
     >
-      <header className="flex flex-col gap-1.5">
-        <h1 className="dock-entry-title" style={{ color: "var(--dock-ink)" }}>
-          Inbox
-        </h1>
-        <p className="text-[14px]" style={{ color: "var(--dock-ink-2)" }}>
-          Review the work. Tell Chief what to change.
-        </p>
-      </header>
-
-      {filter === "all" && !debouncedQuery && !deepLinkId && <RecentArtifacts />}
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Filter inbox"
-          className="flex flex-wrap gap-1 rounded-[8px] border p-1"
-          style={{
-            backgroundColor: "var(--dock-panel)",
-            borderColor: "var(--dock-line)",
-          }}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="dock-entry-title">Inbox</h1>
+        <Link
+          href="/assistant"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--dock-ink)] px-4 text-sm font-medium text-[var(--dock-panel)]"
         >
-          {FILTERS.map((f) => {
-            const active = filter === f.id
-            return (
-              <button
-                key={f.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => selectFilter(f.id)}
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] px-3 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
-                style={{
-                  backgroundColor: active ? "var(--dock-selection)" : "transparent",
-                  color: active ? "var(--dock-ink)" : "var(--dock-ink-2)",
-                  fontWeight: active ? 500 : 400,
-                }}
-              >
-                <span>{f.label}</span>
-                {!loading && (
-                  <span className="font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
-                    {counts[f.id]}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+          Ask Chief <ArrowUpRight aria-hidden size={15} />
+        </Link>
+      </header>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--dock-line)]">
+        <div role="group" aria-label="Filter inbox" className="flex max-w-full gap-4 overflow-x-auto">
+          {FILTERS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={filter === id}
+              onClick={() => selectFilter(id)}
+              className="min-h-11 shrink-0 border-b-2 border-transparent text-[13px] text-[var(--dock-ink-2)] aria-pressed:border-current aria-pressed:text-[var(--dock-ink)]"
+            >
+              {id === "all" && !query ? "Overview" : label}
+              {id === "needs-you" && counts[id] > 0 ? ` · ${counts[id]}` : ""}
+            </button>
+          ))}
         </div>
-
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter decisions and runs…"
-          aria-label="Search inbox"
-          className="min-h-[36px] min-w-[200px] flex-1 rounded-[8px] border px-3 text-[13px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 sm:max-w-[260px]"
-          style={{
-            backgroundColor: "var(--dock-panel)",
-            color: "var(--dock-ink)",
-            borderColor: "var(--dock-line)",
-          }}
-        />
+        <label className="flex min-h-11 items-center gap-2 text-[var(--dock-ink-2)]">
+          <Search size={14} />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search inbox"
+            aria-label="Search inbox"
+            className="w-36 bg-transparent text-sm"
+          />
+        </label>
       </div>
 
       {error ? (
@@ -519,39 +523,45 @@ function InboxInner() {
           />
           Loading inbox…
         </div>
-      ) : items.length === 0 ? (
-        <div
-          className="rounded-[10px] border px-6 py-9"
-          style={{
-            backgroundColor: "var(--dock-panel)",
-            borderColor: "var(--dock-line)",
-          }}
-        >
-          <p className="text-[14px] font-medium" style={{ color: "var(--dock-ink)" }}>
-            Inbox clear
-          </p>
-          <p className="mt-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
-            Proposed swarm briefs, money-gate approvals, and completed run outcomes appear here when they need your decision.
-          </p>
-        </div>
+      ) : home ? (
+        <>
+          {!complete ? (
+            <p role="status">Some updates couldn’t load.</p>
+          ) : (
+            attention.length === 0 && (
+              <p className="flex items-center gap-2 text-sm text-[var(--dock-ink-2)]">
+                <CircleCheck size={16} aria-hidden />
+                No decisions waiting on you.
+              </p>
+            )
+          )}
+          {section("Needs you", attention, "needs-you")}
+          <RecentArtifacts />
+          {section("Latest updates", recent, "done")}
+          {active.length > 0 && (
+            <details className="border-t border-[var(--dock-line)]">
+              <summary className="cursor-pointer py-4 text-sm font-medium text-[var(--dock-ink-2)]">
+                Ongoing work · {counts.running}
+              </summary>
+              {rows(active)}
+              {counts.running > active.length && (
+                <button
+                  type="button"
+                  className="min-h-11 text-sm hover:underline"
+                  onClick={() => selectFilter("running")}
+                >
+                  View all {counts.running} →
+                </button>
+              )}
+            </details>
+          )}
+        </>
+      ) : items.length ? (
+        rows(items)
       ) : (
-        <ul className="flex flex-col gap-3">
-          {items.map((item) => {
-            if (item.type === "decision")
-              return (
-                <DecisionCard
-                  key={item.key}
-                  item={item}
-                  onChanged={load}
-                  highlighted={deepLinkKey !== null && item.key.toLowerCase() === deepLinkKey}
-                />
-              )
-            if (item.type === "alert") return <AlertCard key={item.key} item={item} onChanged={load} />
-            if (item.type === "brief") return <BriefCard key={item.key} item={item} onChanged={load} />
-            if (item.type === "run") return <RunCard key={item.key} item={item} />
-            return <MessageCard key={item.key} item={item} />
-          })}
-        </ul>
+        <p className="text-sm text-[var(--dock-ink-2)]">
+          {query ? "No matching updates." : "No updates here right now."}
+        </p>
       )}
     </div>
   )

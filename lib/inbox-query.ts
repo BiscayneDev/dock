@@ -348,7 +348,7 @@ export function searchInbox(items: InboxItem[], query: string): InboxItem[] {
   const q = query.trim().toLowerCase()
   if (!q) return items
   return items.filter((i) =>
-    [i.title, i.summary, i.artifactRef ?? "", i.kind, i.status, i.raw?.goal, i.raw?.content]
+    [i.title, i.summary, i.artifactRef ?? "", i.kind, i.status, i.raw?.goal, i.raw?.content, (i.raw?.payload as { prompt?: unknown } | undefined)?.prompt]
       .filter((v): v is string => typeof v === "string")
       .some((v) => v.toLowerCase().includes(q)),
   )
