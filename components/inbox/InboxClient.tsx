@@ -496,6 +496,9 @@ function InboxInner() {
         </p>
       ) : null}
 
+      {data?.signedIn && !complete && !error && (
+        <p role="status">Some updates may be missing. Check Work for outstanding requests.</p>
+      )}
       {data?.signedIn === false ? (
         <div
           className="rounded-[10px] border px-6 py-9 text-[13.5px]"
@@ -525,15 +528,11 @@ function InboxInner() {
         </div>
       ) : home ? (
         <>
-          {!complete ? (
-            <p role="status">Some updates couldn’t load.</p>
-          ) : (
-            attention.length === 0 && (
-              <p className="flex items-center gap-2 text-sm text-[var(--dock-ink-2)]">
-                <CircleCheck size={16} aria-hidden />
-                No decisions waiting on you.
-              </p>
-            )
+          {complete && attention.length === 0 && (
+            <p className="flex items-center gap-2 text-sm text-[var(--dock-ink-2)]">
+              <CircleCheck size={16} aria-hidden />
+              No decisions waiting on you.
+            </p>
           )}
           {section("Needs you", attention, "needs-you")}
           <RecentArtifacts />

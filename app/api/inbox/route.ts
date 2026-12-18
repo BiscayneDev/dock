@@ -8,6 +8,7 @@ import { resolveWorkspaceGoogleAccessToken, searchGmailMessages } from "@/lib/go
 import { toInboxEmails, type InboxEmail } from "@/lib/inbox-email"
 import { listAlerts, type AlertRecord } from "@/lib/alerts"
 import { listEventsForRuns } from "@/lib/queue"
+import { withPending } from "@/lib/inbox-pending"
 import { queryInbox, type InboxFilter, type InboxItem } from "@/lib/inbox-query"
 import {
   expireDueDecisions,
@@ -181,8 +182,24 @@ export async function GET(request: Request) {
       })),
       eventsByRun,
     )
-    decisions = await listDecisions(ctx.supabase, ctx.workspaceId)
-    sources.decisions = true
+    // Additional history is read-only: do not replay approvals or create decisions
+    // for historical runs outside the normal sync window.
+    const [runWindow, decisionWindow] = await Promise.all([
+      withPending((runRows ?? []) as Array<Record<string, unknown> & { id: string }>, 100, async () => {
+        const { data, error } = await ctx.supabase.from("task_runs").select("*")
+          .eq("workspace_id", ctx.workspaceId).eq("status", "awaiting_approval")
+          .order("updated_at", { ascending: true }).limit(100)
+        if (error) throw error
+        return data ?? []
+      }),
+      listDecisions(ctx.supabase, ctx.workspaceId).then(recent =>
+        withPending(recent, 200, () => listDecisions(ctx.supabase, ctx.workspaceId, { status: "pending" })),
+      ),
+    ])
+    runs = runWindow.rows
+    sources.runs = runWindow.complete
+    decisions = decisionWindow.rows
+    sources.decisions = decisionWindow.complete
   } catch {
     // A failed source must not blank the whole inbox; the other sources still render.
   }
@@ -204,8 +221,15 @@ export async function GET(request: Request) {
       .order("created_at", { ascending: false })
       .limit(50)
     if (error) throw new Error(error.message)
-    briefs = (data ?? []) as Record<string, unknown>[]
-    sources.briefs = true
+    const briefWindow = await withPending((data ?? []) as Array<Record<string, unknown> & { id: string }>, 50, async () => {
+      const result = await ctx.supabase.from("project_briefs").select("*")
+        .eq("workspace_id", ctx.workspaceId).eq("state", "proposed")
+        .order("created_at", { ascending: true }).limit(50)
+      if (result.error) throw result.error
+      return result.data ?? []
+    })
+    briefs = briefWindow.rows
+    sources.briefs = briefWindow.complete
   } catch {
     briefs = []
   }
