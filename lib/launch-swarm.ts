@@ -7,6 +7,14 @@
  */
 
 import { detectRiskFlags } from "./briefs.ts"
+import {
+  composeLandingAuditWavePrompt,
+  composeLandingDesignWavePrompt,
+  DEFAULT_LANDING_TARGET_PATH,
+  resolveLandingDesignerKey,
+  validateLandingBinding,
+  type LandingBinding,
+} from "./landing-sync.ts"
 import { planSwarm } from "./swarm-plan.ts"
 
 export const LAUNCH_SPECIALIST_KEYS = ["scout", "builder", "deal-flow", "baron"] as const
@@ -65,6 +73,8 @@ export interface LaunchAssignment {
   dependsOn?: string[]
   /** The run only counts as done if it stages a draft PR. */
   requiresProposal?: boolean
+  /** Optional landing page repository binding attached to the design wave. */
+  landingBinding?: LandingBinding
 }
 
 export interface LaunchSwarmProposal {
@@ -96,6 +106,7 @@ export interface LaunchSwarmInput {
   rules?: string[]
   roster?: LaunchRosterEntry[]
   budgetCents?: number
+  landingBinding?: LandingBinding | null
 }
 
 function cleanField(value: string | null | undefined, maxLen = 140): string | null {
@@ -302,6 +313,61 @@ export function composeLaunchSwarmBrief(input: LaunchSwarmInput): LaunchSwarmPro
 
   // Repo fixes are not venture work: one builder, a PR as the deliverable, nothing about pricing.
   const repoText = `${goal}\n${fields.story ?? ""}\n${fields.source ?? ""}`
+  if (planned.archetype === "landing_sync" || input.landingBinding != null) {
+    const validatedBinding =
+      input.landingBinding != null ? validateLandingBinding(input.landingBinding) : null
+    const slugFallback = !validatedBinding?.ok ? extractRepoSlug(repoText) : null
+    const effectiveBinding: LandingBinding | null = validatedBinding?.ok
+      ? validatedBinding.value
+      : slugFallback
+        ? {
+            productRepo: slugFallback,
+            landingRepo: slugFallback,
+            targetPath: DEFAULT_LANDING_TARGET_PATH,
+            liveUrl: null,
+          }
+        : null
+
+    const designerKey = resolveLandingDesignerKey(input.roster)
+
+    return {
+      goal,
+      context,
+      deliverables: [
+        "Capability & drift audit grounded in repository code",
+        "Interactive HTML landing page artifact in Inbox ready to test and stage PR",
+      ],
+      budgetCents,
+      agentKey: keys.builder,
+      assignments: [
+        {
+          agentKey: keys.builder,
+          prompt: composeLandingAuditWavePrompt({
+            goal,
+            binding: effectiveBinding,
+            story: fields.story,
+          }),
+          skills: [],
+          id: "s1",
+        },
+        {
+          agentKey: designerKey,
+          prompt: composeLandingDesignWavePrompt({
+            goal,
+            binding: effectiveBinding,
+            customer: customerLine,
+            pricing: pricingLine,
+          }),
+          skills: [],
+          id: "s2",
+          dependsOn: ["s1"],
+          ...(effectiveBinding ? { landingBinding: effectiveBinding } : {}),
+        },
+      ],
+      riskFlags: [],
+    }
+  }
+
   const repo = planned.archetype === "fix" ? extractRepoSlug(repoText) : null
   if (repo) {
     return {

@@ -46,6 +46,10 @@ import {
   validateX402EndpointProposal,
   type CommerceProposal,
 } from "./commerce-rail.ts"
+import {
+  MAX_HTML_PREVIEW_BYTES,
+  validateHtmlPreviewPayload,
+} from "./html-preview-pure.ts"
 
 const DUCKDUCKGO_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 const WORKER_USER_AGENT = "Mozilla/5.0 (compatible; DockBot/1.0)"
@@ -135,6 +139,8 @@ export interface WorkerToolsContext {
     listCalendarEvents: (opts?: { daysAhead?: number; maxResults?: number }) => Promise<unknown>
     searchGmail: (opts?: { query?: string; maxResults?: number }) => Promise<unknown>
   } | null
+  htmlPreviewEnabled?: boolean
+  onHtmlPreview?: (preview: { title: string; html: string }) => void
 }
 
 async function readResponseBounded(res: Response, maxBytes = MAX_FETCH_BYTES): Promise<string> {
@@ -1632,6 +1638,55 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
           return {
             ok: false,
             error: err instanceof Error ? err.message : "Could not search Gmail",
+          }
+        }
+      },
+    })
+  }
+
+  if (ctx.htmlPreviewEnabled === true) {
+    candidates.render_html_preview = tool({
+      description:
+        "Validate and stage a self-contained interactive HTML/CSS/JS preview artifact (<= 96 KB) for inline rendering in an opaque-origin sandboxed iframe.",
+      inputSchema: jsonSchema<{ title: string; html: string }>({
+        type: "object",
+        properties: {
+          title: {
+            type: "string",
+            description: "Concise label shown in the preview header bar (e.g. 'landing-page' or 'pricing-calculator').",
+          },
+          html: {
+            type: "string",
+            description: `Self-contained HTML/CSS/JS document or UI markup (max ${Math.floor(MAX_HTML_PREVIEW_BYTES / 1024)} KB).`,
+          },
+        },
+        required: ["title", "html"],
+        additionalProperties: false,
+      }),
+      execute: async ({ title, html }) => {
+        if (!isToolAllowed("render_html_preview")) {
+          return { ok: false, error: "Tool render_html_preview is not permitted in this run mode." }
+        }
+        const check = validateHtmlPreviewPayload({ title, html })
+        if (!check.ok) {
+          return { ok: false, error: check.error }
+        }
+        if (check.html.includes("```")) {
+          return { ok: false, error: "HTML preview must not contain markdown code fences." }
+        }
+        try {
+          await writeEvent("html_preview", { title: check.title, byteLength: check.byteLength })
+          ctx.onHtmlPreview?.({ title: check.title, html: check.html })
+          return {
+            ok: true,
+            title: check.title,
+            byteLength: check.byteLength,
+            instruction: `Also include the self-contained \`\`\`html title="${check.title.replace(/"/g, "'")}"\n...\n\`\`\` fenced block in your final response.`,
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "html_preview_save_failed",
           }
         }
       },

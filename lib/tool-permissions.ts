@@ -35,6 +35,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     create_usdc_paylink: [false, false],
     propose_x402_endpoint: [false, false],
     propose_payout_change: [false, false],
+    render_html_preview: [false, false],
   },
   build: {
     read: [true, false],
@@ -67,6 +68,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     create_usdc_paylink: [true, false],
     propose_x402_endpoint: [true, false],
     propose_payout_change: [true, false],
+    render_html_preview: [true, false],
   },
   explore: {
     read: [true, false],
@@ -94,6 +96,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     create_usdc_paylink: [false, false],
     propose_x402_endpoint: [false, false],
     propose_payout_change: [false, false],
+    render_html_preview: [false, false],
   },
 };
 
@@ -154,6 +157,7 @@ export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
     "create_usdc_paylink",
     "propose_x402_endpoint",
     "propose_payout_change",
+    "render_html_preview",
   ],
   build: [],
   explore: [
@@ -170,6 +174,7 @@ export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
     "create_usdc_paylink",
     "propose_x402_endpoint",
     "propose_payout_change",
+    "render_html_preview",
   ],
 };
 

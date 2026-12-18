@@ -4,7 +4,7 @@ import { createOpenAI } from "@ai-sdk/openai"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildModel, collectRunTelemetry, resolveModel, type ResolvedModel } from "@/lib/inference"
 import { createCapturingFetch, createShipyardCapture } from "@/lib/inference/shipyard-capture"
-import { chiefKey, createBriefs, loadRoster, recordRunOutcome } from "@/lib/briefs-store"
+import { chiefKey, createBriefs, ensureCentralConversation, loadRoster, recordRunOutcome } from "@/lib/briefs-store"
 import { captureApprovalPreview } from "@/lib/approval-preview"
 import {
   approvalRouteFields,
@@ -74,6 +74,12 @@ import {
   type CrossModelCritique,
 } from "@/lib/critic-gate"
 import { executeCrossModelCriticPass } from "@/lib/critic-gate-server"
+import { fence, type Delivery } from "@/lib/artifact-thread"
+import {
+  extractUpstreamRunIds,
+  formatUpstreamContextBlock,
+  resolveWorkerHtmlArtifact,
+} from "@/lib/worker-upstream-pure"
 
 /** Budget reserved for the single post-revision critic re-verify pass (Task 6). */
 const REVERIFY_ESTIMATE_CENTS = 3
@@ -81,8 +87,8 @@ const REVERIFY_ESTIMATE_CENTS = 3
 export const MAX_WORKER_STEPS = 8
 
 const TOOL_DISCIPLINE_INSTRUCTION =
-  "TOOL BUDGET: Run at most 1-5 targeted tool rounds (github_list_files, github_read_file, web_search, webfetch, memory, buoy_discover, buoy_call) to inspect real repo files or gather verified facts, " +
-  "stage any requested code changes via propose_github_pr using surgical `edits`, and write your complete structured markdown deliverable in your final response (or via write_deliverable). " +
+  "TOOL BUDGET: Run at most 1-5 targeted tool rounds (github_list_files, github_read_file, web_search, webfetch, memory, buoy_discover, buoy_call, render_html_preview) to inspect real repo files or gather verified facts, " +
+  "stage any requested code changes via propose_github_pr using surgical `edits`, stage interactive HTML/landing-page prototypes via render_html_preview, and write your complete structured markdown deliverable in your final response (or via write_deliverable). " +
   "Never guess file paths — inspect with github_list_files and github_read_file first."
 
 // ---------------------------------------------------------------------------
@@ -235,6 +241,92 @@ async function finish(
     })
   }
   return status === "succeeded" ? "succeeded" : `${status}:${detail.error ?? ""}`
+}
+
+async function deliverWorkerHtmlArtifact(
+  admin: SupabaseClient,
+  run: TaskRun,
+  resolvedChiefKey: string | null,
+  htmlArtifact: Delivery,
+): Promise<void> {
+  try {
+    const agent = resolvedChiefKey ?? run.agentKey
+    let conversationId: string | null = null
+
+    if (run.projectId) {
+      const conv = await ensureCentralConversation(
+        admin,
+        { workspaceId: run.workspaceId, ownerId: run.ownerId },
+        run.projectId,
+        agent,
+      )
+      conversationId = conv.id
+    } else {
+      const { data: existing } = await admin
+        .from("conversations")
+        .select("id")
+        .eq("workspace_id", run.workspaceId)
+        .eq("owner_id", run.ownerId)
+        .is("project_id", null)
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (existing && typeof existing.id === "string") {
+        conversationId = existing.id
+      } else {
+        const { data: created } = await admin
+          .from("conversations")
+          .insert({
+            workspace_id: run.workspaceId,
+            owner_id: run.ownerId,
+            project_id: null,
+            title: "Artifact Studio",
+            agent,
+          })
+          .select("id")
+          .single()
+        if (created && typeof created.id === "string") {
+          conversationId = created.id
+        }
+      }
+    }
+
+    if (!conversationId) return
+
+    const { error: msgErr } = await admin.from("messages").insert({
+      conversation_id: conversationId,
+      role: "assistant",
+      agent,
+      content: fence(htmlArtifact),
+      meta: {
+        runId: run.id,
+        briefId: typeof run.payload.briefId === "string" ? run.payload.briefId : null,
+        projectId: run.projectId,
+        artifactId: htmlArtifact.id,
+        artifactTitle: htmlArtifact.title,
+        artifactVersion: 1,
+        ...(run.payload.landingBinding &&
+        typeof run.payload.landingBinding === "object" &&
+        !Array.isArray(run.payload.landingBinding)
+          ? { landingBinding: run.payload.landingBinding }
+          : {}),
+      },
+    })
+    if (msgErr) return
+
+    await admin
+      .from("conversations")
+      .update({ updated_at: new Date().toISOString() })
+      .eq("id", conversationId)
+
+    await addEvent(admin, run.id, "artifact_delivered", {
+      artifactId: htmlArtifact.id,
+      title: htmlArtifact.title,
+    }).catch(() => null)
+  } catch {
+    // Best-effort Inbox artifact delivery; never fails the worker run.
+  }
 }
 
 /**
@@ -393,7 +485,41 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       snapshot = resume as Record<string, unknown>
     }
   }
-  const effectivePrompt = snapshot ? continuationPrompt(prompt, snapshot) : prompt
+  let effectivePrompt = snapshot ? continuationPrompt(prompt, snapshot) : prompt
+  const upstreamIds = extractUpstreamRunIds(run.payload)
+  if (upstreamIds.length > 0) {
+    try {
+      const { data: upstreamRows } = await admin
+        .from("task_runs")
+        .select("id, agent_key, output, payload")
+        .eq("workspace_id", run.workspaceId)
+        .eq("status", "succeeded")
+        .in("id", upstreamIds)
+      const rowById = new Map(
+        ((upstreamRows ?? []) as Array<Record<string, unknown>>).map((r) => [String(r.id), r]),
+      )
+      const orderedUpstream = upstreamIds
+        .map((id) => rowById.get(id))
+        .filter((r): r is Record<string, unknown> => Boolean(r))
+        .map((r) => {
+          const pl =
+            r.payload && typeof r.payload === "object" && !Array.isArray(r.payload)
+              ? (r.payload as Record<string, unknown>)
+              : null
+          return {
+            agentKey: String(r.agent_key ?? ""),
+            stepId: typeof pl?.stepId === "string" ? pl.stepId : null,
+            output: typeof r.output === "string" ? r.output : null,
+          }
+        })
+      const upstreamBlock = formatUpstreamContextBlock(orderedUpstream)
+      if (upstreamBlock) {
+        effectivePrompt = `${effectivePrompt}\n\n---\n${upstreamBlock}`
+      }
+    } catch {
+      // Upstream context enrichment is best-effort; never fail the run on lookup errors.
+    }
+  }
 
   const resolvedChiefKey = await chiefKey(admin, run.workspaceId)
   const isChiefRun = run.agentKey === resolvedChiefKey
@@ -437,6 +563,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   if (skillBlock) systemParts.push(`SKILLS RELEVANT TO THIS RUN (descriptions only):\n${skillBlock}`)
 
   const deliverables: Array<{ title: string; markdown: string }> = []
+  const stagedHtmlPreviews: Array<{ title: string; html: string }> = []
   let stagedProposalCount = 0
   const stagedDiffs: string[] = []
   let stepIndex = 0
@@ -478,6 +605,10 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     },
     onDeliverable: (d) => {
       deliverables.push(d)
+    },
+    htmlPreviewEnabled: mode === "build",
+    onHtmlPreview: (p) => {
+      stagedHtmlPreviews.push(p)
     },
     callFlagKnowledge: callFlagKnowledgeTool,
     stageGithubProposal: async (proposalParams) => {
@@ -997,6 +1128,11 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         { error: NO_PROPOSAL_ERROR, output: finalOutput },
         { emit: emitStream, servedModel: effectiveServedModel },
       )
+    }
+    const htmlArtifact = mode === "build" ? resolveWorkerHtmlArtifact(finalOutput, stagedHtmlPreviews) : null
+    if (htmlArtifact) {
+      finalOutput = htmlArtifact.fencedText
+      await deliverWorkerHtmlArtifact(admin, run, resolvedChiefKey, htmlArtifact)
     }
     // An empty answer with no staged change is a failure the founder must see, not a success.
     if (isEmptyDeliverable({ output: finalOutput, stagedProposalCount })) {

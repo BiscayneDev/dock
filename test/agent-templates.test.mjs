@@ -68,6 +68,24 @@ test("profile() maps template agents to the unified shape", () => {
   assert.equal(profile("nobody"), null);
 });
 
+test("Startup Team includes Product Designer and profile('designer') resolves in build mode", () => {
+  const startup = TEAM_TEMPLATES.find((t) => t.id === "startup");
+  assert.ok(startup);
+  const designer = startup.agents.find((a) => a.id === "designer");
+  assert.ok(designer, "Startup Team should include designer");
+  assert.equal(designer.name, "Designer");
+  assert.equal(designer.role, "Product Designer");
+  assert.equal(designer.emoji, "");
+
+  const p = profile("designer");
+  assert.ok(p);
+  assert.equal(p.key, "designer");
+  assert.equal(p.role, "Product Designer");
+  assert.equal(p.mode, "build");
+  assert.equal(p.budgetCents, 4000);
+  assert.deepEqual(p.skills, ["Design", "Landing Pages", "UI/UX"]);
+});
+
 test("profile() covers every template agent id", () => {
   for (const team of TEAM_TEMPLATES) {
     for (const agent of team.agents) {

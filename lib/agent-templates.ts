@@ -36,6 +36,7 @@ export const TEAM_TEMPLATES: TeamTemplate[] = [
       { id: "researcher", name: "Scout", emoji: "", role: "Researcher", accent: "#06b6d4", description: "Monitors primary sources for market signals, competitor moves, and dated pricing intelligence.", tags: ["Research", "Analysis", "Signals"], budget: 30, explore: true },
       { id: "engineer", name: "Builder", emoji: "", role: "Engineer", accent: "#10b981", description: "Ships verified code, surgical diffs, and production infrastructure with zero stubs.", tags: ["Code", "Automation", "DevOps"], budget: 100 },
       { id: "deal-flow", name: "Deal Flow", emoji: "", role: "Business Dev", accent: "#f59e0b", description: "Sharp positioning, anti-slop copy critique, and owner-gated distribution experiments.", tags: ["Partnerships", "Outreach", "Strategy"], budget: 20 },
+      { id: "designer", name: "Designer", emoji: "", role: "Product Designer", accent: "#ec4899", description: "Turns shipped code changes into high-converting, anti-slop landing pages and interactive HTML artifacts.", tags: ["Design", "Landing Pages", "UI/UX"], budget: 40 },
       { id: "treasurer", name: "Treasurer", emoji: "", role: "Finance", accent: "#ec4899", description: "Unit economics, USDC checkout rails, spend ceilings, and financial guardrails.", tags: ["Finance", "Budgets", "Reporting"], budget: 20 },
     ],
   },

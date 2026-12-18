@@ -72,3 +72,23 @@ test("waves: scout runs first, the rest run after it", () => {
 test("waves: no scout means a single parallel wave", () => {
   assert.deepEqual(planSwarm("Fix the crash in the billing webhook").waves, [["builder"]])
 })
+
+test("landing_sync plans 2-wave builder -> deal-flow DAG with Landing Sync label", () => {
+  assert.equal(ARCHETYPE_LABEL.landing_sync, "Landing Sync")
+  const plan = planSwarm("Update the landing page for v0.4 release")
+  assert.equal(plan.archetype, "landing_sync")
+  assert.deepEqual(plan.keys, ["builder", "deal-flow"])
+  assert.deepEqual(plan.waves, [["builder"], ["deal-flow"]])
+  assert.match(plan.rationale, /product-to-landing sync/i)
+
+  for (const prompt of [
+    "Sync landing copy with shipped features",
+    "Refresh our marketing site after yesterday's ship",
+    "Run a homepage sync for the new CLI",
+    "Draft the release page for v1.2",
+  ]) {
+    const p = planSwarm(prompt)
+    assert.equal(p.archetype, "landing_sync", `expected landing_sync for: ${prompt}`)
+    assert.deepEqual(p.waves, [["builder"], ["deal-flow"]])
+  }
+})

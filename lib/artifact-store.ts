@@ -1,5 +1,6 @@
 import { isUuid, type AssistantContext } from "@/lib/assistant-store"
 import { delivery, type Delivery } from "@/lib/artifact-thread"
+import { validateLandingBinding, type LandingBinding } from "@/lib/landing-sync"
 
 // Select scalar fields only. Never ship traces or preview source in the list.
 export async function recent(ctx: AssistantContext) {
@@ -30,7 +31,7 @@ export async function load(ctx: AssistantContext, id: string, version?: number) 
   const { data, error } = await ctx.supabase
     .from("messages")
     .select(
-      "id,conversation_id,agent,title:meta->>artifactTitle,version:meta->artifactVersion,project:meta->>projectId,note:meta->>artifactNote,conversations!inner(id)",
+      "id,conversation_id,agent,title:meta->>artifactTitle,version:meta->artifactVersion,project:meta->>projectId,note:meta->>artifactNote,binding:meta->landingBinding,conversations!inner(id)",
     )
     .eq("conversations.owner_id", ctx.userId)
     .eq("conversations.workspace_id", ctx.workspaceId)
@@ -60,14 +61,25 @@ export async function load(ctx: AssistantContext, id: string, version?: number) 
   if (row.project !== project) return null
   const source = delivery(message.content, [])
   if (!source) return null
-  const history = data
-    .filter((n) => n.conversation_id === conversation && n.project === project)
-    .map((n) => ({ version: Number(n.version), note: String(n.note ?? "").slice(0, 2000) }))
+  const scoped = data.filter((n) => n.conversation_id === conversation && n.project === project)
+  let landingBinding: LandingBinding | null = null
+  for (const n of scoped) {
+    const checked = validateLandingBinding(n.binding)
+    if (checked.ok) {
+      landingBinding = checked.value
+      break
+    }
+  }
+  const history = scoped.map((n) => ({
+    version: Number(n.version),
+    note: String(n.note ?? "").slice(0, 2000),
+  }))
   return {
     conversation,
     project,
     agent: row.agent,
     history,
+    landingBinding,
     artifact: {
       id,
       title: row.title,
