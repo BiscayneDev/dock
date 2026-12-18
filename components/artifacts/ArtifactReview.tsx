@@ -233,7 +233,7 @@ function Review({ id, onClose, onSaved }: Props) {
             <ChevronDown aria-hidden size={14} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2" />
           </div>
         )}
-        <div role="group" aria-label="Preview viewport" className="ml-auto flex shrink-0 items-center rounded-lg border border-white/10 bg-[#0e0e10] p-0.5 text-xs">
+        <div role="group" aria-label="Preview viewport" className="ml-auto hidden shrink-0 items-center rounded-lg border border-white/10 bg-[#0e0e10] p-0.5 text-xs sm:flex">
           <button
             type="button"
             aria-pressed={viewport === "desktop"}
@@ -255,7 +255,7 @@ function Review({ id, onClose, onSaved }: Props) {
             390px
           </button>
         </div>
-        <button type="button" aria-label="Close review" onClick={onClose} className={`${secondary} shrink-0`}><X size={20} /></button>
+        <button type="button" aria-label="Close review" onClick={onClose} className={`${secondary} ml-auto shrink-0 sm:ml-0`}><X size={20} /></button>
       </header>
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-3 lg:p-6">
