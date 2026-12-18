@@ -2,7 +2,7 @@
   --ink: #112840;
   --muted: #47596a;
   --paper: #faf8f1;
-  --line: #122b4129;
+  --line: #122b413d;
   --orange: #ed510f;
   --serif: Georgia, "Times New Roman", serif;
   background: var(--paper);
@@ -27,6 +27,8 @@ footer.bar { border-top: 1px solid var(--line); padding-block: 38px; }
 .wrap .button { background: var(--ink); color: white; min-height: 48px; border-radius: 8px; padding: 0 21px; }
 .bar .button { min-height: 41px; padding: 0 17px; }
 .wrap .button:hover { background: #244766; color: white; }
+.wrap .ghost { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.wrap .ghost:hover { background: #112b4110; color: #ac3909; }
 .hero, .split { display: grid; align-items: center; justify-content: space-between; }
 .hero { grid-template-columns: 46% 54%; padding-block: clamp(62px,6vw,98px); }
 .hero img { width: 106%; max-width: none; mix-blend-mode: multiply; }
@@ -69,8 +71,14 @@ footer.bar { border-top: 1px solid var(--line); padding-block: 38px; }
 .rows summary::-webkit-details-marker { display: none; }
 .rows summary svg { flex: none; }
 .rows details[open] svg { transform: rotate(45deg); }
-.rows p a { display: inline; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.rows p a { display: inline; color: var(--ink); font-weight: 550; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .split .button { width: fit-content; margin-top: 24px; font-size: 15px; }
+.micro { margin-top: 18px; font-size: 13px; color: var(--muted); }
+.micro a { display: inline; color: var(--ink); font-weight: 500; }
+.dark .note, .note { margin-top: 13px; font: 500 12px/1.55 var(--font-geist-mono), monospace; color: var(--muted); border-left: 2px solid var(--orange); padding-left: 12px; }
+.sheet details[open] > p { animation: rise .5s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet details[open] > p { animation: none; } }
 footer.bar { flex-wrap: wrap; }
 @media (max-width: 1000px) {
   .bar, .hero, .split { width: 91%; }

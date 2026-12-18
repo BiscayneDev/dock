@@ -1,7 +1,6 @@
 import Link from "next/link"
 import Image from "next/image"
 import { ArrowDown, ArrowUpRight, Github, Plus } from "lucide-react"
-import { redirect } from "next/navigation"
 import { currentUser, sessionClient } from "@/lib/tenancy"
 import { SwarmShowcase } from "@/components/landing/SwarmShowcase"
 import s from "./landing.module.css"
@@ -31,18 +30,17 @@ export default async function Home() {
   const user = await sessionClient()
     .then((c) => currentUser(c))
     .catch(() => null)
-  if (user) redirect("/work")
+  const cta = user ? "/work" : "/login"
 
   return <div id="top" className={s.wrap}>
     <header className={s.bar}>
       <Brand/>
       <nav aria-label="Main">
         <a href="#example">How it works</a>
-        <a href="#knowledge">Company intelligence</a>
-        <a href="#connections">Connections</a>
+        <a href="#connections">Connect your agents</a>
         <a href={github}>GitHub <ArrowUpRight size={14}/></a>
       </nav>
-      <Link className={s.button} href="/login">Sign in <ArrowUpRight size={16}/></Link>
+      <Link className={`${s.button} ${s.ghost}`} href={cta}>{user ? "Open Dock" : "Sign in"} <ArrowUpRight size={16}/></Link>
     </header>
     <main>
       <section className={s.hero}>
@@ -51,9 +49,10 @@ export default async function Home() {
           <h1>The AI harness<br/>for your<br/><em>company.</em></h1>
           <p>Run your business with agents that use your tools and follow your rules. Turn the decisions you make every day into intelligence your company owns.</p>
           <div className={s.links}>
-            <Link className={s.button} href="/login">Open Dock <ArrowUpRight size={17}/></Link>
-            <a href="#example">See how it works <ArrowDown size={16}/></a>
+            <Link className={s.button} href={cta}>Open Dock <ArrowUpRight size={17}/></Link>
+            <a href="#example">Meet Chief <ArrowDown size={16}/></a>
           </div>
+          <p className={s.micro}>Open source · Built by the team behind <a href={shipyard}>Open Shipyard</a></p>
         </div>
         <Image src="/harbor.webp" width={1536} height={1024} alt="A schooner moored beside a lighthouse at sunset" unoptimized priority/>
       </section>
@@ -67,11 +66,14 @@ export default async function Home() {
           </div>
           <div className={s.rows}>
             <article><h3>Capture what your best people notice</h3>
-              <p>When you change a recommendation, record why. The exception you spotted or the tradeoff you made becomes part of the work your team can learn from.</p></article>
+              <p>When you change a recommendation, record why. The exception you spotted or the tradeoff you made becomes part of the work your team can learn from.</p>
+              <p className={s.note}>Reason recorded: “Renewals depend on this integration — hold the redesign.”</p></article>
             <article><h3>Put it to work across the company</h3>
-              <p>Keep your company’s playbooks and skills in Beacon. Choose which agents can draw on them, so a practice that works in one department can travel across the business.</p></article>
+              <p>Keep your company’s playbooks and skills in Beacon. Choose which agents can draw on them, so a practice that works in one department can travel across the business.</p>
+              <p className={s.note}>Beacon · playbook: “How we run weekly delivery reviews”</p></article>
             <article><h3>Test what actually works</h3>
-              <p>Choose which examples to share with Loft. Test a new approach against past outcomes before changing how your agents work. Your feedback stays private by default.</p></article>
+              <p>Choose which examples to share with Loft. Test a new approach against past outcomes before changing how your agents work. Your feedback stays private by default.</p>
+              <p className={s.note}>Loft · trial: new intake questions vs last quarter’s outcomes</p></article>
           </div>
         </div>
       </section>
@@ -80,7 +82,8 @@ export default async function Home() {
           <p className={s.label}>Open source · Connections</p>
           <h2>Your tools.<br/>Your agents.<br/><em>Your rules.</em></h2>
           <p>Bring the agents you already use into Dock. Decide what each can see, what it can do on its own and what needs your approval.</p>
-          <Link className={s.button} href="/login">Open Dock <ArrowUpRight size={17}/></Link>
+          <Link className={s.button} href={cta}>Open Dock <ArrowUpRight size={17}/></Link>
+          <p className={s.micro}>Paired with <a href="https://www.getdinghy.sh">Dinghy</a> on iMessage, run on <a href={shipyard + "/#inference"}>Shipyard Inference</a>.</p>
         </div>
         <div className={s.rows}>
           <details open>
