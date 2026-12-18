@@ -1,3 +1,6 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
 import { ChevronDown } from "lucide-react"
 import s from "@/app/landing.module.css"
 
@@ -24,7 +27,28 @@ const work = [
   },
 ]
 
+const HOLD_MS = 12_000
+const TICK_MS = 5_400
+
 export function SwarmShowcase() {
+  const [open, setOpen] = useState(0)
+  const holdUntil = useRef(0)
+
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    const id = setInterval(() => {
+      if (Date.now() < holdUntil.current) return
+      setOpen((i) => ((i + 1) % work.length))
+    }, TICK_MS)
+    return () => clearInterval(id)
+  }, [])
+
+  const toggle = (i: number) => (e: React.MouseEvent) => {
+    e.preventDefault()
+    holdUntil.current = Date.now() + HOLD_MS
+    setOpen((cur) => (cur === i ? -1 : i))
+  }
+
   return <section id="example" className={s.demo}>
     <div className={s.split}>
       <div>
@@ -33,11 +57,11 @@ export function SwarmShowcase() {
         <p>Tell Chief, your AI chief of staff, what you want to accomplish. Chief coordinates specialist agents across your company and brings the work back to one Inbox.</p>
         <p>Review a draft, challenge a recommendation or give the go-ahead. You decide where to step in.</p>
       </div>
-      <div className={s.sheet}>
+      <div className={s.sheet} aria-label="Inbox examples">
         <div className={s.chrome}><strong>Inbox</strong>Illustrative examples</div>
-        {work.map(({team, subject, answer}) =>
-          <details key={team} name="dock-inbox">
-            <summary>
+        {work.map(({team, subject, answer}, i) =>
+          <details key={team} name="dock-inbox" open={open === i}>
+            <summary onClick={toggle(i)}>
               <span><small>{team}</small>{subject}</span>
               <ChevronDown size={18} aria-hidden="true"/>
             </summary>
