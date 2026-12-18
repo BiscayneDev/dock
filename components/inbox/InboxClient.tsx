@@ -1,8 +1,9 @@
 "use client"
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
-import { overview, subject } from "@/lib/inbox-overview"
+import { overview, subject, threadHref } from "@/lib/inbox-overview"
 import { ArrowUpRight, ChevronDown, CircleCheck, CircleDashed, CircleAlert, Search } from "lucide-react"
+import { filterInbox, searchInbox } from "@/lib/inbox-query"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
@@ -20,8 +21,8 @@ type InboxFilter = "all" | "needs-you" | "running" | "done"
 const FILTERS: Array<{ id: InboxFilter; label: string }> = [
   { id: "all", label: "All" },
   { id: "needs-you", label: "Needs you" },
-  { id: "running", label: "Running" },
-  { id: "done", label: "Done" },
+  { id: "running", label: "Ongoing" },
+  { id: "done", label: "History" },
 ]
 
 const POLL_MS = 15_000
@@ -232,19 +233,25 @@ function BriefCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => 
   )
 }
 
-function ActivityRow({ item }: { item: InboxCardItem }) {
+function ActivityRow({ item, children }: { item: InboxCardItem; children?: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const payload = item.raw?.payload as { prompt?: unknown } | undefined
   const failed = item.status === "failed"
   const Icon = failed || item.needsHuman ? CircleAlert : item.group === "running" ? CircleDashed : CircleCheck
-  const title =
-    item.needsHuman && item.type === "run" ? item.title : subject(payload?.prompt, item.summary || item.title)
-  const agent = item.type === "message" ? item.title : item.kind === "run" ? "Task" : item.kind
+  const thread = threadHref(item)
+  const title = children
+    ? subject(null, item.title)
+    : item.needsHuman && item.type === "run"
+      ? item.title
+      : subject(payload?.prompt, item.summary || item.title)
+  const agent =
+    item.type === "message" ? item.title : item.kind === "run" ? "Task" : item.kind.replaceAll("_", " ")
   const status = item.status === "succeeded" ? "Completed" : item.status.replaceAll("_", " ")
   return (
     <li className="border-b border-[var(--dock-line)] last:border-0">
       <button
         type="button"
+        data-inbox-row
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="group flex w-full items-center gap-3 rounded-md py-3.5 text-left hover:bg-[var(--dock-panel)]"
@@ -265,18 +272,21 @@ function ActivityRow({ item }: { item: InboxCardItem }) {
         </time>
         <ChevronDown aria-hidden size={15} className={open ? "rotate-180" : ""} />
       </button>
-      {open && (
-        <div className="space-y-3 pb-5 pl-7 text-sm leading-relaxed">
-          {item.summary && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.summary}</p>}
-          <Link
-            className="inline-flex min-h-11 items-center gap-1 underline underline-offset-4"
-            href={item.type === "run" ? "/work" : "/assistant"}
-          >
-            {item.type === "run" ? "Open Work" : "Talk to Chief"}
-            <ArrowUpRight size={14} />
-          </Link>
-        </div>
-      )}
+      {open &&
+        (children ? (
+          <ul className="pb-4">{children}</ul>
+        ) : (
+          <div className="space-y-3 pb-5 pl-7 text-sm leading-relaxed">
+            {item.summary && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.summary}</p>}
+            <Link
+              className="inline-flex min-h-11 items-center gap-1 underline underline-offset-4"
+              href={thread ?? (item.type === "run" ? "/work" : "/assistant")}
+            >
+              {thread ? "Continue conversation" : item.type === "run" ? "Open Work" : "Talk to Chief"}
+              <ArrowUpRight size={14} />
+            </Link>
+          </div>
+        ))}
     </li>
   )
 }
@@ -290,7 +300,7 @@ function InboxInner() {
 
   const [filter, setFilter] = useState<InboxFilter>(urlFilter)
   const [search, setSearch] = useState("")
-  const [debouncedQuery, setDebouncedQuery] = useState("")
+  const query = search.trim()
   const [data, setData] = useState<InboxResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -298,11 +308,6 @@ function InboxInner() {
   useEffect(() => {
     setFilter(urlFilter)
   }, [urlFilter])
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(search.trim()), 180)
-    return () => clearTimeout(t)
-  }, [search])
 
   const selectFilter = useCallback(
     (next: InboxFilter) => {
@@ -320,7 +325,7 @@ function InboxInner() {
   const load = useCallback(async () => {
     const generation = ++pending.current
     try {
-      const res = await fetch(`/api/inbox?filter=${filter}&q=${encodeURIComponent(debouncedQuery)}`, {
+      const res = await fetch("/api/inbox?filter=all&q=", {
         cache: "no-store",
       })
       const json = (await res.json()) as InboxResponse & { error?: string }
@@ -334,7 +339,7 @@ function InboxInner() {
     } finally {
       if (pending.current === generation) setLoading(false)
     }
-  }, [filter, debouncedQuery])
+  }, [])
 
   useEffect(() => {
     void load()
@@ -346,7 +351,8 @@ function InboxInner() {
   }, [load])
 
   const counts: InboxCounts = data?.counts ?? { all: 0, "needs-you": 0, running: 0, done: 0 }
-  const items = pinDeepLinkedItem(data?.items ?? [], deepLinkKey)
+  const matches = filterInbox(searchInbox(data?.items ?? [], query), filter) as InboxCardItem[]
+  const items = pinDeepLinkedItem(matches, deepLinkKey)
 
   // Deep link (?d=<decisionId>): widen a narrowed filter once when the target is not in view,
   // then scroll it into view once. Without ?d= nothing here runs.
@@ -354,7 +360,7 @@ function InboxInner() {
   const scrolledRef = useRef(false)
   useEffect(() => {
     if (!deepLinkId || !data || widenedRef.current) return
-    if (deepLinkNeedsAllFilter(data.items, deepLinkKey, filter)) {
+    if (deepLinkNeedsAllFilter(filterInbox(data.items, filter), deepLinkKey, filter)) {
       widenedRef.current = true
       selectFilter("all")
     }
@@ -368,24 +374,30 @@ function InboxInner() {
     }
   }, [data, deepLinkId])
 
-  const home = filter === "all" && !debouncedQuery && !deepLinkId
+  const home = filter === "all" && !query && !deepLinkId
   const { attention, active, recent } = overview(items)
   const complete =
-    data?.sources.decisions && data.sources.runs && data.sources.briefs && data.sources.messages
+    !error && data?.sources.decisions && data.sources.runs && data.sources.briefs && data.sources.messages
   const rows = (entries: InboxCardItem[]) => (
     <ul>
       {entries.map((item) => {
-        if (item.type === "decision")
-          return (
-            <DecisionCard
-              key={item.key}
-              item={item}
-              onChanged={load}
-              highlighted={deepLinkKey !== null && item.key.toLowerCase() === deepLinkKey}
-            />
+        const highlighted = deepLinkKey !== null && item.key.toLowerCase() === deepLinkKey
+        const card =
+          item.type === "decision" ? (
+            <DecisionCard key={item.key} item={item} onChanged={load} highlighted={highlighted} />
+          ) : item.type === "alert" ? (
+            <AlertCard key={item.key} item={item} onChanged={load} />
+          ) : item.type === "brief" ? (
+            <BriefCard key={item.key} item={item} onChanged={load} />
+          ) : null
+        if (card)
+          return item.group === "needs-you" || highlighted ? (
+            card
+          ) : (
+            <ActivityRow item={item} key={item.key}>
+              {card}
+            </ActivityRow>
           )
-        if (item.type === "alert") return <AlertCard key={item.key} item={item} onChanged={load} />
-        if (item.type === "brief") return <BriefCard key={item.key} item={item} onChanged={load} />
         return <ActivityRow key={item.key} item={item} />
       })}
     </ul>
@@ -412,6 +424,26 @@ function InboxInner() {
     <div
       className="mx-auto flex w-full max-w-[820px] flex-col gap-6 px-5 pb-24 pt-3 text-[var(--dock-ink)] lg:px-8"
       data-testid="inbox"
+      onKeyDown={(event) => {
+        if (
+          event.ctrlKey ||
+          event.metaKey ||
+          event.altKey ||
+          event.nativeEvent.isComposing ||
+          !(event.target instanceof HTMLElement)
+        )
+          return
+        const row = event.target.closest("[data-inbox-row]")
+        if (!row) return
+        const keys = ["j", "k", "ArrowUp", "ArrowDown"]
+        if (!keys.includes(event.key)) return
+        const buttons = Array.from(
+          event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-inbox-row]"),
+        )
+        const index = buttons.findIndex((b) => b === row)
+        event.preventDefault()
+        buttons[index + (event.key === "j" || event.key === "ArrowDown" ? 1 : -1)]?.focus()
+      }}
     >
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="dock-entry-title">Inbox</h1>
@@ -432,7 +464,8 @@ function InboxInner() {
               onClick={() => selectFilter(id)}
               className="min-h-11 shrink-0 border-b-2 border-transparent text-[13px] text-[var(--dock-ink-2)] aria-pressed:border-current aria-pressed:text-[var(--dock-ink)]"
             >
-              {id === "all" && !debouncedQuery ? "Overview" : label}
+              {id === "all" && !query ? "Overview" : label}
+              {id === "needs-you" && counts[id] > 0 ? ` · ${counts[id]}` : ""}
             </button>
           ))}
         </div>
@@ -498,20 +531,36 @@ function InboxInner() {
             attention.length === 0 && (
               <p className="flex items-center gap-2 text-sm text-[var(--dock-ink-2)]">
                 <CircleCheck size={16} aria-hidden />
-                Nothing needs your attention right now.
+                No decisions waiting on you.
               </p>
             )
           )}
           {section("Needs you", attention, "needs-you")}
           <RecentArtifacts />
-          {section("In progress", active, "running")}
-          {section("Recent activity", recent, "done")}
+          {section("Latest updates", recent, "done")}
+          {active.length > 0 && (
+            <details className="border-t border-[var(--dock-line)]">
+              <summary className="cursor-pointer py-4 text-sm font-medium text-[var(--dock-ink-2)]">
+                Ongoing work · {counts.running}
+              </summary>
+              {rows(active)}
+              {counts.running > active.length && (
+                <button
+                  type="button"
+                  className="min-h-11 text-sm hover:underline"
+                  onClick={() => selectFilter("running")}
+                >
+                  View all {counts.running} →
+                </button>
+              )}
+            </details>
+          )}
         </>
       ) : items.length ? (
         rows(items)
       ) : (
         <p className="text-sm text-[var(--dock-ink-2)]">
-          {debouncedQuery ? "No matching updates." : "No updates here right now."}
+          {query ? "No matching updates." : "No updates here right now."}
         </p>
       )}
     </div>
