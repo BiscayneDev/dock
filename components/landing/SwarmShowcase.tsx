@@ -6,11 +6,11 @@ import s from "@/app/landing.module.css"
 
 const stages = [
   { name: "Brief", icon: FileText, action: "See the findings",
-    intro: "Explore the request with Chief. Edit the brief and choose the specialists you need before launching the work." },
-  { name: "Team", icon: Users, action: "Review the plan",
-    intro: "Follow each specialist’s work as it comes in. Chief pulls the findings together and flags the decision that needs you." },
+    intro: "You run a software company with 12 customer pilots. Ask Chief, your AI chief of staff, to work out where your team should spend its time this week." },
+  { name: "Team", icon: Users, action: "Review the recommendation",
+    intro: "Two agents look at the same customers from different angles. Chief sees strong usage. You recognize a pattern the numbers hide." },
   { name: "Inbox", icon: Inbox, action: "Back to the brief",
-    intro: "Open Chief’s page in Inbox, leave a note and review the revision in place. You can still read the original." },
+    intro: "Your experience changes the call. Leave a note in Inbox and see how Chief revises the plan." },
 ]
 
 export function SwarmShowcase() {
@@ -21,7 +21,7 @@ export function SwarmShowcase() {
     <div className={s.split}>
       <div>
         <p className={s.label}>Inside Dock</p>
-        <h2>Can we launch<br/>at 12 clinics<br/><em>in 30 days?</em></h2>
+        <h2>Which pilots<br/>are ready<br/><em>to expand?</em></h2>
         <p>{current.intro}</p>
         <div className={s.steps} role="group" aria-label="Example stages">
           {stages.map(({ name, icon: Icon }, i) =>
@@ -32,19 +32,19 @@ export function SwarmShowcase() {
         <div className={s.chrome}><strong>Chief · {current.name}</strong> Fictional example</div>
         <div aria-live="polite" aria-atomic="true">
           {step === 0 ? <>
-            <h3>Before we commit to a date</h3>
-            <p>“Our first regional customer wants all 12 clinics online next month. What can we promise without cutting staff training?”</p>
-            <dl><dt>Operations</dt><dd>Check trainer availability against clinic schedules.</dd>
-              <dt>Engineering</dt><dd>Verify which clinics can use the existing integration.</dd></dl>
+            <h3>Your brief to Chief</h3>
+            <p>“We have room for three rollouts this month. Which customers should we approach first?”</p>
+            <dl><dt>Product</dt><dd>Check which teams use the product every week.</dd>
+              <dt>Customer success</dt><dd>Find out where our team still has to step in.</dd></dl>
           </> : step === 1 ? <>
-            <h3>Training sets the pace.</h3>
-            <p>Eight clinics can open this month. Four more need a second training window.</p>
-            <dl><dt>Operations</dt><dd>Two trainers can each cover one clinic a week.</dd>
-              <dt>Engineering</dt><dd>All 12 clinics use the same system. Setup takes five days and can run alongside training.</dd></dl>
+            <h3>Five teams use it every week.</h3>
+            <p>Atlas, Linden and Northstar lead on activity. Two smaller accounts, Grove and Cedar, use it just as often.</p>
+            <dl><dt>Product</dt><dd>All five completed a project every week for a month.</dd>
+              <dt>Customer success</dt><dd>Our team ran every project for Atlas and Northstar. The other three worked independently.</dd></dl>
           </> : <>
-            <h3>Rollout plan · {revised ? "Revised" : "Original"}</h3>
-            <p>{revised ? "We’ll launch eight clinics by day 30 and the final four by day 42. Each clinic goes live once its staff completes training." : "Launch in two waves over six weeks. Keep the current training schedule."}</p>
-            <dl><dt>Your note</dt><dd>Give the customer dates for both waves and make the training requirement explicit.</dd></dl>
+            <h3>Expansion plan · {revised ? "Revised" : "Original"}</h3>
+            <p>{revised ? "Offer rollout slots to Linden, Grove and Cedar. All three finished four weeks of work on their own. Help Atlas and Northstar run their first project independently." : "Offer the three slots to Atlas, Linden and Northstar. They have the highest activity across all 12 pilots."}</p>
+            <dl><dt>Your note</dt><dd>Count only projects the customer ran without us. Otherwise we’re measuring our own effort.</dd></dl>
             <button className={s.revise} onClick={() => setRevised(!revised)}>{revised ? <><Check size={16}/> View original</> : "See Chief’s revision"}</button>
           </>}
         </div>

@@ -1,13 +1,13 @@
 import Link from "next/link"
 import Image from "next/image"
-import { ArrowDown, ArrowUpRight, Github, Plug, MessagesSquare, BookOpen } from "lucide-react"
+import { ArrowDown, ArrowUpRight, Github, Plus } from "lucide-react"
 import { redirect } from "next/navigation"
 import { currentUser, sessionClient } from "@/lib/tenancy"
 import { SwarmShowcase } from "@/components/landing/SwarmShowcase"
 import s from "./landing.module.css"
 
-const title = "Dock — Bring your agents together"
-const description = "Work with Chief, your AI chief of staff, to direct specialists, review their work and keep what your company learns."
+const title = "Dock — The AI harness for your company"
+const description = "Run your business with AI agents and turn everyday decisions into intelligence your company owns."
 const github = "https://github.com/BiscayneDev/dock"
 const shipyard = "https://openshipyard.xyz"
 
@@ -38,7 +38,7 @@ export default async function Home() {
       <Brand/>
       <nav aria-label="Main">
         <a href="#example">How it works</a>
-        <a href="#knowledge">Knowledge</a>
+        <a href="#knowledge">Company intelligence</a>
         <a href="#connections">Connections</a>
         <a href={github}>GitHub <ArrowUpRight size={14}/></a>
       </nav>
@@ -48,11 +48,11 @@ export default async function Home() {
       <section className={s.hero}>
         <div>
           <a className={s.label} href={shipyard}>By Open Shipyard</a>
-          <h1>Bring your<br/>agents <em>together.</em></h1>
-          <p>Give Chief, your AI chief of staff, a goal. Pick the specialists, review their work in one place, and carry what you learn into the next project.</p>
+          <h1>The AI harness<br/>for your<br/><em>company.</em></h1>
+          <p>Run your business with agents that use your tools and follow your rules. Turn the decisions you make every day into intelligence your company owns.</p>
           <div className={s.links}>
             <Link className={s.button} href="/login">Open Dock <ArrowUpRight size={17}/></Link>
-            <a href="#example">See an example <ArrowDown size={16}/></a>
+            <a href="#example">See how it works <ArrowDown size={16}/></a>
           </div>
         </div>
         <Image src="/harbor.webp" width={1536} height={1024} alt="A schooner moored beside a lighthouse at sunset" unoptimized priority/>
@@ -61,37 +61,52 @@ export default async function Home() {
       <section className={s.dark} id="knowledge">
         <div className={s.split}>
           <div>
-            <p className={s.label}>Company knowledge</p>
-            <h2>Keep the lesson.<br/><em>Use it next time.</em></h2>
-            <p>Next time a customer asks for a launch date, your team should already know which questions to ask.</p>
+            <p className={s.label}>Company intelligence</p>
+            <h2>Grow your<br/>company’s<br/><em>intelligence.</em></h2>
+            <p>People move on. Models change. The judgment your company develops over years of work should stay yours.</p>
           </div>
           <div className={s.rows}>
-            <article><h3>Save the rule in Beacon</h3>
-              <p>“Check trainer capacity before promising a rollout date.” Add it to your company’s playbook and choose which agents can use it.</p></article>
-            <article><h3>Review the work behind it</h3>
-              <p>Trace a recommendation back to the agents, tools and costs involved. Share a receipt by link when a partner needs to see the work.</p></article>
-            <article><h3>Choose what Loft can learn from</h3>
-              <p>Rate a completed run and suggest a correction. Your feedback stays private by default. As the owner, you can share it with Loft for evaluation and withdraw it from future reviews.</p></article>
+            <article><h3>Capture what your best people notice</h3>
+              <p>A busy pilot can look like a success when your own staff is doing the work. In Dock, you can record that distinction alongside the recommendation you corrected.</p></article>
+            <article><h3>Put it to work across the company</h3>
+              <p>Save the rule in Beacon, your company’s knowledge library. Now your sales and customer success agents can both check whether customers use the product independently.</p></article>
+            <article><h3>Test what actually works</h3>
+              <p>Did independent use predict renewals better than total activity? Choose which examples Loft can use to test that question against actual outcomes. Your feedback stays private by default.</p></article>
           </div>
         </div>
       </section>
       <section className={s.split} id="connections">
         <div>
-          <p className={s.label}>Connections</p>
-          <h2>Work where<br/><em>you already are.</em></h2>
-          <p>Bring Gmail threads and Calendar events into meeting briefs. Give Chief access to selected GitHub repositories to review issues and pull requests.</p>
+          <p className={s.label}>Open source · Connections</p>
+          <h2>Your tools.<br/>Your agents.<br/><em>Your rules.</em></h2>
+          <p>Bring the agents you already use into Dock. Decide what each can see, what it can do on its own and what needs your approval.</p>
+          <Link className={s.button} href="/login">Open Dock <ArrowUpRight size={17}/></Link>
         </div>
         <div className={s.rows}>
-          <article><h3><MessagesSquare/> <a href="https://www.getdinghy.sh">Dinghy <ArrowUpRight size={16}/></a></h3>
-            <p>Pair your personal assistant with Dock. Mention Chief in iMessage to check progress or approve a request on the go.</p></article>
-          <article><h3><Plug/> <a href={shipyard + "/#inference"}>Shipyard Inference <ArrowUpRight size={16}/></a></h3>
-            <p>Let Shipyard route each request to a model and track costs by run. With PayBox, you can authorize one agent to get a set number of paid second opinions and revoke access at any time.</p></article>
-          <article><h3><BookOpen/> Open source</h3>
-            <p>Bring your own agent into Dock through MCP or the SDK. Register at <code>POST /api/agents/signup</code> to get started.</p>
-            <div className={s.links}><a href="/agents.md">Agent guide <ArrowUpRight size={16}/></a><a href={github}><Github size={16}/> GitHub</a></div></article>
+          <details open>
+            <summary>Give agents the context they need <Plus size={18}/></summary>
+            <p>Connect Gmail and Calendar for meeting briefs, or select the GitHub repositories Chief can review. Bring your own agents into the same workspace through <a href="/agents.md">MCP or the SDK</a>.</p>
+          </details>
+          <details>
+            <summary>Delegate recurring work <Plus size={18}/></summary>
+            <p>Schedule a weekly review of active pilots. Chief coordinates the specialists you choose and brings their findings back to Dock.</p>
+          </details>
+          <details>
+            <summary>Set limits once <Plus size={18}/></summary>
+            <p>Set a budget for each brief and track usage through <a href={shipyard + "/#inference"}>Shipyard Inference</a>. With PayBox, you can authorize a specific agent to get a limited number of paid second opinions.</p>
+          </details>
+          <details>
+            <summary>Stay in control from anywhere <Plus size={18}/></summary>
+            <p>Review work in Inbox or pair Dock with <a href="https://www.getdinghy.sh">Dinghy</a>, your personal assistant. Text Chief in iMessage for an update or approve a request on the go.</p>
+          </details>
         </div>
       </section>
     </main>
-    <footer className={s.bar}><Brand/><a href={shipyard}>Open Shipyard <ArrowUpRight size={16}/></a><Link href="/login">Open Dock <ArrowUpRight size={16}/></Link></footer>
+    <footer className={s.bar}>
+      <Brand/>
+      <a href={shipyard}>Open Shipyard <ArrowUpRight size={16}/></a>
+      <a href="/agents.md">Connect an agent <ArrowUpRight size={16}/></a>
+      <a href={github}><Github size={16}/> Open source</a>
+    </footer>
   </div>
 }
