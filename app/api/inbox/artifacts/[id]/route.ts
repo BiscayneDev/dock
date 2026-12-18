@@ -14,7 +14,9 @@ export async function GET(req: Request, { params }: Params) {
   if (!ctx) return reply(401)
   const v = new URL(req.url).searchParams.get("version")
   const doc = await load(ctx, (await params).id, v === null ? undefined : Number(v))
-  return doc ? reply(200, { ...doc.artifact, history: doc.history }) : reply(404)
+  return doc
+    ? reply(200, { ...doc.artifact, history: doc.history, landingBinding: doc.landingBinding })
+    : reply(404)
 }
 
 export async function POST(req: Request, { params }: Params) {
@@ -58,12 +60,14 @@ export async function POST(req: Request, { params }: Params) {
         artifactTitle: next.title,
         artifactVersion: next.version,
         artifactNote: edit.note,
+        ...(doc.landingBinding ? { landingBinding: doc.landingBinding } : {}),
       },
     })
     if (error) return reply(error.code === "23505" ? 409 : 500)
     return reply(200, {
       ...next,
       history: [{ version: next.version, note: edit.note }, ...doc.history].slice(0, 100),
+      landingBinding: doc.landingBinding,
     })
   } catch {
     return reply(502)

@@ -6,12 +6,26 @@ import { INLINE_PREVIEW_SANDBOX } from "@/lib/html-preview-pure"
 import { forkSrcDoc } from "@/lib/preview-fork"
 
 type Props = { id: string; onClose: () => void; onSaved: (version: number) => void }
+type LandingBindingShape = {
+  productRepo: string
+  landingRepo: string
+  targetPath: string
+  liveUrl: string | null
+} | null
 type Artifact = {
   id: string
   title: string
   html: string
   version: number
   history: { version: number; note: string }[]
+  landingBinding?: LandingBindingShape
+}
+type StagedPr = {
+  decisionId: string
+  repo: string
+  targetPath: string
+  branchName: string
+  reused?: boolean
 }
 
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
@@ -25,6 +39,8 @@ export function ArtifactReview({ id, onClose, onSaved }: Props) {
 function Review({ id, onClose, onSaved }: Props) {
   const titleId = useId()
   const noteId = useId()
+  const repoId = useId()
+  const pathId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const url = `/api/inbox/artifacts/${encodeURIComponent(id)}`
@@ -36,8 +52,42 @@ function Review({ id, onClose, onSaved }: Props) {
   const [error, setError] = useState("")
   const [refreshFailed, setRefreshFailed] = useState(false)
   const [notice, setNotice] = useState("")
+  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop")
+  const [landingBinding, setLandingBinding] = useState<LandingBindingShape>(null)
+  const [pushOpen, setPushOpen] = useState(false)
+  const [repoInput, setRepoInput] = useState("")
+  const [pathInput, setPathInput] = useState("public/landing.html")
+  const [pushing, setPushing] = useState(false)
+  const [pushError, setPushError] = useState("")
+  const [stagedPr, setStagedPr] = useState<StagedPr | null>(null)
+  const initializedInputs = useRef(false)
+  const lastVersionRef = useRef<number | undefined>(undefined)
+
   const shown = past ?? latest
   const srcDoc = useMemo(() => shown && forkSrcDoc(shown.html, id), [shown, id])
+
+  useEffect(() => {
+    if (!latest) return
+    if (lastVersionRef.current !== undefined && lastVersionRef.current !== latest.version) {
+      setStagedPr(null)
+      setPushError("")
+    }
+    lastVersionRef.current = latest.version
+  }, [latest])
+
+  const applyBinding = useCallback((binding: LandingBindingShape | undefined) => {
+    const normalized = binding ?? null
+    setLandingBinding(normalized)
+    if (normalized) {
+      setRepoInput(normalized.landingRepo)
+      if (!initializedInputs.current) {
+        setPathInput(normalized.targetPath || "public/landing.html")
+      }
+      initializedInputs.current = true
+    } else if (!initializedInputs.current) {
+      initializedInputs.current = true
+    }
+  }, [])
 
   const load = useCallback(async (version?: number) => {
     request.current?.abort()
@@ -53,6 +103,7 @@ function Review({ id, onClose, onSaved }: Props) {
         setRefreshFailed(false)
         setLatest(data)
         setPast(undefined)
+        applyBinding(data.landingBinding)
       } else setPast(data)
     } catch {
       if (!signal.aborted) {
@@ -62,7 +113,7 @@ function Review({ id, onClose, onSaved }: Props) {
     } finally {
       if (!signal.aborted) setLoading(null)
     }
-  }, [url])
+  }, [url, applyBinding])
 
   useEffect(() => {
     const element = dialog.current!
@@ -117,9 +168,46 @@ function Review({ id, onClose, onSaved }: Props) {
     }
     if (signal.aborted) return
     setLatest(data)
+    applyBinding(data.landingBinding)
     setDraft("")
     setNotice(`Version ${data.version} saved.`)
     onSaved(data.version)
+  }
+
+  const pushingRef = useRef(false)
+  async function stagePr() {
+    if (pushingRef.current || !latest || past || loading !== null || !repoInput.trim()) return
+    pushingRef.current = true
+    setPushing(true)
+    setPushError("")
+    try {
+      const response = await fetch(`${url}/push`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          version: latest.version,
+          ...(landingBinding ? {} : { landingRepo: repoInput.trim() }),
+          targetPath: pathInput.trim(),
+        }),
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok || !payload?.ok) {
+        setPushError(typeof payload?.error === "string" ? payload.error : "Could not stage pull request.")
+        return
+      }
+      setStagedPr({
+        decisionId: String(payload.decisionId),
+        repo: String(payload.repo),
+        targetPath: String(payload.targetPath),
+        branchName: String(payload.branchName),
+        reused: Boolean(payload.reused),
+      })
+    } catch {
+      setPushError("Could not stage pull request.")
+    } finally {
+      pushingRef.current = false
+      setPushing(false)
+    }
   }
 
   const versions = latest && [...new Set([latest.version, ...latest.history.map(item => item.version)])].sort((a,b) => b-a)
@@ -145,16 +233,43 @@ function Review({ id, onClose, onSaved }: Props) {
             <ChevronDown aria-hidden size={14} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2" />
           </div>
         )}
-        <button type="button" aria-label="Close review" onClick={onClose} className={`${secondary} ml-auto shrink-0`}><X size={20} /></button>
+        <div role="group" aria-label="Preview viewport" className="ml-auto flex shrink-0 items-center rounded-lg border border-white/10 bg-[#0e0e10] p-0.5 text-xs">
+          <button
+            type="button"
+            aria-pressed={viewport === "desktop"}
+            onClick={() => setViewport("desktop")}
+            className={`min-h-8 cursor-pointer rounded-md px-2 font-medium transition-colors sm:px-2.5 ${
+              viewport === "desktop" ? "bg-white/15 text-[#ededef]" : "text-[#a1a1a8] hover:text-[#ededef]"
+            } ${focus}`}
+          >
+            Desktop
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewport === "mobile"}
+            onClick={() => setViewport("mobile")}
+            className={`min-h-8 cursor-pointer rounded-md px-2 font-mono tabular-nums transition-colors sm:px-2.5 ${
+              viewport === "mobile" ? "bg-white/15 text-[#ededef]" : "text-[#a1a1a8] hover:text-[#ededef]"
+            } ${focus}`}
+          >
+            390px
+          </button>
+        </div>
+        <button type="button" aria-label="Close review" onClick={onClose} className={`${secondary} shrink-0`}><X size={20} /></button>
       </header>
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="grid min-h-0 min-w-0 flex-1 place-items-center p-3 lg:p-6">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-3 lg:p-6">
           {busy || !shown ? (
             error ? <div><p role="alert">{error}</p><button className={secondary} onClick={() => select()}>Retry</button></div>
               : <p role="status" className="text-[#a1a1a8]">Loading preview…</p>
+          ) : viewport === "mobile" ? (
+            <div className="mx-auto flex w-full max-w-[390px] flex-1 min-h-0 flex-col border-x border-white/[0.1]">
+              <iframe key={shown.version} title="Artifact preview" sandbox={INLINE_PREVIEW_SANDBOX} srcDoc={srcDoc}
+                className="w-full flex-1 min-h-0 min-w-0 rounded-lg border-0 bg-white" />
+            </div>
           ) : (
             <iframe key={shown.version} title="Artifact preview" sandbox={INLINE_PREVIEW_SANDBOX} srcDoc={srcDoc}
-              className="h-full min-h-0 w-full min-w-0 rounded-lg border-0 bg-white" />
+              className="w-full flex-1 min-h-0 min-w-0 rounded-lg border-0 bg-white" />
           )}
         </div>
         {shown && (
@@ -172,23 +287,87 @@ function Review({ id, onClose, onSaved }: Props) {
                 <button className={`${secondary} -ml-3 underline underline-offset-4`} onClick={() => select()}>Return to latest</button>
               </div>
             ) : (
-              <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save() }}>
-                <label htmlFor={noteId} className="block text-base font-medium tracking-tight lg:text-[22px]">Note to Chief</label>
-                <textarea id={noteId} value={draft} disabled={saving || busy} maxLength={2000}
-                  onChange={event => setDraft(event.target.value)}
-                  onKeyDown={event => {
-                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
-                      event.preventDefault()
-                      event.currentTarget.form?.requestSubmit()
-                    }
-                  }}
-                  placeholder="What would you like to change?"
-                  className={`block h-20 w-full resize-none rounded-lg border border-white/35 bg-[#0a0a0b] p-3 text-base leading-relaxed placeholder:text-[#a1a1a8] lg:h-40 lg:text-sm ${focus}`} />
-                <button type="submit" disabled={busy || saving || refreshFailed || !draft.trim()}
-                  className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-[#ededef] px-4 text-[13.5px] font-medium text-[#0a0a0b] enabled:hover:bg-white disabled:cursor-default disabled:opacity-50 ${focus}`}>
-                  {saving ? "Revising preview…" : "Send to Chief"}<ArrowUp size={16} aria-hidden />
-                </button>
-              </form>
+              <>
+                <form className="space-y-2.5 lg:space-y-3" onSubmit={event => { event.preventDefault(); void save() }}>
+                  <label htmlFor={noteId} className="block text-base font-medium tracking-tight lg:text-[22px]">Note to Chief</label>
+                  <textarea id={noteId} value={draft} disabled={saving || busy} maxLength={2000}
+                    onChange={event => setDraft(event.target.value)}
+                    onKeyDown={event => {
+                      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+                        event.preventDefault()
+                        event.currentTarget.form?.requestSubmit()
+                      }
+                    }}
+                    placeholder="What would you like to change?"
+                    className={`block h-16 w-full resize-none rounded-lg border border-white/35 bg-[#0a0a0b] p-3 text-base leading-relaxed placeholder:text-[#a1a1a8] sm:h-20 lg:h-40 lg:text-sm ${focus}`} />
+                  <button type="submit" disabled={busy || saving || refreshFailed || !draft.trim()}
+                    className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-[#ededef] px-4 text-[13.5px] font-medium text-[#0a0a0b] enabled:hover:bg-white disabled:cursor-default disabled:opacity-50 ${focus}`}>
+                    {saving ? "Revising preview…" : "Send to Chief"}<ArrowUp size={16} aria-hidden />
+                  </button>
+                </form>
+                <div className="mt-3 border-t border-white/[0.08] pt-3">
+                  <button
+                    type="button"
+                    aria-expanded={pushOpen}
+                    onClick={() => setPushOpen(open => !open)}
+                    className={`flex min-h-11 w-full cursor-pointer items-center justify-between rounded-lg border border-white/[0.12] bg-transparent px-3 text-left text-xs font-medium text-[#ededef] hover:bg-white/5 lg:min-h-9 ${focus}`}
+                  >
+                    <span>Stage GitHub PR</span>
+                    <ChevronDown aria-hidden size={14} className={`text-[#a1a1a8] transition-transform ${pushOpen ? "rotate-180" : ""}`} />
+                  </button>
+                  {pushOpen && (
+                    <div className="mt-3 space-y-3">
+                      <div className="space-y-1">
+                        <label htmlFor={repoId} className="block text-xs font-medium text-[#a1a1a8]">Repository</label>
+                        <input
+                          id={repoId}
+                          type="text"
+                          aria-label="Target repository"
+                          value={repoInput}
+                          readOnly={Boolean(landingBinding)}
+                          onChange={event => setRepoInput(event.target.value)}
+                          placeholder="owner/repo"
+                          className={`block min-h-9 w-full rounded-lg border border-white/[0.14] bg-[#0a0a0b] px-3 font-mono text-xs text-[#ededef] placeholder:text-[#a1a1a8] read-only:opacity-75 ${focus}`}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label htmlFor={pathId} className="block text-xs font-medium text-[#a1a1a8]">Target file</label>
+                        <input
+                          id={pathId}
+                          type="text"
+                          aria-label="Target file path"
+                          value={pathInput}
+                          onChange={event => setPathInput(event.target.value)}
+                          placeholder="public/landing.html or app/page.tsx"
+                          className={`block min-h-9 w-full rounded-lg border border-white/[0.14] bg-[#0a0a0b] px-3 font-mono text-xs text-[#ededef] placeholder:text-[#a1a1a8] ${focus}`}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={pushing || busy || !repoInput.trim()}
+                        onClick={() => void stagePr()}
+                        className={`flex min-h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-white/[0.18] bg-white/[0.04] px-3 text-xs font-medium text-[#ededef] enabled:hover:bg-white/[0.08] disabled:cursor-default disabled:opacity-50 lg:min-h-9 ${focus}`}
+                      >
+                        {pushing ? "Staging…" : "Create draft PR in Inbox"}
+                      </button>
+                      {pushError && <p role="alert" className="text-xs text-[#ededef]">{pushError}</p>}
+                      {stagedPr && (
+                        <div className="space-y-1.5 rounded-lg border border-white/[0.1] bg-[#0a0a0b] p-2.5 text-xs">
+                          <p className="text-[#a1a1a8] [overflow-wrap:anywhere]">
+                            Draft PR staged for {stagedPr.repo} ({stagedPr.targetPath})
+                          </p>
+                          <a
+                            href={`/inbox?d=${encodeURIComponent(stagedPr.decisionId)}`}
+                            className={`inline-block font-medium text-[#ededef] underline underline-offset-4 hover:text-white ${focus}`}
+                          >
+                            Review &amp; approve PR in Inbox -&gt;
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </aside>
         )}
