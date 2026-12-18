@@ -67,11 +67,11 @@ export default async function Home() {
           </div>
           <div className={s.rows}>
             <article><h3>Capture what your best people notice</h3>
-              <p>A busy pilot can look like a success when your own staff is doing the work. In Dock, you can record that distinction alongside the recommendation you corrected.</p></article>
+              <p>When you change a recommendation, record why. The exception you spotted or the tradeoff you made becomes part of the work your team can learn from.</p></article>
             <article><h3>Put it to work across the company</h3>
-              <p>Save the rule in Beacon, your company’s knowledge library. Now your sales and customer success agents can both check whether customers use the product independently.</p></article>
+              <p>Keep your company’s playbooks and skills in Beacon. Choose which agents can draw on them, so a practice that works in one department can travel across the business.</p></article>
             <article><h3>Test what actually works</h3>
-              <p>Did independent use predict renewals better than total activity? Choose which examples Loft can use to test that question against actual outcomes. Your feedback stays private by default.</p></article>
+              <p>Choose which examples to share with Loft. Test a new approach against past outcomes before changing how your agents work. Your feedback stays private by default.</p></article>
           </div>
         </div>
       </section>
@@ -89,7 +89,7 @@ export default async function Home() {
           </details>
           <details>
             <summary>Delegate recurring work <Plus size={18}/></summary>
-            <p>Schedule a weekly review of active pilots. Chief coordinates the specialists you choose and brings their findings back to Dock.</p>
+            <p>Set a schedule for work you repeat, from daily briefings to weekly project reviews. Check the results in Dock.</p>
           </details>
           <details>
             <summary>Set limits once <Plus size={18}/></summary>
