@@ -12,7 +12,7 @@
 
 export type SwarmSpecialistKey = "scout" | "builder" | "deal-flow" | "baron"
 
-export type SwarmArchetype = "fix" | "launch" | "ops" | "growth" | "research" | "build" | "venture"
+export type SwarmArchetype = "fix" | "landing_sync" | "launch" | "ops" | "growth" | "research" | "build" | "venture"
 
 export interface SwarmPlan {
   archetype: SwarmArchetype
@@ -29,6 +29,7 @@ export interface SwarmPlan {
 interface ArchetypeRule {
   archetype: Exclude<SwarmArchetype, "venture">
   keys: SwarmSpecialistKey[]
+  waves?: SwarmSpecialistKey[][]
   rationale: string
   keywords: string[]
 }
@@ -40,6 +41,13 @@ const RULES: ArchetypeRule[] = [
     keys: ["builder"],
     rationale: "A defect to repair: one build agent, no market or growth work.",
     keywords: ["fix", "fixing", "bug", "bugs", "broken", "crash", "crashes", "regression", "hotfix", "failing", "failure", "error", "errors", "stack trace", "patch", "revert"],
+  },
+  {
+    archetype: "landing_sync",
+    keys: ["builder", "deal-flow"],
+    waves: [["builder"], ["deal-flow"]],
+    rationale: "A product-to-landing sync: builder audits shipped code first, then design crafts the updated page.",
+    keywords: ["landing page", "sync landing", "update landing", "marketing page", "marketing site", "homepage sync", "release page"],
   },
   {
     archetype: "launch",
@@ -98,6 +106,7 @@ function clonePlan(plan: SwarmPlan): SwarmPlan {
 
 export const ARCHETYPE_LABEL: Record<SwarmArchetype, string> = {
   fix: "Repair",
+  landing_sync: "Landing Sync",
   launch: "Launch",
   ops: "Economics",
   growth: "Distribution",
@@ -127,5 +136,6 @@ export function planSwarm(goal: string): SwarmPlan {
   }
   if (!best) return clonePlan(VENTURE_PLAN)
   const keys = [...best.rule.keys]
-  return { archetype: best.rule.archetype, keys, waves: wavesFor(keys), rationale: best.rule.rationale }
+  const waves = best.rule.waves ? best.rule.waves.map((w) => [...w]) : wavesFor(keys)
+  return { archetype: best.rule.archetype, keys, waves, rationale: best.rule.rationale }
 }

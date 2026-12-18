@@ -209,3 +209,76 @@ test("scoped teams reject invalid keys, jobs, limits and insufficient shares wit
     ].map(assignments => ({ assignments })),
   ]) assert.equal(swarm.composeScopedSwarmBrief({ ...valid, ...overrides }), null, JSON.stringify(overrides))
 })
+
+test("composeLaunchSwarmBrief: landing_sync builds 2-wave builder -> deal-flow DAG with default roster and extracts repo slug fallback", () => {
+  const brief = composeLaunchSwarmBrief({
+    goal: "Update the landing page for v0.4 release in BiscayneDev/dock",
+    story: "Added x402 endpoints",
+    customer: "AI engineering leads",
+    pricing: "$49/mo USDC",
+  })
+  assert.ok(brief)
+  assert.equal(brief.agentKey, "builder")
+  assert.deepEqual(brief.riskFlags, [])
+  assert.equal(brief.deliverables.length, 2)
+  for (const d of brief.deliverables) {
+    assert.ok(d.length < 120)
+  }
+  assert.equal(brief.assignments.length, 2)
+  const [s1, s2] = brief.assignments
+  assert.equal(s1.id, "s1")
+  assert.equal(s1.agentKey, "builder")
+  assert.equal(s1.dependsOn, undefined)
+  assert.equal(s2.id, "s2")
+  assert.equal(s2.agentKey, "deal-flow")
+  assert.deepEqual(s2.dependsOn, ["s1"])
+  assert.deepEqual(s2.landingBinding, {
+    productRepo: "BiscayneDev/dock",
+    landingRepo: "BiscayneDev/dock",
+    targetPath: "public/landing.html",
+    liveUrl: null,
+  })
+  assert.match(s1.prompt, /Release Capability & Drift Spec/)
+  assert.match(s1.prompt, /BiscayneDev\/dock/)
+  assert.match(s2.prompt, /render_html_preview/)
+})
+
+test("composeLaunchSwarmBrief: landing_sync resolves designer from roster when available", () => {
+  const brief = composeLaunchSwarmBrief({
+    goal: "Update the landing page for v0.4 release",
+    roster: [
+      { key: "chief", displayName: "Chief", isChief: true },
+      { key: "builder", displayName: "Builder", isChief: false },
+      { key: "designer", displayName: "Designer", isChief: false },
+      { key: "deal-flow", displayName: "Deal Flow", isChief: false },
+    ],
+  })
+  assert.ok(brief)
+  assert.deepEqual(brief.assignments.map((a) => a.agentKey), ["builder", "designer"])
+  assert.equal(brief.assignments[1].landingBinding, undefined)
+})
+
+test("composeLaunchSwarmBrief: explicit landingBinding forces 2-wave landing sync even on generic goal", () => {
+  const binding = {
+    productRepo: "AcmeCorp/api",
+    landingRepo: "AcmeCorp/web",
+    targetPath: "app/landing/page.tsx",
+    liveUrl: "https://acme.example.com/",
+  }
+  const brief = composeLaunchSwarmBrief({
+    goal: "Refresh copy after shipping v2",
+    landingBinding: binding,
+    roster: [
+      { key: "builder", displayName: "Builder" },
+      { key: "frontend", displayName: "Frontend" },
+    ],
+  })
+  assert.ok(brief)
+  assert.deepEqual(brief.assignments.map((a) => a.agentKey), ["builder", "frontend"])
+  assert.deepEqual(brief.assignments.map((a) => a.id), ["s1", "s2"])
+  assert.deepEqual(brief.assignments[1].dependsOn, ["s1"])
+  assert.deepEqual(brief.assignments[1].landingBinding, binding)
+  assert.match(brief.assignments[0].prompt, /AcmeCorp\/api/)
+  assert.match(brief.assignments[0].prompt, /AcmeCorp\/web:app\/landing\/page\.tsx/)
+  assert.match(brief.assignments[1].prompt, /AcmeCorp\/web:app\/landing\/page\.tsx/)
+})
