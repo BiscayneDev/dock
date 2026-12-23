@@ -25,6 +25,7 @@ type Card = {
   name: string
   html?: string
   trackerState?: string
+  sourceReview?: string
   crewRead?: boolean
 }
 
@@ -91,6 +92,11 @@ export async function readRecords(
         revision: board.revision,
         updated: board.updated_at,
         name: card.name.slice(0, 100),
+        weekly: !!card.sourceReview,
+        sync:
+          board.snapshot.automation?.tool === card.id
+            ? board.snapshot.automation
+            : null,
         count: rows.length,
         ...(args.canvasId
           ? { records, truncated: records.length < rows.length }

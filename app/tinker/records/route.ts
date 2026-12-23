@@ -1,3 +1,5 @@
+import { syncTracker } from "@/lib/tinker/automation"
+import { updatePrompt } from "@/lib/tinker/flow"
 import { key } from "@/lib/tinker/stable-id"
 import { after } from "next/server"
 import { publisherContext } from "@/lib/tinker/access"
@@ -32,6 +34,20 @@ export async function POST(req: Request) {
   if (result.error) return json({ error: result.error }, 503)
   const tool = result.tools?.[0]
   if (!tool) return json({ hidden: true })
+  if (["enable", "pause", "refresh"].includes(body.action)) {
+    if (!tool.weekly || body.revision !== tool.revision)
+      return json({ error: "Reload the latest revision." }, 409)
+    try {
+      return json(
+        await syncTracker(admin, { ...scope, canvasId, toolId }, body.action),
+      )
+    } catch (e) {
+      return json(
+        { error: e instanceof Error ? e.message : "Sync failed." },
+        409,
+      )
+    }
+  }
   const actorRef = "tracker:" + toolId
   const { data, error } = await ctx.supabase
     .from("task_runs")
@@ -48,7 +64,12 @@ export async function POST(req: Request) {
   const run = data?.[0]
   if (body.action === "read") return json({ tool, run })
   if (
-    body.action !== "check" ||
+    (body.action !== "check" && body.action !== "update") ||
+    (body.action === "update" &&
+      (!tool.sync ||
+        !tool.records?.some(
+          (r) => r.status === "Open" && r.verdict !== "pending",
+        ))) ||
     body.budgetCents !== trackerBudget ||
     body.revision !== tool.revision ||
     body.previous !== (run?.id ?? null) ||
@@ -75,7 +96,7 @@ export async function POST(req: Request) {
     target: "cloud",
     model: resolveModelRef("scout") ?? SHIPYARD_AUTO_MODEL,
     mode: "plan",
-    prompt: trackerCheck,
+    prompt: body.action === "update" ? updatePrompt : trackerCheck,
     conversationId: canvasId,
     actorRef,
     budgetCents: trackerBudget,

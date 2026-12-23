@@ -183,7 +183,24 @@ export async function PATCH(request: Request, context: Context) {
   const runId = decision.requestedByRun
   const decidedAt = new Date(now).toISOString()
 
-  if (isCommerceProposal) {
+  if(decision.artifactRef.startsWith("tinker:")){
+    if(ctx.role!=="owner"||ctx.userId!==decision.ownerId||ctx.workspaceId!==decision.workspaceId||decision.requestedByRun||clientHash!==decision.artifactHash)
+      return NextResponse.json({error:"Tracker owner and current decision required."},{status:403})
+    const [,canvasId,toolId,rawRank]=decision.artifactRef.split(":")
+    if(!isUuid(canvasId)||!isUuid(toolId)||!["approved","changes_requested"].includes(plan.status))return NextResponse.json({error:"Invalid tracker verdict"},{status:400})
+    if(plan.status!=="snoozed"){
+      const {decideTracker}=await import("@/lib/tinker/automation")
+      const db=adminClient()
+      const claimed=await claimPendingDecisionRow(db,{decisionId:decision.id,nextStatus:plan.status==="approved"?"approved":"changes_requested",actorId:ctx.userId,decidedAt})
+      if(!claimed)return NextResponse.json({error:"Already decided."},{status:409})
+      try{
+        await decideTracker(db,{workspaceId:ctx.workspaceId,ownerId:ctx.userId,canvasId,toolId},Number(rawRank),decision.id,decision.artifactHash,plan.status==="approved")
+      }catch{
+        await rollbackDecisionRowToPending(db,decision.id)
+        return NextResponse.json({error:"Tracker changed or paused. Review the latest action and request changes."},{status:409})
+      }
+    }
+  }else if (isCommerceProposal) {
     if (plan.status === "approved" || plan.status === "edited_accepted" || plan.status === "changes_requested") {
       const claimStatus = plan.status === "changes_requested" ? "changes_requested" : "approved"
       const wonClaim = await claimPendingDecisionRow(adminClient(), {

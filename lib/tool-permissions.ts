@@ -24,6 +24,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     write_deliverable: [false, false],
     propose_github_issue: [false, false],
     propose_github_pr: [false, false],
+    tinker_update: [false,false],
     tinker_records: [true, false],
     inspect_workspace: [true, false],
     stage_swarm_brief: [false, false],
@@ -39,6 +40,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     render_html_preview: [false, false],
   },
   build: {
+    tinker_update: [true,false],
     read: [true, false],
     write: [true, false],
     edit: [true, false],
@@ -87,6 +89,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     write_deliverable: [false, false],
     propose_github_issue: [false, false],
     propose_github_pr: [false, false],
+    tinker_update: [false,false],
     tinker_records: [false, false],
     inspect_workspace: [false, false],
     stage_swarm_brief: [false, false],
@@ -149,6 +152,7 @@ export interface ToolPolicyInput {
  */
 export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
   plan: [
+    "tinker_update",
     "write",
     "edit",
     "diagnostics",
@@ -164,6 +168,7 @@ export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
   ],
   build: [],
   explore: [
+    "tinker_update",
     "tinker_records",
     "write",
     "edit",

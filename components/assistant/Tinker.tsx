@@ -140,7 +140,7 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
         {open && turn && <div className={s.status} role="status">
           <span>{turn.prompt}</span><b>{progress}</b>
         </div>}
-        {open && build && <TrackerCheck key={build} canvasId={conversationId} toolId={build} synced={sync.text==="Synced"}/>}
+        {open && build && <TrackerCheck resync={()=>post("sync")} key={build} canvasId={conversationId} toolId={build} synced={sync.text==="Synced"}/>}
         {composer(open ? {send,selection,clear:()=>post("clear"),tools:()=>post("tools"),fit:()=>post("fit"),recent:()=>post("recent"),
           busy:!ready||!!turn||!!requested,stop:turn?()=>post("stop"):undefined} : undefined)}
         {open && <div className={s.sync}>

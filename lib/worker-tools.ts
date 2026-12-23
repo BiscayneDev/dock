@@ -1,3 +1,4 @@
+import {updateSchema,updateDescription,type Scope,type Update} from "./tinker/flow.ts"
 import {readRecords,recordsDescription,recordsSchema,type RecordsQuery} from "./tinker/records.ts"
 import { recallOrder, recordRecall, type BeaconRecall } from "./beacon-recall.ts"
 import { jsonSchema, tool, type ToolSet } from "ai"
@@ -106,6 +107,7 @@ export type StageCommerceProposalCaller = (params: {
 
 export interface WorkerToolsContext {
   trackerAccess?: boolean
+  updateTracker?:(input:Update&Pick<Scope,"canvasId"|"toolId">)=>Promise<{revision:number;decisionId?:string}>
   beacon?: BeaconRecall
   admin: SupabaseClient
   workspaceId: string
@@ -1718,6 +1720,18 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
       const result=await readRecords(ctx.admin,ctx,args)
       await writeEvent(EVENT.toolCall,{tool:"tinker_records",label:"Read shared Tinker records",count:result.tools?.[0]?.count,revision:result.tools?.[0]?.revision})
       return result
+    },
+  })
+  if(ctx.trackerAccess&&ctx.updateTracker)candidates.tinker_update=tool({
+    description:updateDescription,
+    inputSchema:jsonSchema<Update&Pick<Scope,"canvasId"|"toolId">>(updateSchema),
+    execute:async input=>{
+      if(!isToolAllowed("tinker_update")||!ctx.updateTracker)return {error:"denied"}
+      try{
+        const result=await ctx.updateTracker(input)
+        await writeEvent(EVENT.toolCall,{tool:"tinker_update",...result})
+        return result
+      }catch{return {error:"Update unavailable. Check tracker access and revision."}}
     },
   })
   const permitted: ToolSet = {}

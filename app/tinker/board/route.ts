@@ -31,6 +31,14 @@ export async function POST(request:Request){
     return error?json({},503):json(data)
   }
   if(input.action!=="save"||!validBoard(snapshot))return json({},400)
+  // Only a signed-in owner's explicit sync action can activate automation.
+  delete snapshot.automation
+  if(revision>0){
+    const previous=await db.from("tinker_boards").select("snapshot->automation").match({...scope,revision}).maybeSingle()
+    if(previous.error)return json({},503)
+    const link=previous.data?.automation as {tool:string}|null
+    if(link && snapshot.items.some((c:{id:string;crewRead?:boolean})=>c.id===link.tool&&c.crewRead===true))snapshot.automation=link
+  }
   // Compare and swap. Concurrent initial inserts collide on the conversation key.
   const row={revision:revision+1,snapshot,updated_at:new Date().toISOString()}
   const write=revision===0?db.from("tinker_boards").insert({...scope,...row}):

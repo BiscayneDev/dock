@@ -9,6 +9,8 @@ export const maxDuration = 300
 export async function GET(request: Request) {
   if (authorized(request) !== true) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   const admin = adminClient()
+  const {tickTrackers}=await import("@/lib/tinker/automation")
+  const trackers=await tickTrackers(admin).catch(()=>{console.error("Tracker sync failed");return null})
   const deadline = Date.now() + 180_000
   let batches = 0
   while (Date.now() < deadline && batches < 20) {
@@ -26,5 +28,5 @@ export async function GET(request: Request) {
     }
     batches++
   }
-  return NextResponse.json({ ok: true, batches })
+  return NextResponse.json({ ok: true, batches, trackers })
 }

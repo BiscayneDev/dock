@@ -3,6 +3,9 @@ import { useEffect, useState } from "react"
 import { trackerBudget } from "@/lib/tinker/records"
 type Check = {
   tool?: {
+    weekly?: boolean
+    sync?: { at: string; ok: number; total: number }
+    records?: { status: string; decision?: string; verdict?: string }[]
     name: string
     count: number
     revision: number
@@ -23,10 +26,12 @@ export function TrackerCheck({
   canvasId,
   toolId,
   synced,
+  resync,
 }: {
   canvasId: string
   toolId: string
   synced: boolean
+  resync: () => void
 }) {
   const [view, setView] = useState<Check>({})
   const [busy, setBusy] = useState(false)
@@ -50,6 +55,7 @@ export function TrackerCheck({
         const data = await request("read")
         if (gone) return
         setView(data)
+        if (data.run?.status === "succeeded" && data.tool?.sync) resync()
         if (
           data.run &&
           ["queued", "leased", "running"].includes(data.run.status)
@@ -75,11 +81,28 @@ export function TrackerCheck({
       </button>
     ) : null
   const pending = run && ["queued", "leased", "running"].includes(run.status)
+  const decision = tool.records?.find((r) => r.verdict === "pending")?.decision
+  const canStart = tool.records?.some(
+    (r) => r.status === "Open" && r.verdict !== "pending",
+  )
+  async function connect(action: "enable" | "refresh" | "pause") {
+    if (busy || pending || !synced) return
+    setBusy(true)
+    try {
+      await request(action, { revision: tool?.revision })
+      resync()
+      setRefresh((n) => n + 1)
+    } catch (e) {
+      setView({ ...view, error: (e as Error).message })
+    } finally {
+      setBusy(false)
+    }
+  }
   async function check() {
     if (busy || pending || !synced) return
     setBusy(true)
     try {
-      const data = await request("check", {
+      const data = await request(tool?.sync ? "update" : "check", {
         revision: tool?.revision,
         previous: run?.id ?? null,
         budgetCents: trackerBudget,
@@ -95,13 +118,71 @@ export function TrackerCheck({
   return (
     <div className="mx-2 my-1 rounded-xl border border-[var(--line)] p-3 text-xs">
       <div className="flex justify-between">
-        <strong>Crew · Read only</strong>
+        <strong>
+          {tool.sync ? "Crew · Notes enabled" : "Crew · Read only"}
+        </strong>
         <span>
           {tool.count} records · v{tool.revision}
         </span>
       </div>
+      {tool.weekly && (
+        <div className="mt-2 space-y-2">
+          {tool.sync ? (
+            <>
+              <div>
+                GitHub · {tool.sync.ok}/{tool.sync.total} synced at{" "}
+                {new Date(tool.sync.at).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </div>
+              <div className="flex gap-4">
+                <button
+                  className="underline"
+                  disabled={busy || pending || !synced}
+                  onClick={() => connect("refresh")}
+                >
+                  Refresh GitHub
+                </button>
+                <button
+                  className="underline"
+                  disabled={busy || pending || !synced}
+                  onClick={() => connect("pause")}
+                >
+                  Pause updates
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                Read GitHub activity every 30 minutes. Allow crew notes and send
+                proposed starts to Inbox.
+              </div>
+              <button
+                className="rounded-lg bg-[#baf8d7] px-3 py-2 text-[#0b211b]"
+                disabled={busy || pending || !synced}
+                onClick={() => connect("enable")}
+              >
+                {busy ? "Connecting…" : "Enable GitHub sync & crew notes"}
+              </button>
+            </>
+          )}
+          {decision && (
+            <a
+              href={"/inbox?d=" + encodeURIComponent(decision)}
+              className="block rounded-lg bg-[#f9e7bf] p-2 text-center text-[#453612]"
+            >
+              Review decision in Inbox →
+            </a>
+          )}
+        </div>
+      )}
       {run && (
-        <details open className="my-2 max-h-36 overflow-auto">
+        <details
+          open={!!pending || run.status === "failed"}
+          className="my-2 max-h-36 overflow-auto"
+        >
           <summary>
             Researcher · {run.status}{" "}
             {run.spent_cents != null
@@ -123,7 +204,14 @@ export function TrackerCheck({
       ) : (
         <button
           type="button"
-          disabled={busy || pending || !synced || tool.truncated || !tool.count}
+          disabled={
+            busy ||
+            pending ||
+            !synced ||
+            tool.truncated ||
+            !tool.count ||
+            (!!tool.sync && !canStart)
+          }
           className="mt-2 rounded-lg bg-[var(--surface-3)] px-3 py-2 disabled:opacity-50"
           onClick={check}
         >
@@ -133,7 +221,11 @@ export function TrackerCheck({
               ? "Too many records for a single check"
               : !synced
                 ? "Waiting for sync…"
-                : "Run crew check · up to $0.25"}
+                : tool.sync
+                  ? canStart
+                    ? "Run crew update · up to $0.25"
+                    : "No open actions awaiting a proposal"
+                  : "Run crew check · up to $0.25"}
         </button>
       )}
     </div>

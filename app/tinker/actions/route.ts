@@ -104,7 +104,7 @@ export async function POST(req: Request) {
       role: "assistant",
       agent: CHIEF_RUNTIME_KEY,
       content:
-        "Weekly actions from your ranked review. Open an action to edit it. Crew access is read-only and can be changed in the card options.",
+        "Weekly actions from your ranked review. Open an action to edit it. Enable GitHub sync to let your crew add notes and propose status changes in Inbox.",
       meta: { kind: "tinker", experiment: build },
     })
   if (msg.error && msg.error.code !== "23505")

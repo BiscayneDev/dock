@@ -167,6 +167,7 @@ export function DecisionCard({
   const isGithubAction =
     typeof item.artifactRef === "string" &&
     (item.artifactRef.startsWith("github:issue:") || item.artifactRef.startsWith("github:pr:"))
+  const tracker=item.artifactRef?.startsWith("tinker:")?item.artifactRef.split(":"):null
   const githubArtifactUrl = executedUrl ?? extractGithubUrlFromVerdicts(verdicts)
 
   async function send(verdict: string, extra: Record<string, unknown> = {}) {
@@ -294,7 +295,7 @@ export function DecisionCard({
         ) : null}
       </div>
 
-      {item.artifactRef || item.artifactHash ? (
+      {tracker?<a className="text-sm underline" href={"/assistant?id="+encodeURIComponent(tracker[1])+"&build="+encodeURIComponent(tracker[2])}>Open weekly actions ↗</a>:item.artifactRef || item.artifactHash ? (
         <dl
           className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-[8px] border p-3 font-mono text-[11px] sm:grid-cols-2"
           style={{
@@ -418,7 +419,7 @@ export function DecisionCard({
             >
               Request changes
             </button>
-            {item.kind !== "question" && !isGithubAction && (
+            {item.kind !== "question" && !isGithubAction && !tracker && (
               <button
                 type="button"
                 onClick={() => void send("edit_accept", { note: text || undefined })}
@@ -429,7 +430,7 @@ export function DecisionCard({
                 Edit &amp; accept
               </button>
             )}
-            <button
+            {!tracker&&<button
               type="button"
               onClick={() => openMode("snooze")}
               disabled={busy !== null}
@@ -437,7 +438,7 @@ export function DecisionCard({
               style={{ borderColor: "var(--dock-line)", color: "var(--dock-ink-2)" }}
             >
               Snooze
-            </button>
+            </button>}
           </div>
 
           {confirmOverride && needsCritiqueOverride && (

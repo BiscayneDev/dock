@@ -66,6 +66,9 @@ function draw(open=-1){
  const info=node('small',r.status+'  ·  '+r.owner+(r.due?'  ·  Due '+r.due:'  ·  No deadline'))
  if(r.status==='Done')card.className='done';else if(r.due&&r.due<today)info.className='late'
  card.append(head,info,node('p',r.action))
+ if(r.github){const badge=node('small',r.github);badge.style.cssText='display:block;background:#edf2f3;padding:6px 9px;border-radius:7px;margin:8px 0';card.append(badge)}
+ if(r.crewNote){const crew=node('div','Crew · '+r.crewNote);crew.style.cssText='margin:10px 0;padding:8px 12px;background:#ecf6ee;border-left:3px solid #31755f;font-size:13px;overflow-wrap:anywhere';card.append(crew)}
+ if(r.verdict)card.append(node('p',r.verdict==='pending'?'Awaiting your decision in Inbox':'Inbox · '+r.verdict))
  if(r.notes)card.append(node('small',r.notes))
  const edit=node('details','');edit.open=open===i;edit.append(node('summary','Edit action'))
  const fields={}
@@ -79,6 +82,7 @@ function draw(open=-1){
  const team=node('div','');team.className='pair';team.append(field('owner','Owner'),field('due','Due date','date'),field('status','Status','select'))
  const save=node('button','Save action');save.className='primary';save.style.marginTop='10px'
  save.onclick=()=>{const next={...r};for(const [key,input] of Object.entries(fields)){if(!input.value.trim()&&!['due','notes'].includes(key)){input.focus();return}next[key]=input.value.trim()}
+ if(next.project!==r.project)delete next.github
  if(commit(rows.map((v,j)=>j===i?next:v))){el('filter').selectedIndex=0;select.selectedIndex=0;draw()}}
  edit.append(field('project','Project','text',120),field('action','Next action','area',1200),team,field('notes','Notes','area',1200),save)
  card.append(edit);list.append(card)

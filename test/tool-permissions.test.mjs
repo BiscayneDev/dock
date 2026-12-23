@@ -17,6 +17,7 @@ const TOOLS = [
   "write_deliverable",
   "propose_github_issue",
   "propose_github_pr",
+  "tinker_update",
   "tinker_records",
   "inspect_workspace",
   "stage_swarm_brief",

@@ -1,3 +1,5 @@
+import {updateSchema,updateDescription,type Scope,type Update} from "./tinker/flow.ts"
+import {writeProgress} from "./tinker/automation.ts"
 import {readRecords,recordsDescription,recordsSchema,type RecordsQuery} from "./tinker/records.ts"
 import { recallOrder, recordRecall, type BeaconRecall } from "./beacon-recall.ts"
 import { jsonSchema, tool } from "ai"
@@ -591,6 +593,14 @@ export function buildChiefExecutiveTools(input: {
     description:recordsDescription,
     inputSchema:jsonSchema<RecordsQuery>(recordsSchema),
     execute:async args=>withSpan("tinker_records",()=>readRecords(adminClient(),{workspaceId:input.ctx.workspaceId,ownerId:input.ctx.userId},args))
+  })
+  if(input.ctx.role==="owner")tools.tinker_update=tool({
+    description:updateDescription,
+    inputSchema:jsonSchema<Update & Pick<Scope,"canvasId"|"toolId">>(updateSchema),
+    execute:async args=>withSpan("tinker_update",async()=>{
+      try{return await writeProgress(adminClient(),{canvasId:args.canvasId,toolId:args.toolId,workspaceId:input.ctx.workspaceId,ownerId:input.ctx.userId},args,input.conversationId)}
+      catch{return {error:"Could not update. Recheck sharing, pending decisions and saved revision."}}
+    })
   })
   return { tools, stagedBriefIds, htmlPreviews, usedTools, toolSpans }
 }
