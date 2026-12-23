@@ -44,7 +44,7 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
   const focused = useRef<string | null>(null)
   const base=useRef<HTMLDivElement>(null)
   const [sync,setSync]=useState({text:"Syncing…",warning:false})
-  const full=expanded && !!current && !error && !turn && !sync.warning
+  const full=open && expanded && (!!current || !ready || sync.text==="Syncing…") && !error && !turn && !sync.warning
   const focus=()=>base.current?.querySelector("textarea")?.focus({preventScroll:true})
   const mounted = open || !!turn
   if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
@@ -124,7 +124,7 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     const context=messages.slice(-6).map(m=>m.role+" · "+getText(m).split("--- Attached:")[0].slice(-650)).join("\n").slice(-1350)
     post("create",{...next,context,conversationId,model,fresh:isNewArtifact(prompt)})
   }
-  return <div className={open?s.split:s.closed} data-full={full||undefined}>
+  return <div className={open?s.split:s.closed} data-artifact-full={full||undefined}>
     <div className={s.thread}>
       {children}
       <div ref={base}>
@@ -151,7 +151,7 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     </div>
     {mounted && <section hidden={!open} className={s.preview}>
       <div className={s.bar}>
-        {current && <button disabled={!!turn} aria-label={full?"Show conversation":"Expand artifact"} title={full?"Show conversation":"Expand artifact"} onClick={()=>setExpanded(!full)}>
+        {current && <button disabled={!!turn} aria-label={full?(artifact.tracker?"Show chat and crew":"Show conversation"):"Expand artifact"} title={full?"Show conversation":"Expand artifact"} onClick={()=>setExpanded(!full)}>
           <PanelLeft size={16}/>{full && <span>{artifact.tracker?"Chat & crew":"Chat"}</span>}
         </button>}
         <Link href="/artifacts" title="All saved artifacts">Tinker</Link>

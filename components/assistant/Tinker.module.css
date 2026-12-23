@@ -7,8 +7,10 @@
 .closed,.thread{flex-direction:column}
 
 .split{display:grid;grid-template-columns:clamp(310px,30%,420px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:10px;padding:0 10px 10px}
-.split[data-full]{grid-template-columns:minmax(0,1fr)}
-.split[data-full] .thread{display:none}
+.split[data-artifact-full]{grid-template-columns:minmax(0,1fr);padding:0}
+.split[data-artifact-full] .preview{border:none}
+.split[data-artifact-full] .bar{padding:9px 14px;background:var(--surface-1)}
+.split[data-artifact-full] .thread{display:none}
 .split .thread>div:first-child>div{padding:20px 14px;gap:22px;overflow-wrap:anywhere}
 .split .thread>div:last-child{max-height:78%;overflow:auto}
 .split .thread p{font-size:14px;line-height:1.55}
@@ -25,7 +27,7 @@
 .status b{display:block;color:var(--ink-2);margin-top:8px;font-weight:450}
 
 @media(max-width:850px){
- .split:not([data-full]){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,58fr) minmax(155px,42fr)}
+ .split:not([data-artifact-full]){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,58fr) minmax(155px,42fr)}
  .split .thread{order:2}
  .split .thread>div:last-child{max-height:100%}
  .bar{gap:2px;padding:4px}

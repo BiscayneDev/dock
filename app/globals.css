@@ -682,3 +682,8 @@ dialog.dock-connect {
   .dock-connect[open] { animation: dock-connect-in 180ms ease-out; }
   @keyframes dock-connect-in { from { opacity: 0; transform: translateY(10px); } }
 }
+
+/* The full-size artifact toolbar replaces the conversation header. */
+[data-tinkering] section:has(> [data-artifact-full]) > [data-thread-header] {
+  display: none;
+}
