@@ -39,7 +39,7 @@ interface Context {
 }
 
 /** GET /api/decisions/:id — one card plus its append-only audit trail. Owner session only. */
-export async function GET(_: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   const ctx = await assistantContext()
   if (!ctx) return NextResponse.json({ error: "Sign in required" }, { status: 401 })
   const { id } = await context.params
@@ -51,6 +51,21 @@ export async function GET(_: Request, context: Context) {
     await updateDecision(ctx.supabase, decision.id, { status: "expired" })
     decision.status = "expired"
     decision.updatedAt = new Date().toISOString()
+  }
+
+  if (new URL(request.url).searchParams.get("preview") === "1") {
+    if (decision.workspaceId !== ctx.workspaceId || decision.ownerId !== ctx.userId ||
+        decision.status !== "pending" || !decision.artifactRef.startsWith("github:pr:")) {
+      return NextResponse.json({error:"Draft unavailable"}, {status:404})
+    }
+    const draft = await findGithubProposalForDecision(adminClient(), decision)
+    if (!draft || draft.currentHash !== decision.artifactHash || draft.proposal.kind !== "pr") {
+      return NextResponse.json({error:"Draft changed"}, {status:409})
+    }
+    return NextResponse.json({
+      hash: draft.currentHash,
+      files: draft.proposal.files.map(({path,content})=>({path,content}))
+    }, {headers:{"Cache-Control":"private, no-store"}})
   }
 
   const { data: verdictRows, error } = await ctx.supabase

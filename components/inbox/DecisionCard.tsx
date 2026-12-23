@@ -164,6 +164,7 @@ export function DecisionCard({
     createdAt: string
   }>
   const options = Array.isArray(item.raw?.options) ? item.raw.options : []
+  const isDraft = actionable && item.artifactRef?.startsWith("github:pr:")
   const isGithubAction =
     typeof item.artifactRef === "string" &&
     (item.artifactRef.startsWith("github:issue:") || item.artifactRef.startsWith("github:pr:"))
@@ -259,6 +260,14 @@ export function DecisionCard({
         <p className="text-[14.5px] font-medium leading-snug" style={{ color: "var(--dock-ink)" }}>
           {item.title}
         </p>
+        {isDraft && <div className="my-2 rounded-xl bg-[var(--dock-canvas)] p-4 text-sm leading-relaxed">
+          <strong>{needsCritiqueOverride ? "I’d request changes first." : "Ready for your review"}</strong>
+          {needsCritiqueOverride && <p>The reviewer flagged {unresolvedP0.length} serious {unresolvedP0.length===1?"concern":"concerns"}.
+            {/prompt/i.test(item.title) && unresolvedP0.some(p=>/once.per.week|week calculation/i.test(p)) && " People could see the prompt more than once a week."}
+            {unresolvedP0.some(p=>/localStorage.*fail/i.test(p)) && " Some devices may not save changes."}
+          </p>}
+          <p>Approval sends the changes to GitHub as a draft. It won’t merge them or change the live app.</p>
+        </div>}
         {effectiveCritique ? (
           <p
             className="font-mono text-[11px] tabular-nums"
@@ -270,7 +279,8 @@ export function DecisionCard({
           </p>
         ) : null}
         {needsCritiqueOverride ? (
-          <div data-testid="decision-critique-p0" className="flex flex-col gap-1">
+          <details data-testid="decision-critique-p0" className="text-sm">
+            <summary className="cursor-pointer">Read the reviewer’s concerns ({unresolvedP0.length})</summary>
             <p className="font-mono text-[11px] uppercase tracking-[0.04em]" style={{ color: "#f0b9b9" }}>
               Unresolved P0 · {unresolvedP0.length}
             </p>
@@ -279,8 +289,9 @@ export function DecisionCard({
                 <li key={p}>{p}</li>
               ))}
             </ul>
-          </div>
+          </details>
         ) : null}
+        {isDraft && <DraftSource key={item.artifactHash} id={id} hash={item.artifactHash}/> }
         {item.summary ? (
           <pre
             className="max-h-[280px] overflow-auto whitespace-pre-wrap rounded-[8px] border p-3 font-mono text-[12px] leading-[1.55]"
@@ -390,7 +401,7 @@ export function DecisionCard({
                 style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
                 data-testid="decision-approve-despite-p0"
               >
-                Approve despite P0
+                Approve despite warnings
               </button>
             ) : (
               <button
@@ -406,7 +417,7 @@ export function DecisionCard({
                     ? "Executing on GitHub…"
                     : "Approving…"
                   : isGithubAction
-                    ? "Approve & execute on GitHub"
+                    ? isDraft ? "Open draft on GitHub" : "Approve & execute on GitHub"
                     : "Approve"}
               </button>
             )}
@@ -603,4 +614,28 @@ export function DecisionCard({
       )}
     </li>
   )
+}
+
+function DraftSource({id,hash}:{id:string;hash?:string|null}){
+  const [files,setFiles]=useState<{path:string;content:string}[]>()
+  const [error,setError]=useState(false)
+  async function load(){
+    if(files)return
+    setError(false)
+    try{
+      const response=await fetch("/api/decisions/"+encodeURIComponent(id)+"?preview=1",{cache:"no-store"})
+      if(!response.ok)throw Error()
+      const data=await response.json()
+      if(!hash || data.hash!==hash)throw Error()
+      setFiles(data.files)
+    }catch{setError(true)}
+  }
+  return <details className="min-w-0 text-sm" onToggle={e=>{if(e.currentTarget.open)void load()}}>
+    <summary className="cursor-pointer">Inspect proposed files</summary>
+    {error?"Couldn’t verify this draft. Refresh before reviewing.":files?files.map(file=>
+      <section key={file.path}>
+        <p className="my-2 break-all font-medium">{file.path}</p>
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--dock-canvas)] p-3 text-xs">{file.content}</pre>
+      </section>):"Checking this version…"}
+  </details>
 }
