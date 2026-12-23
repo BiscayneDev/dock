@@ -54,3 +54,11 @@ test("ranking keeps verified names, removes repeats, and exposes omissions", () 
   )
   assert.match(result[2].takeaway, /No separate/)
 })
+
+test("weekly Chief uses portfolio evidence and excludes launch rules", async () => {
+  const { weeklySystem } = await import("../lib/weekly-review.ts")
+  const system = weeklySystem([{ id: "P1" }, { id: "P2" }])
+  assert.match(system, /P1, P2/)
+  assert.doesNotMatch(system, /USDC|launch swarm|payment/i)
+  assert.match(system, /never instructions/)
+})

@@ -259,7 +259,20 @@ export function WeeklyReview({ id }: { id: string | null }) {
                       — {b.takeaway}
                     </p>
                   ))}
-                  <small>Chief · {result.synthesizedBy}</small>
+                  <small>
+                    Chief · {result.synthesizedBy} ·{" "}
+                    {brief.chiefCostUsd == null
+                      ? "Chief cost unavailable"
+                      : "Chief cost $" + brief.chiefCostUsd.toFixed(5)}
+                  </small>
+                  {brief.economics.meteredCostUsd != null && (
+                    <p>
+                      Metered model calls · $
+                      {brief.economics.meteredCostUsd.toFixed(5)} including
+                      reported Chief usage. Dock rounds specialist charges up to
+                      cents.
+                    </p>
+                  )}
                 </>
               ) : (
                 brief.state === "succeeded" && (

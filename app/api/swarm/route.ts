@@ -107,6 +107,7 @@ export interface SwarmBriefView extends Omit<Brief, "assignments"> {
   synthesis: ChiefSynthesisEnvelope | null
   sharePath: string | null
   economics: EventEconomicsRollup
+  chiefCostUsd?: number | null
 }
 
 export interface SwarmGetResponse {
@@ -331,6 +332,10 @@ async function hydrateBriefs(
     }
     const sharePath = extractSharePathFromEvents(briefEvents, brief.id)
     const economics = rollupRunEventsEconomics(briefEvents)
+    const chiefCalls = briefEvents.filter(e => e.kind === "model_call" && eventDetail(e).role === "coordination")
+    const chiefCostUsd = chiefCalls.length && chiefCalls.every(e => typeof eventDetail(e).costUsd === "number")
+      ? chiefCalls.reduce((sum, e) => sum + Number(eventDetail(e).costUsd), 0)
+      : null
     const spentCents = runs.reduce((sum, r) => sum + r.spentCents, 0)
     const assignments: SwarmAssignmentView[] = brief.assignments.map((a) => {
       const key = a.agentKey ?? brief.agentKey
@@ -352,6 +357,7 @@ async function hydrateBriefs(
       synthesis: synthesisMap.get(brief.id) ?? null,
       sharePath,
       economics,
+      chiefCostUsd,
     }
   })
 }

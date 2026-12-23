@@ -106,7 +106,8 @@ async function choices(ctx: AssistantContext, ids?: unknown) {
               p.detail =
                 commits.length +
                 (commits.length === 30 ? "+" : "") +
-                " commits on default branch in 7 days · " +
+                (commits.length === 1 ? " commit" : " commits") +
+                " on default branch in 7 days · " +
                 [subjects, p.detail].filter(Boolean).join(" · ")
             } catch {
               /* Keep repository metadata if commit history is unavailable. */
