@@ -48,13 +48,28 @@ export async function POST(request:Request){
     result.headers.set("Set-Cookie","__Host-dock-agency="+challenge+"; HttpOnly; Secure; Path=/; SameSite=Strict; Max-Age=600")
     return result
   }
-  if(action!=="link"&&(!isUuid(runId)||!["review","publish"].includes(action)))return fail("Invalid action",400)
+  if(action!=="link"&&action!=="status"&&(!isUuid(runId)||!["review","publish"].includes(action)))return fail("Invalid action",400)
   // Supabase rejects duplicate creates. Serialize token rotation and release creation.
   const lock=root+"publisher.lock"
   const {error}=await store.upload(lock,"busy",{upsert:false})
   if(error)return fail("Publisher busy or unavailable. Try again shortly.")
   let stage="connecting to Agency"
+  async function validate(login:Login){
+    stage="refreshing the publisher login"
+    if(login.expires<Date.now()+120000){
+      login=await exchange({grant_type:"refresh_token",refresh_token:login.refresh})
+      await save("login",login)
+    }
+    stage="checking the Agency account"
+    await verifyIdentity(login,handle!)
+    return login
+  }
   try{
+    if(action==="status"){
+      const login=await load<Login>("login")
+      if(login)await validate(login)
+      return reply({connected:!!login,handle})
+    }
     if(action==="link"){
       const cookie=request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-dock-agency=([\w-]+)/)?.[1]
       if(!cookie || typeof body.code!=="string")return fail("Restart sign-in.")
@@ -64,7 +79,7 @@ export async function POST(request:Request){
       const login=await exchange({grant_type:"authorization_code",code:text.slice(0,split),code_verifier:challenge.verifier,redirect_uri})
       await verifyIdentity(login,handle)
       await save("login",login)
-      const result=reply({handle})
+      const result=reply({handle,connected:true})
       result.headers.set("Set-Cookie","__Host-dock-agency=; Secure; HttpOnly; Path=/; Max-Age=0")
       return result
     }
@@ -81,13 +96,7 @@ export async function POST(request:Request){
     if(!login)return reply({connect:true,handle})
     if(action==="review")return reply({name,handle,verifyUrl:receipt?.verifyUrl})
     if(body.confirm!=="private")return fail("Confirm a private release.",400)
-    stage="refreshing the publisher login"
-    if(login.expires<Date.now()+120000){
-      login=await exchange({grant_type:"refresh_token",refresh_token:login.refresh})
-      await save("login",login)
-    }
-    stage="checking the Agency account"
-    await verifyIdentity(login,handle)
+    login=await validate(login)
     if(!receipt){
       stage="packaging the scene"
       const zip=await pack(runId,revision.html)
@@ -117,6 +126,7 @@ export async function POST(request:Request){
     await save(path,{hash,publishId:receipt.publishId,url})
     return reply({url})
   }catch{
+    if(action==="status")return fail("Could not verify Agency. Retry the check or reconnect if your grant expired.",502)
     return fail("Could not finish "+stage+". Check Agency before retrying.",502)
   }finally{
     await store.remove([lock])

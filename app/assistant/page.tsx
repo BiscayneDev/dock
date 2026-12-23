@@ -475,7 +475,7 @@ function ThreadView({
   const initialMessages = useMemo(() => toInitialMessages(detail), [detail])
 
   return (
-    <div className="flex h-full min-h-0">
+    <div data-tinkering={tinker || undefined} className="flex min-h-0 flex-1">
       <aside className={tinker ? "hidden" : "hidden w-60 shrink-0 flex-col p-3 md:flex"} style={{ borderRight: "1px solid var(--line)" }}>
         <button
           type="button"
@@ -655,7 +655,7 @@ function AssistantInner() {
   return (
     <div className="p-2">
       <div
-        className="flex min-h-[calc(100vh-1rem)] flex-col overflow-hidden rounded-[18px]"
+        className={`flex flex-col overflow-hidden rounded-[18px] ${id ? "h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] md:h-[calc(100dvh-4rem)]" : "min-h-[calc(100vh-1rem)]"}`}
         style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}
       >
         {id ? (
