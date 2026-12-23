@@ -488,6 +488,8 @@ function initDock(){
   if(d.action==='stop')return controller?.abort()
   if(building)return
   if(d.action==='tools')return pick()
+  if(d.action==='fit')return fit()
+  if(d.action==='recent')return recentRuns()
   if(d.action==='clear')return newIdea()
   if(d.action==='focus'){
    const a=board.items.find(a=>a.id===d.experiment)
@@ -916,12 +918,13 @@ function position(a){
  }}
 function select(a){
  active=a;document.querySelectorAll('.card').forEach(e=>e.classList.toggle('on',e.id===a?.id))
- if(a){card(a).style.zIndex=++order}
+ if(a)card(a).style.zIndex=++order+(a.kind==='note'?100000:0)
 }
 let order=5
 function paint(a){
  let n=document.createElement('article');n.className='card'+(a.kind==='note'?' note':'');n.id=a.id
  let note=a.kind==='note'
+ if(note)n.style.zIndex=100000
  n.innerHTML='<div class=cap>'+(note?'<div class=grip></div>':'<div class=group>'+icon(catalog[a.kind][1],16)+'<b>'+esc(a.name)+'</b><small>v'+a.version+'</small></div><button title="Focus" aria-label="Focus">'+icon('open',16)+'</button>')+'<button title="Options" aria-label="Options">'+icon('more',17)+'</button></div>'+(note?'<textarea aria-label="Note" placeholder="Write an idea…" maxlength=900></textarea>':'<div class=surface><iframe></iframe></div>')+'<div class=resize></div>'
  world.append(n);position(a)
  if(pickable(a)){
@@ -1139,7 +1142,11 @@ window.onkeydown=e=>{if(D.open||chat||e.target.matches('textarea,input,select'))
  if(k==='f')fit();if(k==='n')create('note');if(k==='p')use('pen');if(k==='h')use('hand');if(k==='v')use('pointer')
  if(active&&k==='delete')remove(active)}
 window.addEventListener('blur',()=>{requestAnimationFrame(()=>{let n=document.activeElement?.closest('article');if(n&&!D.open)select(board.items.find(a=>a.id===n.id))})})
-window.onresize=()=>embedded&&parts().length===1?center(parts()[0]):fit();use('pointer');render();fit()
+window.onresize=()=>{
+ if(drag||document.activeElement?.matches('textarea'))return
+ if(embedded&&parts().length===1)center(parts()[0]);else fit()
+}
+use('pointer');render();fit()
 if(session&&window.opener)window.opener.postMessage('tinker-ready',location.origin)
 else if(innerWidth<700&&board.items.length)center(board.items[0])
 

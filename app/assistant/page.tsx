@@ -8,7 +8,6 @@ import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
 import { ChatThread } from "@/components/assistant/ChatThread"
 import { TinkerToggle, useTinkerEnabled } from "@/components/assistant/Tinker"
 import { Composer, type IntegrationStatus } from "@/components/assistant/Composer"
-import { ProjectPicker } from "@/components/assistant/ProjectPicker"
 import {
   readStoredModel,
   storeModel,
@@ -288,16 +287,16 @@ function HomeView({
   )
 
   return (
-    <div className="flex h-full flex-col items-center justify-center px-6">
+    <div className="flex min-h-[calc(100dvh-4rem)] flex-col items-center justify-center px-4 py-10 md:px-8">
       <div className="flex w-full max-w-[672px] flex-col items-center">
-        <h1 className="text-center text-[34px] font-semibold tracking-[-0.02em]" style={ink}>
+        <h1 className="text-center text-[29px] md:text-[35px] font-semibold tracking-[-0.035em]" style={ink}>
           {greetingFor(userName)}!
         </h1>
-        <p className="mt-1 text-center text-[34px] font-semibold tracking-[-0.02em]" style={dim}>
-          What&apos;s next on your list?
+        <p className="mt-1 text-center text-[16px] tracking-[-0.01em]" style={{color:"var(--ink-2)"}}>
+          {sketch ? "What would you like to build?" : "What’s next on your list?"}
         </p>
 
-        <div className="mt-10 w-full">
+        <div className="mt-7 w-full">
           {tinkerEnabled && <div className="mb-4"><TinkerToggle open={sketch} change={setSketch}/></div>}
           <Composer
             value={text}
@@ -337,17 +336,17 @@ function HomeView({
         </div>
 
         {recent.length > 0 && (
-          <div className="mt-12 w-full">
+          <div className="mt-9 w-full">
             <p className="text-[12px] font-medium uppercase tracking-wide" style={dim}>
               Recent
             </p>
-            <div className="mt-2 divide-y" style={{ borderColor: "var(--line)" }}>
+            <div className="mt-2 divide-y divide-[var(--line)]">
               {recent.map((c) => (
                 <button
                   key={c.id}
                   type="button"
                   onClick={() => router.push(`/assistant?id=${encodeURIComponent(c.id)}`)}
-                  className="flex w-full items-center justify-between gap-4 py-3 text-left"
+                  className="flex w-full items-center justify-between gap-4 py-3 text-left transition-colors hover:bg-[var(--surface-2)]"
                 >
                   <span className="min-w-0 flex-1 truncate text-[14px]" style={{ color: "var(--ink-2)" }}>
                     {c.title}
@@ -472,7 +471,7 @@ function ThreadView({
 
   return (
     <div data-tinkering={tinker || undefined} className="flex min-h-0 flex-1">
-      <aside className={tinker ? "hidden" : "hidden w-60 shrink-0 flex-col p-3 md:flex"} style={{ borderRight: "1px solid var(--line)" }}>
+      <aside className={tinker ? "hidden" : "hidden w-56 shrink-0 flex-col p-3 lg:flex"} style={{ borderRight: "1px solid var(--line)" }}>
         <button
           type="button"
           onClick={() => router.push("/assistant")}
@@ -531,28 +530,23 @@ function ThreadView({
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex items-center justify-between gap-3 px-6 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate text-[14px] font-medium" style={ink}>
-              {detail?.title ?? "New chat"}
-            </h1>
-            <ProjectPicker
-              projects={projects}
-              value={currentProjectId}
-              onChange={(id) => changeProject(id).catch(() => null)}
-              disabled={!projectEditable || !detail}
-              disabledHint="Older chats stay under No project"
-            />
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 py-3">
+          <h1 className="truncate text-[14px] font-medium" title={detail?.title} style={ink}>
+            {detail?.title ?? "New chat"}
+          </h1>
+          {tinkerEnabled ? <TinkerToggle open={tinker} change={setTinker} /> : <span/>}
+          <div className="flex items-center justify-end gap-1">
+            <button type="button" aria-label="Refresh conversation" title="Refresh conversation"
+              onClick={() => fetchDetail(conversationId).catch(() => null)}
+              className="hidden size-8 place-items-center rounded-full hover:bg-[var(--surface-3)] md:grid" style={dim}>
+              <RotateCcw size={14}/>
+            </button>
+            <button type="button" aria-label="Start new conversation" title="New conversation"
+              onClick={()=>router.push("/assistant")}
+              className="grid size-8 place-items-center rounded-full hover:bg-[var(--surface-3)]" style={ink}>
+              <Plus size={17}/>
+            </button>
           </div>
-          {tinkerEnabled && <TinkerToggle open={tinker} change={setTinker} />}
-          <button
-            type="button"
-            onClick={() => fetchDetail(conversationId).catch(() => null)}
-            className="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] hover:bg-white/5"
-            style={dim}
-          >
-            <RotateCcw size={12} /> Refresh
-          </button>
         </div>
         {notice && (
           <p className="px-6 pb-2 text-[12px]" style={{ color: "#f59e0b" }}>
@@ -584,7 +578,7 @@ function ThreadView({
         />
       </section>
 
-      <aside className={tinker ? "hidden" : "hidden w-[300px] shrink-0 flex-col p-5 xl:flex"} style={{ borderLeft: "1px solid var(--line)" }}>
+      <aside className={tinker ? "hidden" : "hidden w-[280px] shrink-0 flex-col p-5 2xl:flex"} style={{ borderLeft: "1px solid var(--line)" }}>
         <p className="text-[12px] font-medium uppercase tracking-wide" style={dim}>
           Team
         </p>

@@ -24,13 +24,10 @@
 @media(prefers-reduced-motion:reduce){.canvas{animation:none}}
 
 .split{display:grid;grid-template-columns:clamp(309px,30%,430px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-.canvas{height:100%;width:100%}
+.canvas{height:100%;width:100%;min-height:0}
 @media(max-width:850px){
   .split{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,56fr) minmax(176px,44fr)}
   .split .thread{order:2}
-  :global([data-tinkering])>section>div:first-child{padding:6px;gap:4px}
-  :global([data-tinkering])>section>div:first-child>div:first-child{display:none}
-  :global([data-tinkering])>section>div:first-child>button{display:none}
 }
 .sync{display:flex;align-items:center;justify-content:space-between;padding:5px 16px 3px;color:var(--ink-2);font-size:12px}
 .sync button{display:flex;align-items:center;gap:6px}

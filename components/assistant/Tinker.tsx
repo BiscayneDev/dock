@@ -103,7 +103,7 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
         {open && turn && <div className={s.status} role="status">
           <span>{turn.prompt}</span><b>{progress}</b>
         </div>}
-        {composer(open ? {send,selection,clear:()=>post("clear"),tools:()=>post("tools"),
+        {composer(open ? {send,selection,clear:()=>post("clear"),tools:()=>post("tools"),fit:()=>post("fit"),recent:()=>post("recent"),
           busy:!ready||!!turn,stop:turn?()=>post("stop"):undefined} : undefined)}
         {open && <div className={s.sync}>
           <button type="button" onClick={()=>post("sync")} data-warning={sync.warning} aria-live="polite">

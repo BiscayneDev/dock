@@ -39,12 +39,12 @@ export function AgentPicker({
         className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] hover:bg-white/5"
         style={{ color: "var(--ink-2)" }}
       >
-        <span>{value.emoji}</span>
+        {value.emoji ? <span>{value.emoji}</span> : <span aria-hidden="true" className="inline-grid size-5 place-items-center rounded-full bg-[var(--surface-3)] text-[10px] font-semibold">{value.name.slice(0,1)}</span>}
         <span className="font-medium">{value.name}</span>
         <ChevronDown size={13} style={{ color: "var(--ink-3)" }} />
       </button>
       {open && (
-        <div className={`${pop} bottom-full left-0 mb-2 w-64 p-1`} style={popStyle}>
+        <div className={`${pop} bottom-full left-0 mb-2 max-h-[42dvh] w-60 overflow-y-auto p-1`} style={popStyle}>
           {agents.map((agent) => (
             <button
               key={agent.id}
@@ -160,7 +160,7 @@ const QUICK_ACTIONS = [
 ]
 
 export type CanvasControls = {
-  home?:boolean; selection?:string; send?:()=>void; clear?:()=>void
+  fit?:()=>void; recent?:()=>void; home?:boolean; selection?:string; send?:()=>void; clear?:()=>void
   busy?:boolean; stop?:()=>void; tools?:()=>void
 }
 
@@ -222,7 +222,9 @@ export function Composer({
   runTarget?: "cloud" | "home"
   onRunTargetChange?: (value: "cloud" | "home") => void
 }) {
-  const [expanded,setExpanded]=useState(false)
+  const [controls,setControls]=useState<"Chat"|"Tinker">()
+  const mode=tinker?"Tinker":"Chat"
+  const expanded=controls===mode
   const field=useRef<HTMLTextAreaElement>(null)
   useEffect(()=>{
     const el=field.current
@@ -360,12 +362,12 @@ export function Composer({
               className="grid size-9 place-items-center rounded-full bg-[var(--surface-3)] hover:opacity-80"><Plus size={19}/></button>}
             <AgentPicker agents={agents} value={agent} onChange={onAgentChange}/>
           </div>
-          {!tinker && <button aria-label="Chat controls" title="Chat controls" type="button" aria-expanded={expanded}
-            className="grid size-9 place-items-center rounded-full hover:bg-[var(--surface-3)]" onClick={()=>setExpanded(!expanded)}>
+          <button aria-label={mode+" controls"} title={mode+" controls"} type="button" aria-expanded={expanded}
+            className="grid size-9 place-items-center rounded-full hover:bg-[var(--surface-3)]" onClick={()=>setControls(expanded?undefined:mode)}>
             <SlidersHorizontal size={17}/>
-          </button>}
+          </button>
           {tinker && value.length>1200 && <small>{value.length}/1400</small>}
-          <button type={onStop?"button":"submit"} onClick={onStop} disabled={!onStop&&(busy||(!value.trim()&&!attachments.length&&!tinker?.home))}
+          <button type={onStop?"button":"submit"} onClick={onStop} disabled={!onStop&&(busy||(!value.trim()&&(tinker?!tinker.home:!attachments.length)))}
             aria-label={onStop?(tinker?"Stop waiting for build":"Stop response"):tinker?(tinker.home?"Open canvas":"Send to Tinker"):"Send"}
             title={tinker?.home?"Open canvas":undefined}
             className="grid size-9 shrink-0 place-items-center rounded-full transition-opacity disabled:opacity-30"
@@ -373,6 +375,12 @@ export function Composer({
             {onStop?<Square size={14} fill="currentColor"/>:<ArrowUp size={20}/>}
           </button>
         </div>
+        {tinker && expanded && <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--line)] pt-2 text-xs">
+          {tinker.fit && <button type="button" onClick={tinker.fit} className="rounded-full px-2 py-1.5 hover:bg-[var(--surface-3)]">Fit all</button>}
+          {tinker.recent && <button type="button" onClick={tinker.recent} className="rounded-full px-2 py-1.5 hover:bg-[var(--surface-3)]">Recent builds</button>}
+          {onProjectChange && <ProjectPicker projects={projects} value={projectId} onChange={onProjectChange} disabled={!projectEditable}/>}
+          <a href="/tinker/connect" target="_blank" rel="noreferrer" className="rounded-full px-2 py-1.5 hover:bg-[var(--surface-3)]">Agency settings ↗</a>
+        </div>}
         {!tinker && (expanded || background) && <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--line)] pt-2">
             <ModelPicker providers={models} value={model} onChange={onModelChange} />
             {onBackgroundChange && (

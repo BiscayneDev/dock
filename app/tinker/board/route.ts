@@ -22,10 +22,13 @@ export async function POST(request:Request){
   const db=adminClient()
   const scope={workspace_id:ctx.workspaceId,owner_id:ctx.userId,conversation_id:conversationId}
   if(input.action==="read"){
-    const {data,error}=await db.from("tinker_boards").select("revision,snapshot").match(scope).maybeSingle()
-    if(error)return json({},503)
-    if(!data)return json({revision:0})
-    return json(data.revision===revision?{revision}:data)
+    // Keep idle polling cheap even for boards containing several HTML builds.
+    const head=await db.from("tinker_boards").select("revision").match(scope).maybeSingle()
+    if(head.error)return json({},503)
+    if(!head.data)return json({revision:0})
+    if(head.data.revision===revision)return json({revision})
+    const {data,error}=await db.from("tinker_boards").select("revision,snapshot").match(scope).single()
+    return error?json({},503):json(data)
   }
   if(input.action!=="save"||!validBoard(snapshot))return json({},400)
   // Compare and swap. Concurrent initial inserts collide on the conversation key.

@@ -20,15 +20,38 @@ export function syncCanvas(){
  }
  function apply(remote){
    const prior=parts()[0]?.id
+   const previous=board.items
    applying=true
    try{
      board=remote.snapshot
      last=JSON.stringify(board)
      revision=remote.revision;dirty=false;conflict=null
      active=null;undo=[];selected.clear()
-     render()
+     // A remote note, drawing or position edit must not restart a running preview.
+     if(!previous.length)render()
+     else{
+       const existing=new Map(previous.map(c=>[c.id,c]))
+       for(const [index,c] of board.items.entries()){
+         const old=existing.get(c.id)
+         existing.delete(c.id)
+         if(old && c.kind==='html' && old.kind==='html' && c.html===old.html && c.name===old.name && c.version===old.version){
+           for(const k of Object.keys(old))if(!(k in c))delete old[k]
+           board.items[index]=Object.assign(old,c)
+           position(old)
+         }else{
+           if(old)card(old)?.remove()
+           paint(c)
+         }
+       }
+       for(const c of existing.values())card(c)?.remove()
+       ink();save()
+     }
      const selectedCard=board.items.find(c=>c.id===prior)||board.items.filter(c=>c.runId).at(-1)
-     if(selectedCard){selected.add(selectedCard.id);refreshPick();center(selectedCard)}else fit()
+     if(selectedCard){
+       selected.add(selectedCard.id);refreshPick()
+       if(!prior || prior!==selectedCard.id)center(selectedCard)
+       else select(selectedCard)
+     }else fit()
      cache()
    }finally{applying=false}
  }
