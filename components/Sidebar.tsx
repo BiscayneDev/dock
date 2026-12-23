@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { DesktopRailPnlMeter, useShellPnlState } from "@/components/ShellPnlPill";
 
 import {
-  Orbit, BookOpen, Bot, Inbox, Layers, LogOut, MessageSquarePlus,
+  House, Orbit, BookOpen, Bot, Inbox, Layers, LogOut, MessageSquarePlus,
   PanelLeftClose, PanelLeftOpen, Plus, Search, Settings,
 } from "lucide-react";
 import { openCommandPalette } from "@/components/CommandPalette";
@@ -17,6 +17,7 @@ const CHIEF = { href: "/assistant", label: "Chief", icon: MessageSquarePlus } as
 const SETTINGS = { href: "/settings", label: "Settings", icon: Settings } as const;
 const TINKER = { href: "/artifacts", label: "Tinker", icon: Orbit } as const;
 const SURFACES = [
+  { href: "/home", label: "Home", icon: House },
   { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/work", label: "Work", icon: Layers },
   CHIEF,
@@ -31,6 +32,7 @@ type SurfaceHref = (typeof SURFACES)[number]["href"];
 // Legacy pages each surface absorbed. Checked BEFORE primary surface prefixes so
 // specific routes like /agents/skills highlight Knowledge rather than Agents.
 const LEGACY_PREFIXES: Record<SurfaceHref, string[]> = {
+  "/home": [],
   "/inbox": ["/alerts", "/activity"],
   "/work": ["/dashboard", "/tasks", "/projects", "/calendar", "/company"],
   "/assistant": ["/chat", "/conversations", "/messages"],
@@ -159,7 +161,7 @@ export function Sidebar() {
     <>
       <aside className={`dock-rail hidden md:flex ${styles.rail}`} data-compact={compact}>
         <div className={styles.header}>
-          <Link href="/work" className="dock-wordmark rounded-lg">
+          <Link href="/home" className="dock-wordmark rounded-lg">
             <span aria-hidden="true" />
             Dock
           </Link>

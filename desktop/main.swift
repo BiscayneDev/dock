@@ -154,8 +154,11 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         location.textColor = .secondaryLabelColor
         location.lineBreakMode = .byTruncatingMiddle
         location.stringValue = "Connecting to Dock…"
-        let header = NSStackView(views: [home, back, refresh, location])
-        header.spacing = 10
+        let overview = NSButton(image: NSImage(systemSymbolName: "house", accessibilityDescription: "Home")!,
+                                target: self, action: #selector(showHome))
+        overview.toolTip = "Home (⌘1)"
+        let header = NSStackView(views: [home, overview, back, refresh, location])
+        header.spacing = 8
         for view in [header as NSView, remote as NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             shell.addSubview(view)
@@ -163,8 +166,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: shell.leadingAnchor, constant: 90),
             header.trailingAnchor.constraint(lessThanOrEqualTo: shell.trailingAnchor, constant: -20),
-            header.centerYAnchor.constraint(equalTo: shell.topAnchor, constant: 28),
-            remote.topAnchor.constraint(equalTo: shell.topAnchor, constant: 56),
+            header.centerYAnchor.constraint(equalTo: shell.topAnchor, constant: 23),
+            remote.topAnchor.constraint(equalTo: shell.topAnchor, constant: 46),
             remote.leadingAnchor.constraint(equalTo: shell.leadingAnchor),
             remote.trailingAnchor.constraint(equalTo: shell.trailingAnchor),
             remote.bottomAnchor.constraint(equalTo: shell.bottomAnchor)
@@ -173,18 +176,21 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         UserDefaults.standard.set(true, forKey: "reopenWorkspace")
         window.contentView = shell
         window.makeFirstResponder(remote)
-        var url = onlineURL
-        if projectID == nil && briefID == nil {
-            url.append(queryItems: [URLQueryItem(name: "tab", value: "projects"), URLQueryItem(name: "venture", value: "all")])
-        }
+        var url = projectID == nil && briefID == nil ? homeURL : onlineURL
         if let id = projectID { url.append(queryItems: [URLQueryItem(name: "venture", value: id.uuidString.lowercased())]) }
         if let id = briefID { url.append(queryItems: [URLQueryItem(name: "brief", value: id.uuidString.lowercased())]) }
         remote.load(URLRequest(url: url))
     }
 
+    private var homeURL: URL { onlineURL.deletingLastPathComponent().appendingPathComponent("home") }
+    @objc private func showHome() {
+        if showingWorkspace { online?.load(URLRequest(url: homeURL)) }
+        else { openWorkspace(projectID: nil, briefID: nil) }
+        showWindow()
+    }
     @objc private func historyBack() { online?.goBack() }
     @objc private func refreshWorkspace() {
-        if online?.url == nil { online?.load(URLRequest(url: onlineURL)) }
+        if online?.url == nil { online?.load(URLRequest(url: homeURL)) }
         else { online?.reload() }
     }
     @objc private func returnToLocal() {
@@ -411,6 +417,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let windows = menu("Window")
+        windows.addItem(withTitle: "Home", action: #selector(showHome), keyEquivalent: "1").target = self
+        windows.addItem(.separator())
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windows.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

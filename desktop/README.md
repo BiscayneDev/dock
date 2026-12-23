@@ -2,6 +2,10 @@
 
 The Mac app is built inside the Dock checkout. The welcome guide and artwork are shared with the Next.js onboarding route. The desktop app bundles Dock’s specialist roster, brief composer, dependency graph, wave scheduler and synthesis helpers from lib. The native host adds folder selection, local inference and persistent storage. It also opens the full signed-in Dock app in a separate web view.
 
+## Home
+
+The signed-in app opens Home on launch. Press ⌘1 to return from another view. Local projects remains available offline. The latest weekly tracker supplies the action list. Start work on any connected project by choosing **Brief crew**, reviewing the assignments and budget, and approving the proposal. Opening Home never starts a run.
+
 ## Hosted weekly review
 
 Choose **Sign in to Dock**, then **Work → Projects**. Choose two to four workspace projects or connected GitHub repositories. **Review brief** saves a proposal using the project goals or repository metadata and up to two recent commit subjects. Commit counts cover the default branch over seven days, capped at 30. If history is unavailable the snapshot uses repository metadata alone. Check the snapshot before approval. **Approve & run** starts four cloud specialists with a shared $0.60 budget. Chief synthesis is metered separately. Return to the review via its URL or find the brief under Swarms. The signed-in workspace reopens on launch. **Local projects** returns to the offline interface.
@@ -28,7 +32,7 @@ open build/Dock.app
 
 The source archive includes the desktop build inputs and changed web files. To build the standalone Mac binary from the archive without installing the full web dependencies, install TypeScript 5 in the parent directory of the extracted Dock folder. To integrate all changes in another checkout, use the accompanying Git patch against 226282f. The full Next.js workspace requires its usual signed-in server and Supabase configuration.
 
-The default workspace is https://dock-harness.vercel.app/work. To use the local web checkout, run the existing Next server, then launch with:
+The default workspace is https://dock-harness.vercel.app/home. To use the local web checkout, run the existing Next server, then launch with:
 
 ```sh
 DOCK_WORKSPACE_URL=http://localhost:3000/work build/Dock.app/Contents/MacOS/DockDesktop

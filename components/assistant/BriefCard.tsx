@@ -58,11 +58,12 @@ const RISK_LABEL: Record<string, string> = {
 
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
 
-export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?: () => void }) {
+export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolean; onChange?:()=>void; briefId: string; onSettled?: () => void }) {
   const [brief, setBrief] = useState<BriefView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const [reload, setReload] = useState(0)
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -83,7 +84,7 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [briefId])
+  }, [briefId,reload])
 
   const settledState = brief?.state
   useEffect(() => {
@@ -106,8 +107,10 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
         if (refreshed.ok) setBrief((await refreshed.json()) as BriefView)
       }
     } catch {
-      setError("Network error. Nothing was started.")
+      setError("Could not confirm the result. Check Work before retrying.")
     } finally {
+      setReload(n=>n+1)
+      onChange?.()
       setBusy(false)
     }
   }
@@ -171,6 +174,7 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
         ))}
       </div>
 
+      {home && proposed && <p className="text-xs text-[var(--ink-2)]">The cap covers specialist runs. Chief synthesis is metered separately.</p>}
       {brief.state === "succeeded" && brief.outputSummary && (
         <p className="line-clamp-3 text-[13px] leading-relaxed" style={{ color: "var(--dock-ink-2)" }}>
           {brief.outputSummary}
@@ -185,13 +189,13 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         {proposed ? (
           <>
-            <Link
+            {!home && <Link
               href="/work"
               className="dock-action inline-flex items-center gap-1.5 text-[13px]"
             >
               Open &amp; stream in Work
               <ArrowRight size={13} />
-            </Link>
+            </Link>}
             <button
               type="button"
               disabled={busy}
@@ -199,7 +203,7 @@ export function BriefCard({ briefId, onSettled }: { briefId: string; onSettled?:
               className="rounded-[8px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50"
               style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
             >
-              {busy ? "Queueing…" : "Approve in background"}
+              {busy ? "Updating…" : home ? "Approve & run · "+money(brief.budgetCents)+" cap" : "Approve in background"}
             </button>
             <button
               type="button"

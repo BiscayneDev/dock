@@ -155,7 +155,7 @@
 }
 
 .mobile {
-  grid-template-columns: 1fr 1fr 1fr 1fr 1.4fr 1.1fr;
+  grid-template-columns: repeat(5,minmax(0,1fr)) minmax(0,1.5fr) minmax(0,1.2fr);
   padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
 }
 
@@ -165,7 +165,7 @@
   padding: 0;
   min-height: 50px;
   gap: 4px;
-  font-size: clamp(9px, 2.7vw, 11px);
+  font-size: clamp(8px, 2.4vw, 11px);
 }
 
 @media (pointer: coarse), (max-width: 768px) {
@@ -173,7 +173,7 @@
   .header .item { min-width: 44px; }
 }
 
-@media (max-height: 700px) {
+@media (max-height: 790px) {
   .rail { overflow-y: auto; scrollbar-width: thin; }
   .rail[data-compact=true] .item:is(:hover, :focus-visible)::after,
   .header .item:is(:hover, :focus-visible)::after {

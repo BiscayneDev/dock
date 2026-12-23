@@ -23,7 +23,7 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <MobileTopStatusStrip />
-          <main className="min-w-0 flex-1 overflow-y-auto p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:p-6 md:pb-6">
+          <main className={pathname === "/home" ? "min-w-0 flex-1" : "min-w-0 flex-1 overflow-y-auto p-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:p-6 md:pb-6"}>
             {children}
           </main>
         </div>

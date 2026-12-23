@@ -28,11 +28,11 @@ export async function GET() {
       r.prompt===trackerCheck?"Weekly actions · Next step":
       r.actor_ref?.startsWith("tracker:")?"Tracker review":
       r.briefId?"Project brief":String(r.prompt||"Workspace task").replace(/\s+/g," ").slice(0,100)
-    return {name,task,status:r.status,at:r.updated_at}
+    return {name,task,status:r.status,at:r.updated_at,brief:r.briefId}
   })
   const attention=[
     ...pending.map(d=>({id:d.id,title:d.title,label:"Approval"})),
-    ...(briefs.data??[]).map(b=>({title:b.goal,label:"Proposed brief"})),
+    ...(briefs.data??[]).map(b=>({title:b.goal,brief:b.id,label:"Proposed brief"})),
     ...(active.data??[]).filter(r=>r.status==="awaiting_approval"&&!pending.some(d=>d.requested_by_run===r.id))
       .map(r=>({title:r.agent_key+" needs approval",label:"Run"}))
   ]

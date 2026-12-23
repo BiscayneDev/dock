@@ -80,6 +80,67 @@ label>*{font-size:14px;color:#1c353c}textarea{resize:vertical;width:100%}.pair{d
 details{margin-top:13px}summary{font-size:13px;color:var(--dim);padding:6px}
 @media(max-width:920px){main{grid-template-columns:1fr}aside{grid-template-columns:repeat(2,minmax(0,1fr));grid-row:1;align-items:start}aside .panel{max-height:210px;overflow:auto}}
 @media(max-width:600px){header svg{width:65%;opacity:.7}.hero{padding-block:18px;background:linear-gradient(90deg,#e5f1f5 40%,transparent 100%)}.summary{gap:6px 12px;background:#e5f1f5e8;width:fit-content;border-radius:6px;padding:3px 6px;font-size:12px}.summary strong{font-size:13px}aside{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}aside .panel{min-width:86%;scroll-snap-align:start;max-height:168px}main{padding-top:12px;gap:12px}.row{padding:12px;gap:8px;grid-template-columns:minmax(0,1fr) auto}.glyph{display:none}.controls select{max-width:100px}.controls{width:100%}.controls button{margin-left:auto}.meta{gap:4px 8px}}
+
+.home .hero{padding-block:clamp(23px,4vh,46px);background:linear-gradient(90deg,#e5f1f5 38%,transparent 70%)}
+.home header svg{width:65%;mask-image:linear-gradient(90deg,transparent,#000 28%)}
+.home .eyebrow{display:flex;align-items:center;gap:10px}
+.home .eyebrow:before{content:"";width:19px;height:1px;background:currentColor}
+#start{position:absolute;right:clamp(16px,3vw,44px);bottom:24px;display:flex;align-items:center;gap:10px;box-shadow:0 3px 13px #0d35483b;border:1px solid #ffffff4d;background:#103a42;color:white;border-radius:13px;padding:12px 18px;font-size:14px;font-weight:600;transition:transform .18s,background .18s}
+#start:hover{background:#095d56;transform:translateY(-1px)}
+#start span{color:#bcf5cf;font-size:19px;line-height:1}
+.home main{padding-top:clamp(16px,3vh,34px)}
+.home .row{padding:clamp(12px,1.8vh,20px) 18px}
+.home .panel{border-radius:17px}
+.home .summary{gap:16px}
+.home .entry{padding:9px 0}
+.home .action{-webkit-line-clamp:2}
+.home .row:focus-visible{outline-offset:-3px}
+.home .subtle:hover{text-decoration:underline}
+.home .meta{margin-top:1px}
+.home .name{font-size:16px}
+.home .title .button{margin-left:auto}
+.home #team .entry b{-webkit-line-clamp:1}
+.home #attention .entry b{-webkit-line-clamp:2}
+.home #crew button.entry:hover{background:#f2f8f7}
+.home .controls{gap:7px}
+.home #quick{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:16px}
+.home #quick button{font-size:12px}
+.home #quick .subtle{padding:7px 0;margin-right:auto}
+.home #quick .button{background:transparent}
+.home #quick .button:hover{background:white}
+.home #detail .flex{flex-wrap:wrap}
+.home #sync{overflow-wrap:anywhere}
+.home #directory .entry .subtle{white-space:nowrap}
+.home .panel .entry .copy{min-width:0}
+@media(min-width:921px) and (max-height:740px){.home .hero{padding-block:19px}.home h1{font-size:40px}.home .row{padding:11px 14px}.home .entry{padding:7px 0}.home aside{gap:12px}.home aside .panel{padding:12px 16px}}
+@media(min-width:770px) and (max-width:920px){
+ .home main{grid-template-columns:minmax(0,1.7fr) minmax(256px,1fr);gap:14px;padding:16px}
+ .home aside{display:grid;grid-template-columns:1fr;grid-row:auto}
+ .home aside .panel{max-height:none;padding:12px}
+ .home .hero{padding:20px}.home .row{padding:12px;gap:9px}
+ .home .controls{width:100%}.home #add{margin-left:auto}
+ .home .summary{gap:11px}
+}
+@media(max-width:769px){
+ .home .hero{padding:20px 16px;background:linear-gradient(90deg,#e5f1f5 33%,#e5f1f533 96%)}
+ .home .summary{gap:9px;font-size:12px;width:fit-content;background:#e5f1f5ed;padding:4px;border-radius:8px}
+ .home #start{right:15px;top:16px;bottom:auto;padding:9px 12px;font-size:13px}
+ .home h1{margin-top:14px}
+ .home .row{padding:13px}
+ .home main{padding-inline:14px}
+ .home .eyebrow{font-size:10px;letter-spacing:.05em}
+ .home aside .panel{padding:12px 15px}
+ .home .entry{padding:7px 0}
+}
+@media(max-width:460px){
+ .home .hero{padding-top:16px}.home #start{top:10px;padding:8px 10px}
+ .home header svg{width:48%;opacity:.52}
+ .home .summary{font-size:11px;gap:7px;line-height:1.3}
+ .home .summary strong{font-size:12px}
+ .home .controls{gap:4px}.home .controls select{max-width:32%;padding-inline:5px}
+ .home .button{padding:8px}.home .eyebrow:before{display:none}
+}
+@media(prefers-reduced-motion:no-preference){.home .panel{animation:rise .32s ease-out both}.home #team{animation-delay:.08s}@keyframes rise{from{opacity:0;transform:translateY(5px)}}}
 </style></head><body>
 <header>
 <svg viewBox="0 0 700 170" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
@@ -103,12 +164,14 @@ details{margin-top:13px}summary{font-size:13px;color:var(--dim);padding:6px}
 <path fill="#184852" d="M700 128l-58 9-26 14-41 2-52 17h177z"/>
 </svg>
 <div class="hero"><div id="week" class="eyebrow"></div><h1>Weekly overview</h1><div class="summary" id="summary"></div></div>
+<button hidden id="start"><span>✳</span> Brief crew</button>
 </header>
 <main>
 <section><nav><div class="flex"><h2>Projects</h2><button id="browse" class="subtle">View all →</button></div><div class="controls">
 <select id="project" aria-label="Project"></select><select id="filter" aria-label="Show actions"><option>All actions</option><option>Open</option><option>In progress</option><option>Done</option><option>Due today</option><option>Overdue</option></select>
 <button id="add" class="button primary" disabled>＋ Action</button></div></nav>
 <div class="panel" id="rows"></div>
+<div id="quick" hidden><button class="subtle" id="tracker">Open in Tinker ↗</button><button class="button" id="review">Weekly review →</button></div>
 <dialog id="directory"><div class="title"><h2>All projects</h2><button class="close" aria-label="Close projects" id="dismiss">×</button></div>
 <input id="find" type="search" aria-label="Search projects" placeholder="Find a project…" style="width:100%"><div id="otherRows"></div></dialog>
 </section>
@@ -122,6 +185,12 @@ details{margin-top:13px}summary{font-size:13px;color:var(--dim);padding:6px}
 <textarea id="export" aria-label="CSV export" hidden readonly rows="5"></textarea>
 <dialog id="detail" aria-labelledby="heading"></dialog>
 <script>
+let homeRevision=0,home=false,editable=true,stale=false,pendingSave=false
+function send(action,fields={}){parent.postMessage({action,...fields},'*')}
+function brief(project='',goal='',id=''){send('home-crew',{project,goal,brief:id})}
+el('start').onclick=()=>brief(el('project').value)
+el('tracker').onclick=()=>send('home-tracker')
+el('review').onclick=()=>send('home-work')
 let directory=[],notice="Loading projects…"
 const el=id=>document.getElementById(id),statusList=['Open','In progress','Done']
 let rows=[],loaded=false,overview=null,failed=false,more=false,moreCrew=false,at=null
@@ -147,7 +216,7 @@ function summary(){
  const sunday=new Date(monday);sunday.setDate(monday.getDate()+6)
  const fmt=d=>d.toLocaleDateString('en-US',{month:'short',day:'numeric'})
  el('week').textContent=fmt(monday)+' – '+fmt(sunday)+', '+sunday.getFullYear()
- const projects=new Set(rows.map(r=>r.project)).size
+ const projects=home&&!editable?directory.length:new Set(rows.map(r=>r.project)).size
  const done=rows.filter(r=>r.status==='Done').length
  const progress=rows.filter(r=>r.status==='In progress').length
  for(const [n,label,filter] of [[projects,'projects','All actions'],[progress,'in progress','In progress'],[done+'/'+rows.length,'done','Done']]){
@@ -196,8 +265,19 @@ function draw(){
    }
    card.append(icon,copy,trend);list.append(card)
  })
- if(!list.children.length)list.append(node('p','No actions match these filters.','empty'))
+ if(!list.children.length)list.append(node('p',rows.length?'No actions match these filters.':'Choose a project to brief your crew, or start a weekly review.','empty'))
+ if(home&&!editable)untracked()
  renderActivity()
+}
+function untracked(){
+ const list=el('rows');if(!directory.length)return
+ list.replaceChildren()
+ for(const [i,p] of directory.slice(0,8).entries()){
+   const card=button('',()=>brief(p.name),'row'),copy=node('span','','copy')
+   tone(card,i)
+   copy.append(node('strong',p.name,'name clip'),node('small',p.detail||p.source,'clip'))
+   card.append(node('span',p.name.split('/').pop().slice(0,1).toUpperCase(),'glyph'),copy,node('span','Brief crew →','subtle'));list.append(card)
+ }
 }
 function renderActivity(){
  const inbox=el('decisions'),crew=el('crew')
@@ -212,7 +292,7 @@ function renderActivity(){
  if(failed||overview?.partial)inbox.append(node('small','Inbox may be incomplete. Open Inbox to verify.','bad'))
  if(!attention.length&&!failed&&!overview?.partial)inbox.append(node('p',overview?'No approvals or actions due.':'Checking Inbox…','empty'))
  for(const d of attention.slice(0,more?undefined:3)){
-   const b=button('',()=>d.index!=null?show(d.index):openInbox(d.id),'entry')
+   const b=button('',()=>d.index!=null?show(d.index):home&&d.brief?brief('','',d.brief):openInbox(d.id),'entry')
    const text=node('span','','copy')
    const m=/^Open draft PR in ([^:]+): (.+)/.exec(d.title)
    text.append(node('small',m?'Draft PR · '+m[1].split('/').pop():d.label),node('b',m?m[2]:d.title))
@@ -225,7 +305,7 @@ function renderActivity(){
  if(!runs.length)crew.append(node('p',overview?'No crew runs in the last 7 days.':failed?'Could not reach Dock.':'Checking crew…','empty'))
  const states={running:'Running',leased:'Starting',queued:'Queued',awaiting_approval:'Waiting',succeeded:'Completed',failed:'Failed',cancelled:'Cancelled'}
  for(const r of runs.slice(0,moreCrew?undefined:3)){
-   const line=node('div','','entry'),text=node('span','','copy'),head=node('span','','flex'),avatar=node('span',r.name.slice(0,1).toUpperCase(),'avatar')
+   const line=home&&r.brief?button('',()=>brief('','',r.brief),'entry'):node('div','','entry'),text=node('span','','copy'),head=node('span','','flex'),avatar=node('span',r.name.slice(0,1).toUpperCase(),'avatar')
    tone(avatar,r.name.charCodeAt(0))
    head.append(node('strong',r.name),node('time',age(r.at)))
    text.append(head,node('b',(states[r.status]||r.status)+' · '+r.task,r.status==='failed'?'bad':''))
@@ -245,10 +325,10 @@ function drawDirectory(){
  for(const p of all.values()){
    if(!p.name.toLowerCase().includes(el('find').value.toLowerCase()))continue
    const i=rows.findIndex(r=>r.project===p.name)
-   const item=button('',()=>{el('directory').close();show(i,p.name)},'entry')
+   const item=button('',()=>{el('directory').close();if(home&&i<0)brief(p.name);else show(i,p.name)},'entry')
    const copy=node('span','','copy')
    copy.append(node('strong',p.name),node('small',[p.source,p.updated_at?age(p.updated_at):'',p.detail].filter(Boolean).join(' · '),'clip'))
-   item.append(copy,i<0?node('span','＋ Action','subtle'):badge(rows[i]));pane.append(item)
+   item.append(copy,i<0?node('span',home?'Brief crew →':'＋ Action','subtle'):badge(rows[i]));pane.append(item)
  }
  if(!pane.children.length)pane.append(node('p','No projects match.','empty'))
 }
@@ -256,9 +336,10 @@ el('browse').onclick=()=>{el('find').value='';drawDirectory();el('directory').sh
 el('find').oninput=drawDirectory
 el('dismiss').onclick=()=>el('directory').close()
 function commit(next){
+ if(home&&(pendingSave||stale||!editable)){el('sync').textContent=stale?'This tracker changed. Reopen Home before saving.':'Waiting for sync…';return false}
  const state=JSON.stringify(next)
  if(state.length>120000){el('sync').textContent='Tracker full. Shorten a note and retry.';return false}
- rows=next;el('sync').textContent='Saving…';parent.postMessage({action:'tracker-save',state},'*');el('export').hidden=true;return true
+ if(home){pendingSave=true;el('add').disabled=true}rows=next;el('sync').textContent='Saving…';parent.postMessage({action:'tracker-save',state,revision:homeRevision},'*');el('export').hidden=true;return true
 }
 function show(i,project='',editing=false){
  const dialog=el('detail'),isNew=i<0
@@ -282,6 +363,7 @@ function show(i,project='',editing=false){
    const controls=node('div','','flex')
    if(r.verdict==='pending')controls.append(button('Review in Inbox →',()=>openInbox(r.decision),'button primary'))
    else controls.append(button('Edit action',()=>show(i,'',true),'button primary'),button(r.status==='Done'?'Reopen':'Mark done',()=>save({...r,status:r.status==='Done'?'Open':'Done'}),'button'))
+   if(home)controls.append(button('Brief crew →',()=>{dialog.close();brief(r.project,r.action)},'button primary'))
    dialog.append(controls)
  }else{
  const fields={}
@@ -316,13 +398,31 @@ el('csv').onclick=()=>{
 }
 window.addEventListener('message',e=>{
  if(e.source!==parent)return
- if(e.data?.action==='weekly-directory'){directory=e.data.projects||[];notice=e.data.notice;drawDirectory()}
+ if(e.data?.action==='home-ready'){
+   home=true;homeRevision=e.data.revision;editable=e.data.editable;document.body.classList.add('home')
+   el('start').hidden=el('quick').hidden=false
+   for(const id of ['tracker','add','csv','project','filter'])el(id).hidden=!editable
+   if(e.data.unavailable)el('sync').textContent='Tracker unavailable. Reload to reconnect.'
+ }
+ if(e.data?.action==='home-saved'){homeRevision=e.data.revision;pendingSave=false;el('add').disabled=false;el('sync').textContent='Saved to Dock'}
+ if(e.data?.action==='home-offline'){el('sync').textContent='Offline · Showing last saved actions'}
+ if(e.data?.action==='home-conflict'){
+   stale=true;pendingSave=false;el('sync').textContent='Not saved. Copy your edits before reloading.'
+   const warning=node('div','This tracker changed or the connection failed. Your edits are not saved. Copy your actions before reloading. ','empty bad')
+   warning.append(button('Copy CSV',()=>el('csv').click(),'button'))
+   el('rows').before(warning)
+ }
+ if(e.data?.action==='home-update'&&!stale&&!pendingSave){
+   if(el('detail').open){el('detail').onclose=()=>{el('detail').onclose=null;if(!pendingSave&&!stale){homeRevision=e.data.revision;rows=JSON.parse(e.data.state);draw()}};return}
+   homeRevision=e.data.revision;rows=JSON.parse(e.data.state);at=e.data.at;draw()
+ }
+ if(e.data?.action==='weekly-directory'){directory=e.data.projects||[];notice=e.data.notice;drawDirectory();if(home&&!editable){untracked();summary()}}
  if(e.data?.action==='weekly-data'){failed=false;overview=e.data.overview;at=e.data.at;renderActivity()}
  if(e.data?.action==='weekly-error'){failed=true;renderActivity()}
  if(e.data?.action==='tracker-saved')el('sync').textContent='Saved locally · Check Dock sync'
  if(e.data?.action!=='tracker-load'||loaded)return
  const data=JSON.parse(e.data.state)
  if(!Array.isArray(data)||!data.every(r=>r&&typeof r.action==='string'&&typeof r.project==='string'))return
- loaded=true;rows=data;el('add').disabled=false;el('sync').textContent='Connected to Dock';draw()
+ loaded=true;rows=data;el('add').disabled=!editable;if(editable)el('sync').textContent='Connected to Dock';draw()
 })
 </script></body></html>`

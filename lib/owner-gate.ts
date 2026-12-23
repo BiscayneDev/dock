@@ -20,6 +20,7 @@ export const BETA_ALLOWED_PREFIXES: readonly string[] = [
   // Primary 6 surfaces + onboarding + 1-tap Dinghy OAuth consent
   "/onboarding",
   "/connect/dinghy",
+  "/home",
   "/work",
   "/inbox",
   "/assistant",
