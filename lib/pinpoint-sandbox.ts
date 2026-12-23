@@ -22,7 +22,6 @@ const failures = new Set([
   "function_moved",
   "runner_error",
 ])
-const node = "node_modules/node-linux-x64/bin/node"
 const runner = "scripts/pinpoint-regression.mjs"
 
 function validFixture(files: Record<string, string>, scenario: string) {
@@ -67,7 +66,7 @@ export async function traceRegression(
     // repository checkout, credentials, ports or snapshots enter this VM.
     phase = "create"
     sandbox = await Sandbox.create({
-      image: "vercel/sandbox/node:24",
+      image: "vercel/sandbox/node:26",
       architecture: "amd64",
       persistent: false,
       timeout: 120_000,
@@ -78,8 +77,6 @@ export async function traceRegression(
       "npm",
       [
         "install",
-        "--prefix",
-        sandbox.cwd,
         "--no-save",
         "--no-package-lock",
         "--ignore-scripts",
@@ -89,19 +86,12 @@ export async function traceRegression(
         "--fetch-retries=1",
         "usepinpoint@2.0.0",
         "typescript@6.0.3",
-        "node-linux-x64@26.8.0",
       ],
       { timeoutMs: 60_000 },
     )
     if (setup.exitCode !== 0) return fail("sandbox_install_failed")
     phase = "deny"
     await sandbox.update({ networkPolicy: "deny-all" })
-    phase = "node"
-    const binary = posix.join(sandbox.cwd, node)
-    const version = await sandbox.runCommand(binary, ["--version"])
-    if (version.exitCode !== 0 || (await version.stdout()).trim() !== "v26.8.0")
-      return fail("sandbox_node_failed")
-
     phase = "stage"
     const files = [{ path: runner, content: script }]
     for (const [side, tree] of Object.entries({ before, after })) {
@@ -115,7 +105,7 @@ export async function traceRegression(
     await sandbox.writeFiles(files)
     phase = "run"
     const command = await sandbox.runCommand(
-      binary,
+      "node",
       [runner, "--before", "before", "--after", "after", "--scenario", scenario, "--function", fn],
       { timeoutMs: 40_000 },
     )
