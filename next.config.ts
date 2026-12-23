@@ -10,7 +10,7 @@ const nextConfig: NextConfig = {
   },
   outputFileTracingIncludes: {
     "/tinker": ["./app/tinker/canvas.html"],
-    "/tinker/agency": ["./lib/tinker/scene.txt"],
+    "/tinker/agency": ["./lib/tinker/scene.txt", "./lib/tinker/aex.txt"],
     "/api/worker/tick": ["./node_modules/@sparticuz/chromium/bin/**/*"],
   },
 };

@@ -44,4 +44,4 @@ The publisher encrypts credentials and receipts with workspace, owner and object
 
 ## Verification
 
-Run `node --test test/tinker-platform.test.mjs test/agency.test.mjs test/mcp.test.mjs test/mcp-schema-contract.test.mjs test/runs-cli.test.mjs`. The integration harness substitutes token lookup, persistence and inference. Before rollout verify the signed-in canvas, a scoped token, the actual queue and worker, revision recovery, accounting and a private release in the deployment environment.
+Run `npm run prebuild` to prepare the isolated scene and official aex packager, then `node --test test/tinker-platform.test.mjs test/agency.test.mjs test/mcp.test.mjs test/mcp-schema-contract.test.mjs test/runs-cli.test.mjs`. The integration harness substitutes token lookup, persistence and inference. Before rollout verify the signed-in canvas, a scoped token, the actual queue and worker, revision recovery, accounting and a private release in the deployment environment.

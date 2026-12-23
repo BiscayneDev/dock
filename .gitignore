@@ -49,3 +49,4 @@ next-env.d.ts
 
 /scripts/agency/node_modules/
 /lib/tinker/scene.txt
+/lib/tinker/aex.txt
