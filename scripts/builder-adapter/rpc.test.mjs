@@ -1,20 +1,42 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { createHmac, randomBytes, randomInt, randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { spawn } from "node:child_process"
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { spawn, fork } from "node:child_process"
 import { once } from "node:events"
 import { setTimeout as delay } from "node:timers/promises"
 import { createClient } from "@supabase/supabase-js"
 import { cluster } from "./postgres.mjs"
 import { api } from "../../test/builder-harness.mjs"
-import { fixture } from "../../lib/factory/benchmark.ts"
+import { fakeHost } from "./fixture.mjs"
+import { loadSdk, nanocodeBuilder } from "./runtime.mjs"
+import { benchmark, syntheticDraft, fixture } from "../../lib/factory/benchmark.ts"
 import { artifactHash } from "../../lib/decisions.ts"
 
 const sql = path => readFileSync(new URL("../../db/" + path + ".sql", import.meta.url), "utf8")
 const owner = randomUUID(), member = randomUUID(), stranger = randomUUID(), workspace = randomUUID()
 
-async function prepare(db) {
+const full = process.env.DOCK_TEST_ALL_MIGRATIONS === "1"
+
+// Local shims for Supabase-managed objects referenced by the unmodified migration chain.
+async function migrate(db) {
+  await db.query(`
+    create table auth.users(id uuid primary key);
+    create function auth.email() returns text language sql stable as $$select null::text$$;
+    create schema storage;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+    create table storage.objects(bucket_id text,name text);
+    create function storage.foldername(text) returns text[] language sql immutable as $$select string_to_array($1,'/')$$;
+    alter default privileges in schema public grant all on tables to authenticated,service_role;
+  `)
+  const files = readdirSync(new URL("../../db/migrations/",import.meta.url)).filter(f=>f.endsWith(".sql")).sort()
+  for (const file of files) {
+    try { await db.query(sql("migrations/"+file.slice(0,-4))) }
+    catch (err) { throw Error(file+": "+err.message,{cause:err}) }
+  }
+}
+
+async function prepareSubset(db) {
   // 0005 and 0012 were applied by cluster(). Use the verbatim policies for the
   // relevant tables from 0022, without bootstrapping all other Dock subsystems.
   const source = sql("migrations/0022_workspace_members")
@@ -29,19 +51,34 @@ async function prepare(db) {
   await db.query(section("drop policy if exists task_runs_all_owner", "-- devices"))
   await db.query(section("drop policy if exists decisions_all_owner", "-- knowledge_documents"))
   await db.query(section("drop policy if exists task_run_events_select_owner", "-- messages:"))
+}
+
+async function prepare(db) {
+  if (!full) await prepareSubset(db)
   await db.query(`
     create or replace function auth.uid() returns uuid language sql stable as
       $$select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid$$;
     alter role service_role bypassrls;
     grant usage on schema public,auth to service_role,authenticated,anon;
-    grant select,insert,update,delete on task_runs,decisions to authenticated;
-    grant insert on decision_verdicts to authenticated;
-    grant all on all tables in schema public to service_role;
     grant authenticated,anon,service_role to rpc_login;
   `)
-  const paybox = sql("migrations/0032_paybox_budgets")
-  await db.query(paybox.slice(paybox.indexOf("alter table public.task_runs"),paybox.indexOf("create table if not exists public.paybox_budgets")))
+  if (!full) {
+    await db.query(`
+      grant select,insert,update,delete on task_runs,decisions to authenticated;
+      grant insert on decision_verdicts to authenticated;
+      grant all on all tables in schema public to service_role;
+    `)
+    const paybox = sql("migrations/0032_paybox_budgets")
+    await db.query(paybox.slice(paybox.indexOf("alter table public.task_runs"),paybox.indexOf("create table if not exists public.paybox_budgets")))
+  }
   await db.query(sql("pilots/builder-v1"))
+  if (full) {
+    await db.query("insert into auth.users values ($1),($2),($3)",[owner,member,stranger])
+    await db.query("insert into users(id,email) select id,id::text||'@example.invalid' from auth.users")
+    await db.query("insert into workspaces(id,owner_id) values ($1,$2)",[workspace,owner])
+    await db.query("insert into workspace_members(workspace_id,user_id,role) values ($1,$2,'member')",[workspace,member])
+    return
+  }
   await db.query("insert into users values ($1),($2),($3)", [owner,member,stranger])
   await db.query("insert into workspaces values ($1,$2)", [workspace,owner])
   await db.query("insert into workspace_members(workspace_id,user_id,role) values ($1,$2,'owner'),($1,$3,'member')",
@@ -51,7 +88,7 @@ async function prepare(db) {
 // Temporary JWTs and login exist only inside this local fixture. No environment
 // supabase URL or user token is used. Each RPC is an independent HTTP transaction.
 async function start(root, t) {
-  const pg = await cluster(root,t)
+  const pg = await cluster(root,t,full ? migrate : undefined)
   const password = randomBytes(32).toString("hex")
   const secret = randomBytes(32).toString("hex")
   await pg.db.query("create role rpc_login login noinherit password '" + password + "'")
@@ -103,10 +140,19 @@ test("PostgREST RPCs under service, authenticated member and anonymous roles", a
     owner, workspace, engine:"nanocode-ts/405c3b6", transactions:service,
     prompt:sample.receipts[0].evidence, snapshot:sample.scope.initialCommit, capabilities:sample.scope.capabilities,
     estimate:stage => stage==="build" ? 2 : 0,
-    perform(stage,revision) {
+    perform(stage,revision,context) {
       const items = sample.receipts.filter(e => e.stage===stage)
       const { model,evidence,checks,critique }=items[Math.min(revision,items.length-1)]
-      if (stage==="build") return {model,evidence,cents:2,meter:[{costUsd:0.02,model,status:200}]}
+      if (stage==="build") {
+        const result = {model,evidence,cents:2,meter:[{costUsd:0.02,model,status:200}]}
+        if (!context) return result
+        return (async () => {
+          await context.record("reserve",{index:0})
+          await context.record("price",{index:0,call:result.meter[0]})
+          await context.record("checkpoint",{result})
+          return result
+        })()
+      }
       return {evidence,checks,critique,cents:0}
     },
   }
@@ -166,6 +212,7 @@ test("PostgREST RPCs under service, authenticated member and anonymous roles", a
       agent_key:"builder",target:"cloud",budget_cents:5,payload:{}}
     const ordinary = await peer.from("task_runs").insert(plain).select().single()
     assert.equal(ordinary.error,null)
+    assert.equal(ordinary.data.max_attempts,3)
     assert.equal((await peer.from("task_runs").update({status:"cancelled"}).eq("id",ordinary.data.id).select()).data.length,1)
     assert.equal((await peer.from("task_runs").insert({...plain,builder_fence:{pin}})).error?.code,"42501")
     assert.equal((await peer.from("task_runs").insert({...plain,payload:{builderPilot:true}})).error?.code,"42501")
@@ -242,6 +289,135 @@ test("PostgREST RPCs under service, authenticated member and anonymous roles", a
     assert.equal((await run(r)).status,"cancelled")
     assert.equal((await service.rpc("builder_vote_v1",reject)).data,false)
   })
+  await t.test("four expired pilot claims exhaust the queue budget",async () => {
+    const r = randomUUID()
+    await enqueue(r)
+    for (let attempt=1;attempt<=4;attempt++) {
+      const claim = await one("select * from claim_task_run('lost',120)")
+      assert.equal(claim.id,r)
+      assert.equal(claim.attempts,attempt)
+      await db.query("update task_runs set lease_until=now()-interval '1 minute' where id=$1",[r])
+    }
+    assert.equal(await one("select * from claim_task_run('lost',120)"),undefined)
+    assert.equal((await run(r)).status,"failed")
+    assert.equal((await run(r)).spent_cents,0)
+  })
+  await t.test("dispatch reservation is exclusive and binds lease, charge and evidence",async () => {
+    const r = randomUUID()
+    await enqueue(r)
+    assert.equal(await tick(r),"awaiting_approval")
+    assert.equal((await vote(await card(r))).status,200)
+    api.registerPilot(service,{...adapter,perform(stage,revision) {
+      if (stage==="build") throw Error("stop before dispatch")
+      return adapter.perform(stage,revision)
+    }})
+    try { assert.equal(await tick(r),"pilot_interrupted") }
+    finally { api.registerPilot(service,adapter) }
+    const row = await run(r)
+    const send = (client,op,body) => client.rpc("builder_write_v1",{
+      p_run:r,p_workspace:workspace,p_owner:owner,p_pin:row.builder_fence.pin,p_op:op,
+      p_body:{worker:row.lease_owner,attempt:row.attempts,previous:row.builder_fence.cursor,spent:0,...body},
+    })
+    assert.ok((await send(service,"reserve",{index:0,attempt:1})).error)
+    const race = await Promise.all([service,second].map(c=>send(c,"reserve",{index:0})))
+    assert.equal(race.filter(x=>x.data?.stored).length,1)
+    assert.equal(race.filter(x=>x.error).length,1)
+    assert.ok((await send(service,"reserve",{index:1})).error)
+    const result = adapter.perform("build",0)
+    const price = {index:0,call:result.meter[0]}
+    assert.ok((await send(service,"price",{...price,worker:"old"})).error)
+    assert.equal((await send(service,"price",price)).data.stored,true)
+    assert.ok((await send(service,"price",price)).error)
+    for (const edit of [{cents:0},{meter:[]},{raw:"no raw drafts"}])
+      assert.ok((await send(service,"checkpoint",{result:{...result,...edit}})).error)
+    assert.equal((await send(service,"checkpoint",{result})).data.stored,true)
+    assert.ok((await send(service,"checkpoint",{result})).error)
+    assert.deepEqual((await send(second,"recover",{})).data.result,result)
+    await db.query("update task_runs set status='cancelled' where id=$1",[r])
+  })
+  for (const mode of ["complete","pending","priced"]) {
+    const loseReceipt = mode==="pending"
+    const label = mode==="priced" ? "priced turn without artifact stops on a fresh machine"
+      : loseReceipt ? "ambiguous SDK dispatch stops with known partial spend and no resend"
+      : "WASM recovery on a fresh machine completes both gates with one debit per build"
+    await t.test(label, async () => {
+      const r = randomUUID()
+      const sdk = await loadSdk(process.env.NANOCODE_ARCHIVE,mkdtempSync(root+"/parent-"))
+      const rows = benchmark().suite.cases[0].deals
+      const counts = []
+      const buildPrompt = revision => sample.receipts[revision].evidence
+      const engine = nanocodeBuilder(sdk,mkdtempSync(root+"/fresh-"),{
+        ...adapter, buildPrompt,
+        perform(stage,revision) {
+          const out = adapter.perform(stage,revision)
+          if (stage==="review") out.critique = { ...out.critique,
+            authorModel:"anthropic/claude-haiku-5-5",criticModel:"openai/mock-independent" }
+          return out
+        },
+      }, revision => {
+        const host = fakeHost(JSON.stringify(syntheticDraft(Boolean(revision))),rows)
+        counts.push(host.counts)
+        return host
+      })
+      let exitCode, failure
+      api.registerPilot(service,{...engine,async perform(stage,revision,context) {
+        if (stage!=="build") return engine.perform(stage,revision,context)
+        const job = {...context,revision,snapshot:engine.snapshot,prompt:buildPrompt(revision)}
+        const child = fork(new URL("./interrupted-turn.mjs",import.meta.url),[],{
+          env:{PATH:"/usr/bin:/bin",NANOCODE_ARCHIVE:process.env.NANOCODE_ARCHIVE},timeout:60000,
+        })
+        child.on("message",async ({op,data})=>{
+          try {
+            assert.ok(["reserve","price","checkpoint"].includes(op))
+            await context.record(op,data)
+            child.send("stored")
+          } catch (error) { failure = error; child.kill() }
+        })
+        const exit = once(child,"exit")
+        child.send({root:mkdtempSync(root+"/lost-"),job,rows,mode,draft:JSON.stringify(syntheticDraft(false))})
+        ;[exitCode] = await exit
+        throw Error("No worker result")
+      }})
+      try {
+        await enqueue(r)
+        assert.equal((await run(r)).max_attempts,4)
+        assert.equal(await tick(r),"awaiting_approval")
+        assert.equal((await vote(await card(r))).status,200)
+        assert.equal(await tick(r),"pilot_interrupted")
+        if (failure) throw failure
+        assert.equal(exitCode,loseReceipt ? 78 : mode==="priced" ? 79 : 77)
+        assert.equal((await run(r)).spent_cents,0)
+        api.registerPilot(service,engine)
+        await db.query("update task_runs set lease_until=now()-interval '1 minute' where id=$1",[r])
+        const result = await api.runTick(service,{workerId:"recover",maxRuns:1,deadlineMs:Date.now()+60000})
+        if (mode==="priced") {
+          assert.deepEqual(result.outcomes,[{runId:r,outcome:"failed:missing build checkpoint"}])
+          assert.deepEqual(counts,[])
+          assert.equal((await run(r)).spent_cents,2)
+          assert.equal(await card(r),undefined)
+          return
+        }
+        if (loseReceipt) {
+          assert.deepEqual(result.outcomes,[{runId:r,outcome:"failed:unknown cost"}])
+          assert.deepEqual(counts,[])
+          assert.equal((await run(r)).spent_cents,1)
+          assert.equal((await run(r)).status,"failed")
+          assert.equal(await card(r),undefined)
+          const event = await one("select data from task_run_events where run_id=$1 and kind='builder_unpriced'",[r])
+          assert.deepEqual(event.data.meter.map(c=>c.costUsd),[0.007,null])
+          return
+        }
+        assert.deepEqual(result.outcomes,[{runId:r,outcome:"awaiting_approval"}])
+        assert.deepEqual(counts.map(f=>f()),[{requests:2,reads:1}])
+        assert.equal((await vote(await card(r))).status,200)
+        assert.equal(await tick(r),"succeeded")
+        const saved = await run(r)
+        assert.equal(saved.attempts,4)
+        assert.equal(saved.spent_cents,4)
+        assert.equal((await one("select count(*)::int n from task_run_events where run_id=$1 and kind='builder_step' and data->>'stage'='build'",[r])).n,2)
+      } finally { api.registerPilot(service,adapter) }
+    })
+  }
   await t.test("expired vote cannot resume, unknown partial cost cannot stage",async () => {
     const r = randomUUID()
     await enqueue(r)

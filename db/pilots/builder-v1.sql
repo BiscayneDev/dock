@@ -37,6 +37,9 @@ declare
   debit int;
   d uuid;
   old_event jsonb;
+  calls jsonb;
+  item jsonb;
+  idx int;
 begin
   if not exists(select 1 from public.workspace_members m
     where m.workspace_id=p_workspace and m.user_id=p_owner and m.role='owner' for share)
@@ -49,8 +52,9 @@ begin
       and s->'capabilities'='["assert","draft","inspect","preview"]'::jsonb
       and p_body->>'engine'='nanocode-ts/405c3b6' and length(p_body->>'prompt') between 1 and 8000)
       is not true then raise exception 'invalid enrollment'; end if;
-    insert into public.task_runs(id,workspace_id,owner_id,agent_key,target,payload,budget_cents,actor_kind,acting_as,builder_fence)
-      values(p_run,p_workspace,p_owner,'builder','cloud',
+    -- Initial claim, two owner resumes and one interrupted lease. Ordinary jobs keep their default.
+    insert into public.task_runs(max_attempts,id,workspace_id,owner_id,agent_key,target,payload,budget_cents,actor_kind,acting_as,builder_fence)
+      values(4,p_run,p_workspace,p_owner,'builder','cloud',
         jsonb_build_object('builderPilot',true,'prompt',p_body->>'prompt'),(s->>'budgetCents')::int,'owner',p_owner,
         jsonb_build_object('pin',p_pin,'cursor',s->>'binding','stage','request','revision',0))
       on conflict(id) do nothing returning * into r;
@@ -84,6 +88,47 @@ begin
     and f->>'cursor'=prev and r.spent_cents=(p_body->>'spent')::int) is not true
     then raise exception 'lease or predecessor changed'; end if;
   stage := f->>'stage';
+  -- A lease can move to a machine without the SDK's SQLite files. Reserve
+  -- each outbound request once, then record only meter data and a draft hash.
+  if p_op in ('recover','reserve','price','checkpoint') then
+    if stage is distinct from 'build' then raise exception 'outside build'; end if;
+    calls := coalesce(f->'calls','[]'::jsonb);
+    idx := jsonb_array_length(calls);
+    if p_op='recover' then
+      return jsonb_build_object('meter',calls,'result',f->'result');
+    end if;
+    if f ? 'result' then raise exception 'already checkpointed'; end if;
+    if p_op='reserve' then
+      if (idx<2 and idx=(p_body->>'index')::int and r.spent_cents+idx+1<=r.budget_cents
+        and (idx=0 or (calls->0->>'status'='200' and (calls->0->>'costUsd')::numeric between 0 and 0.01)))
+        is not true then raise exception 'conflicting or unpriced dispatch'; end if;
+      f := f||jsonb_build_object('calls',calls||'[{"model":null,"status":null,"costUsd":null}]'::jsonb);
+    elsif p_op='price' then
+      item := p_body->'call';
+      if (idx>0 and idx-1=(p_body->>'index')::int and calls->-1->'status'='null'::jsonb
+        and jsonb_typeof(item->'status')='number' and (item->>'status')::int between 100 and 599
+        and (item->'model'='null'::jsonb or (jsonb_typeof(item->'model')='string' and length(item->>'model') between 1 and 160))
+        and (item->'costUsd'='null'::jsonb or (jsonb_typeof(item->'costUsd')='number'
+          and (item->>'costUsd')::numeric>=0))
+        and (item-'model'-'status'-'costUsd')='{}'::jsonb)
+        is not true then raise exception 'invalid dispatch receipt'; end if;
+      f := jsonb_set(f,'{calls,-1}',item);
+    else
+      item := p_body->'result';
+      if (idx>0 and item->'meter'=calls and item->>'evidence' ~ '^[0-9a-f]{64}$'
+        and (item-'meter'-'evidence'-'model'-'cents')='{}'::jsonb
+        and item->>'model'=calls->-1->>'model' and jsonb_typeof(item->'cents')='number'
+        and (item->>'cents')::numeric=(select ceil(sum((c->>'costUsd')::numeric)*100-0.000000001)
+          from jsonb_array_elements(calls) c)
+        and not exists(select 1 from jsonb_array_elements(calls) c
+          where c->>'status' is distinct from '200' or c->>'costUsd' is null
+             or c->>'model' is distinct from item->>'model'))
+        is not true then raise exception 'invalid build checkpoint'; end if;
+      f := f||jsonb_build_object('result',item);
+    end if;
+    update public.task_runs set builder_fence=f,updated_at=clock_timestamp() where id=p_run;
+    return '{"stored":true}'::jsonb;
+  end if;
   if p_op='renew' then
     update public.task_runs set lease_until=clock_timestamp()+interval '180 seconds',updated_at=clock_timestamp()
       where id=p_run;
@@ -116,7 +161,7 @@ begin
   end if;
   if p_op='failure' then
     debit := (p_body->>'known')::int;
-    if debit is null or debit<0 or p_body->>'kind' not in ('builder_unpriced','builder_invalid_meter','builder_blocked') then
+    if debit is null or debit<0 or p_body->>'kind' not in ('builder_unpriced','builder_invalid_meter','builder_blocked','builder_incomplete') then
       raise exception 'invalid failure'; end if;
     update public.task_runs set status='failed',error=p_body->>'kind',spent_cents=spent_cents+debit,
       lease_owner=null,lease_until=null,finished_at=clock_timestamp(),updated_at=clock_timestamp() where id=p_run;
@@ -125,6 +170,9 @@ begin
       (p_run,'failed',jsonb_build_object('error',p_body->>'kind'));
     return '{"failed":true}'::jsonb;
   end if;
+  if stage='build' and (not (f ? 'result') or not (e @> (f->'result'))
+      or e->'meter' is distinct from f->'calls' or e is null)
+    then raise exception 'build checkpoint required'; end if;
   debit := (e->>'cents')::int;
   if (p_op='step' and e->>'id'=prev and e->>'previous'=prev and e->>'stage'=stage
     and p_body->>'next' ~ '^[0-9a-f]{64}$' and debit>=0 and r.spent_cents+debit<=r.budget_cents
@@ -142,7 +190,7 @@ begin
   if dest is null or dest is distinct from p_body->>'destination' then raise exception 'invalid transition'; end if;
   insert into public.task_run_events(run_id,kind,data) values(p_run,'builder_step',e);
   update public.task_runs set spent_cents=spent_cents+debit, updated_at=clock_timestamp(),
-    builder_fence=(f-'decision'-'approved'-'hash')||jsonb_build_object('cursor',p_body->>'next','stage',dest)
+    builder_fence=(f-'decision'-'approved'-'hash'-'calls'-'result')||jsonb_build_object('cursor',p_body->>'next','stage',dest)
     where id=p_run;
   return jsonb_build_object('replayed',false);
 end;
