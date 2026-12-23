@@ -119,7 +119,11 @@ export async function executeCrossModelCriticPass(
 
     const fetchFn = params.fetchImpl ?? globalThis.fetch
     const failures: string[] = []
-    const callOnce = async (strict: boolean) => {
+    const callOnce = async (previous?: CrossModelCritique | null) => {
+      // A retry should not pay the same unresponsive family twice.
+      const excluded = new Set([authorFamily])
+      if (previous) excluded.add(previous.criticFamily)
+      excluded.delete("other")
       const res = await fetchFn(`${baseURL}/chat/completions`, {
         method: "POST",
         headers: {
@@ -130,25 +134,25 @@ export async function executeCrossModelCriticPass(
         },
         body: JSON.stringify({
           model: "auto",
-          // 900 truncated real critiques mid-JSON; a truncated object cannot be parsed.
-          max_tokens: 2000,
+          max_tokens: previous ? 4096 : 2000,
           temperature: 0.1,
           messages: [
             { role: "system", content: system },
             {
               role: "user",
-              content: strict
+              content: previous !== undefined
                 ? `${prompt}\n\nReturn ONLY one JSON object, no prose and no code fence. Keep every finding under 25 words.`
                 : prompt,
             },
           ],
           shipyard: {
             min_tier: "standard",
-            exclude_families: authorFamily !== "other" ? [authorFamily] : [],
+            exclude_families: [...excluded],
             providers: ["hopscotch", "openai", "anthropic", "nous", "openrouter"],
             attempt_timeout_ms: 55_000,
           },
         }),
+        redirect: "error",
         signal: AbortSignal.timeout(60_000),
       }).catch(() => {
         failures.push("network error or timeout")
@@ -167,16 +171,26 @@ export async function executeCrossModelCriticPass(
         costUsd: parseHeaderCostUsd(res, bodyObj),
       })
       const finish = Array.isArray(bodyObj?.choices) ? bodyObj.choices[0]?.finish_reason : null
-      if (parsed.verdict === "pass" && finish != null && finish !== "stop") {
-        return { ...parsed, verdict: "unavailable" as const, unavailable: true, summary: "Critique unavailable. Incomplete response." }
+      // Routing hints are not proof of independence. Preserve genuine P0s
+      // even on an incomplete response, but never infer a clean review.
+      if (parsed.verdict === "revise") return parsed
+      const problem =
+        finish === "length" ? "Reviewer reached its output limit." :
+        !rawContent.trim() ? "Reviewer returned no answer." :
+        finish !== "stop" ? "Incomplete response." :
+        authorFamily === "other" || parsed.criticFamily === "other" ? "Model identity missing." :
+        parsed.criticFamily === authorFamily ? "Reviewer matched the author family." : null
+      if (problem) return {
+        ...parsed, verdict: "unavailable" as const, unavailable: true,
+        summary: "Critique unavailable. " + problem,
       }
       return parsed
     }
 
-    const first = await callOnce(false)
+    const first = await callOnce()
     if (first && first.verdict !== "unavailable") return first
     // Retry once. Retain known spend even if neither response was usable.
-    const second = await callOnce(true)
+    const second = await callOnce(first)
     const last = second ?? first
     if (!last) return unavailableCritique({ authorModel: params.authorModel, reason: failures.join(" | ") || "no response" })
     const costUsd = first?.costUsd == null && second?.costUsd == null

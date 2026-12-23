@@ -240,7 +240,7 @@ test("legacy unavailable stamps and unverified revisions never clear earlier blo
   assert.equal(applyReverifiedCritique(clean(),null).verdict,"unavailable")
 })
 
-test("gateway retry handles truncation, rejection and missing credentials without false passes", async () => {
+async function loadCritic() {
   const {registerHooks} = await import("node:module")
   const hooks = registerHooks({
     resolve(specifier,ctx,next) {
@@ -253,6 +253,11 @@ test("gateway retry handles truncation, rejection and missing credentials withou
   try {
     execute = (await import("../lib/critic-gate-server.ts")).executeCrossModelCriticPass
   } finally { hooks.deregister() }
+  return execute
+}
+
+test("gateway retry handles truncation, rejection and missing credentials without false passes", async () => {
+  const execute = await loadCritic()
   const content = JSON.stringify({verdict:"pass",p0:[],p1:[],summary:"Reviewed"})
   const params = { authorModel:"claude-haiku",shipyardKey:"fixture",baseUrlOverride:"https://example.test" }
   const reply = finish => Response.json({choices:[{message:{content},finish_reason:finish}]},{headers:{"x-shipyard-cost-usd":"0.02","x-shipyard-model":"gpt-5"}})
@@ -268,4 +273,29 @@ test("gateway retry handles truncation, rejection and missing credentials withou
   const recovered = await execute({...params,fetchImpl:async()=>reply(++calls===1?"length":"stop")})
   assert.equal(recovered.verdict,"pass")
   assert.equal(recovered.costUsd,0.04)
+})
+
+test("empty answers change routes and only complete, independent reviews can pass", async () => {
+  const execute = await loadCritic()
+  const params = {authorModel:"gpt-4.1",shipyardKey:"fixture",baseUrlOverride:"https://example.test"}
+  const pass = JSON.stringify({verdict:"pass",p0:[],p1:[],summary:"Reviewed"})
+  const reply = (model, content, finish_reason) => Response.json({
+    choices:[{message:{content},finish_reason}], model,
+  }, {headers:{"x-shipyard-cost-usd":"0.01"}})
+  const calls=[]
+  const review=await execute({...params,fetchImpl:async(_,options)=>{
+    calls.push(JSON.parse(options.body))
+    return calls.length===1 ? reply("anthropic/claude-sonnet-5",null,"length")
+      : reply("google/gemini-3",[ {type:"text",text:pass} ],"stop")
+  }})
+  assert.equal(review.verdict,"pass")
+  assert.equal(review.costUsd,0.02)
+  assert.deepEqual(calls[1].shipyard.exclude_families,["openai","claude"])
+  assert.ok(calls[1].max_tokens>calls[0].max_tokens)
+  for(const [model,finish] of [["gpt-5","stop"],["auto","stop"],["claude-4",undefined]]){
+    const result=await execute({...params,fetchImpl:async()=>reply(model,pass,finish)})
+    assert.equal(result.verdict,"unavailable")
+  }
+  const blocker=await execute({...params,fetchImpl:async()=>reply("gpt-5",JSON.stringify({p0:["broken import"]}),"length")})
+  assert.equal(blocker.verdict,"revise")
 })

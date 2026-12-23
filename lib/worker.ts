@@ -643,7 +643,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       if (prop.kind === "pr" && Array.isArray(prop.files)) {
         stagedDiffs.push(
           `PR: ${prop.title ?? ""}\n` +
-            prop.files.map((f) => f.diffPreview ?? `+++ b/${f.path}\n${f.content.slice(0, 3000)}`).join("\n\n"),
+            prop.files.map((f) => f.diffPreview ?? `+++ b/${f.path}\n${f.content.slice(0, 12000)}`).join("\n\n"),
         )
       }
       return staged
@@ -1001,6 +1001,11 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     ) {
       await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
       const authorModel = capture.calls.at(-1)?.model ?? null
+      // Put the actual patch ahead of commentary so a long summary cannot
+      // displace the code and regression test from the review window.
+      const candidate = () => stagedDiffs.length
+        ? "STAGED CHANGES:\n" + stagedDiffs.join("\n\n") + "\n\nBuilder summary:\n" + finalOutput
+        : finalOutput
       critique = await executeCrossModelCriticPass({
         admin,
         workspaceId: run.workspaceId,
@@ -1008,10 +1013,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         isInstanceOwner: creatorPerms.isInstanceOwner,
         shipyardKey: shipyardGateKey.key,
         goal: prompt,
-        deliverable:
-          stagedDiffs.length > 0
-            ? `${finalOutput}\n\n---\nSTAGED CHANGES (review these exact diffs):\n${stagedDiffs.join("\n\n").slice(0, 12_000)}`
-            : finalOutput,
+        deliverable: candidate(),
         mode,
         authorModel,
       })
@@ -1063,9 +1065,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
                     isInstanceOwner: creatorPerms.isInstanceOwner,
                     shipyardKey: shipyardGateKey.key,
                     goal: prompt,
-                    deliverable: stagedDiffs.length > 0
-                      ? finalOutput+"\n\n---\nSTAGED CHANGES (review these exact diffs):\n"+stagedDiffs.join("\n\n").slice(0,12000)
-                      : finalOutput,
+                    deliverable: candidate(),
                     mode,
                     authorModel,
                   })
