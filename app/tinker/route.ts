@@ -1,3 +1,4 @@
+import {actionDocument} from "@/lib/tinker/actions"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { publisherContext } from "@/lib/tinker/access"
@@ -9,7 +10,7 @@ export async function GET(request:Request) {
   const sync=await readFile(path.join(process.cwd(),"app/tinker/sync.mjs"),"utf8")
   const budget=Number(process.env.DOCK_TINKER_BUDGET_CENTS || 100)
   const queued=process.env.DOCK_TINKER_QUEUE==="1" && Number.isInteger(budget) && budget>0 && budget<=2000
-  return new Response(canvas.replace("/*BOARD*/",()=>sync.replace("export function syncCanvas","function syncCanvas")).replace("const queuedBuilds=0", "const queuedBuilds="+(queued?budget:0)), {
+  return new Response(canvas.replace("/*WEEKLY*/null",()=>JSON.stringify(actionDocument).replaceAll("<","\\u003c")).replace("/*BOARD*/",()=>sync.replace("export function syncCanvas","function syncCanvas")).replace("const queuedBuilds=0", "const queuedBuilds="+(queued?budget:0)), {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",

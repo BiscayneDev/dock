@@ -975,12 +975,49 @@ function save(){
 function keep(){undo.push(JSON.stringify(board));if(undo.length>25)undo.shift()}
 function revert(){if(!undo.length)return;board=JSON.parse(undo.pop());active=null;render();fit()}
 function isTracker(a){return a?.kind==='html' && a.html.includes('<meta name="dock-tracker" content="1">')}
-function frame(f,a){f.setAttribute('sandbox','allow-scripts');f.title=a.name
+const weeklyTemplate=/*WEEKLY*/null
+const weeklyFrames=new WeakSet()
+function watchWeekly(f,a){
+ weeklyFrames.add(f)
+ let busy=false,lastDirectory=0
+ async function directory(){
+   try{
+     const res=await fetch('/api/swarm/weekly',{cache:'no-store',signal:AbortSignal.timeout(15000)})
+     if(!res.ok)throw Error()
+     const data=await res.json()
+     const projects=data.projects.map(p=>({name:p.name,updated_at:p.updated,source:p.source,detail:p.detail.slice(0,160)}))
+     if(weeklyFrames.has(f))f.contentWindow?.postMessage({action:'weekly-directory',projects,notice:data.github},'*')
+   }catch{if(weeklyFrames.has(f))f.contentWindow?.postMessage({action:'weekly-directory',notice:'Project list unavailable.'},'*')}
+ }
+ async function load(){
+   if(!f.isConnected||!weeklyFrames.has(f)){clearInterval(timer);return}
+   if(document.hidden||busy||!f.getClientRects().length)return
+   busy=true
+   if(Date.now()-lastDirectory>300000){lastDirectory=Date.now();void directory()}
+   try{
+     const res=await fetch('/tinker/overview',{cache:'no-store',signal:AbortSignal.timeout(14000)})
+     if(!res.ok)throw Error()
+     const overview=await res.json()
+     if(weeklyFrames.has(f))f.contentWindow.postMessage({action:'weekly-data',overview,at:board.automation?.tool===a.id?board.automation.at:null},'*')
+   }catch{if(weeklyFrames.has(f))f.contentWindow?.postMessage({action:'weekly-error'},'*')}
+   finally{busy=false}
+ }
+ const timer=setInterval(load,45000)
+ load()
+}
+async function frame(f,a){
+ weeklyFrames.delete(f)
+ let weekly=false
+ if(embedded&&weeklyTemplate&&a.sourceReview&&isTracker(a)){
+   weekly=a.html===weeklyTemplate||['40c0dbc9ee29f6d92d0919a770d14dd316ee07de5b046ff384b22d97a1ac2d12','f92b47deae3ecb7f43ce8f7c163b663d4855f114af23ce58307ec222d27406ef'].includes(await htmlDigest(a.html))
+ }
+ f.setAttribute('sandbox','allow-scripts');f.title=a.name
  if(isTracker(a))f.onload=()=>{
+   if(weekly){f.onload=null;watchWeekly(f,a)}
    f.contentWindow?.postMessage({action:'tracker-connected'},'*')
    if(a.trackerState)f.contentWindow?.postMessage({action:'tracker-load',state:a.trackerState},'*')
  }
- f.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src blob: data:; font-src data:; base-uri \'none\'; form-action \'none\'">'+scene(a)}
+ f.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src blob: data:; font-src data:; base-uri \'none\'; form-action \'none\'">'+(weekly?weeklyTemplate:scene(a))}
 function card(a){return document.getElementById(a.id)}
 function position(a){
  let node=card(a)
@@ -1207,6 +1244,11 @@ $('#file').onchange=async e=>{let f=e.target.files[0];if(!f)return;e.target.valu
 window.addEventListener('message',e=>{
  if(session&&window.opener&&e.origin===location.origin&&e.source===window.opener&&e.data?.target==='tinker'){
  window.opener=null;try{loadFile(e.data.kind==='table'?e.data.spec:e.data.html,'Dock artifact',e.data.version)}catch(err){toast(err.message)}return}
+ if(e.data?.action==='weekly-inbox'){
+   const f=card(board.items.find(c=>c.id===readingId)||{})?.querySelector('iframe')
+   if(f&&weeklyFrames.has(f)&&f.contentWindow===e.source)notifyDock('weekly-inbox',{decision:e.data.decision})
+   return
+ }
  if(e.data?.action==='tracker-save'){
    const a=board.items.find(v=>isTracker(v)&&card(v)?.querySelector('iframe')?.contentWindow===e.source)
      ||(isTracker(focused)&&$('dialog iframe')?.contentWindow===e.source?focused:null)

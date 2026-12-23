@@ -57,6 +57,10 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     function receive(e:MessageEvent) {
       if(e.origin!==location.origin || e.source!==frame.current?.contentWindow || e.data?.channel!=="dock-canvas") return
       const data=e.data
+      if(data.event==="weekly-inbox"){
+        location.assign("/inbox"+(typeof data.decision==="string"&&/^[a-f0-9-]{36}$/i.test(data.decision)?"?d="+data.decision:""))
+        return
+      }
       if(data.event==="artifacts"){setArtifact(data);return}
       if(data.event==="sync"){setRevision(data.revision);setSync({text:data.text,warning:!!data.warning});return}
       if(data.event==="ready"){setReady(true);setError("");setSelection(data.selection);return}

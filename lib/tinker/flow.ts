@@ -9,6 +9,7 @@ export type Action = {
   owner: string
   notes: string
   due: string
+  activity?: ReturnType<typeof weekActivity>
   github?: string
   crewNote?: string
   decision?: string
@@ -160,4 +161,16 @@ export function githubLine(
     (prs === 100 ? "+" : "") +
     " PRs"
   )
+}
+
+// UTC calendar buckets, oldest first. A full page may represent only part of the week.
+export function weekActivity(commits: {commit:{committer:{date:string};message?:string}}[],now=new Date()){
+  const end=Date.parse(now.toISOString().slice(0,10))
+  const days=Array<number>(7).fill(0)
+  for(const c of commits){
+    const index=6-(end-Date.parse(c.commit.committer.date.slice(0,10)))/86400000
+    if(Number.isInteger(index)&&index>=0&&index<=6)days[index]++
+  }
+  return {days,through:now.toISOString().slice(0,10),limited:commits.length===100&&days.reduce((a,b)=>a+b,0)===100,
+    latest:(commits[0]?.commit.message||"").split("\n")[0].slice(0,140)}
 }

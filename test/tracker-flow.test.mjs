@@ -158,3 +158,13 @@ test("board CAS, pending decision, approval, pause and owner isolation", async (
   await syncTracker(db, s, "pause")
   await assert.rejects(writeProgress(db, s, { ...input, revision: 5 }, "next"))
 })
+
+test("weekly activity uses seven UTC dates and marks capped history", async () => {
+  const {weekActivity} = await import("../lib/tinker/flow.ts")
+  const c = day => ({commit:{message:"Release\n\nNotes",committer:{date:"2026-12-"+day+"T16:22:00Z"}}})
+  const now = new Date("2026-12-23T23:00:00Z")
+  assert.deepEqual(weekActivity([23,23,22,17,16].map(c),now),{
+    days:[1,0,0,0,0,1,2],through:"2026-12-23",latest:"Release",limited:false
+  })
+  assert.equal(weekActivity(Array(100).fill(c(23)),now).limited,true)
+})

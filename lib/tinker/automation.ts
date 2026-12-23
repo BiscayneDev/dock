@@ -8,6 +8,7 @@ import {
   propose,
   repoNames,
   githubLine,
+  weekActivity,
   type Action,
   type Scope,
   type Update,
@@ -92,7 +93,7 @@ async function github(token: string, repo: string) {
   }
   const [meta, commits, pulls] = await Promise.all([
     get(""),
-    get("/commits?per_page=1"),
+    get("/commits?per_page=100"),
     get("/pulls?state=open&per_page=100"),
   ])
   if (
@@ -100,12 +101,12 @@ async function github(token: string, repo: string) {
     !Array.isArray(pulls)
   )
     throw Error("Repository changed")
-  return githubLine(
+  return {activity:weekActivity(commits),line:githubLine(
     commits[0].sha,
     commits[0].commit.committer.date,
     meta.open_issues_count,
     pulls.length,
-  )
+  )}
 }
 export async function syncTracker(
   db: SupabaseClient,
@@ -142,14 +143,15 @@ export async function syncTracker(
   let ok = 0
   for (const [i, r] of results.entries()) {
     if (r.status === "fulfilled") ok++
-    for (const row of rows.filter((row) => row.project === names[i]))
-      row.github =
-        r.status === "fulfilled" ? r.value : "GitHub · Refresh failed"
+    for (const row of rows.filter((row) => row.project === names[i])) {
+      row.github = r.status === "fulfilled" ? r.value.line : "GitHub · Refresh failed"
+      row.activity = r.status === "fulfilled" ? r.value.activity : undefined
+    }
   }
   if (!ok && mode === "enable") throw Error("Check GitHub access in Settings")
   const digest = createHash("sha256").update(card.html).digest("hex")
   if (
-    digest ===
+    digest === "40c0dbc9ee29f6d92d0919a770d14dd316ee07de5b046ff384b22d97a1ac2d12" || digest ===
     "f92b47deae3ecb7f43ce8f7c163b663d4855f114af23ce58307ec222d27406ef"
   )
     card.html = actionDocument
