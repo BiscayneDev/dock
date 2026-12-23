@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import pg from "pg"
 
 // Loopback only, with a random per-run SCRAM password. Never read a project database URL.
-export async function cluster(root, t) {
+export async function cluster(root, t, initialize) {
   const bin = fileURLToPath(new URL("./node_modules/@embedded-postgres/linux-x64/native/bin/", import.meta.url))
   const data = join(root, "cluster")
   const run = (file, args) => execFileSync(join(bin, file), ["-D", data, ...args], {
@@ -38,19 +38,24 @@ export async function cluster(root, t) {
     create schema auth;
     create function auth.uid() returns uuid language sql stable as
       $$select current_setting('fixture.uid',true)::uuid$$;
-    create table users(id uuid primary key);
-    create table workspaces(id uuid primary key, owner_id uuid references users);
-    create table projects(id uuid primary key, workspace_id uuid references workspaces);
-    create table agents(id uuid primary key);
   `)
-  for (const file of ["0005_task_queue.sql", "0012_decisions.sql"])
-    await db.query(readFileSync(new URL("../../db/migrations/" + file, import.meta.url), "utf8"))
-  await db.query(`
-    alter table task_runs add acting_as uuid, add actor_kind text, add actor_ref text;
-    grant usage on schema public,auth to authenticated;
-    grant select on all tables in schema public to authenticated;
-    grant insert on task_run_events to authenticated;
-  `)
+  if (initialize) await initialize(db)
+  else {
+    await db.query(`
+      create table users(id uuid primary key);
+      create table workspaces(id uuid primary key, owner_id uuid references users);
+      create table projects(id uuid primary key, workspace_id uuid references workspaces);
+      create table agents(id uuid primary key);
+    `)
+    for (const file of ["0005_task_queue.sql", "0012_decisions.sql"])
+      await db.query(readFileSync(new URL("../../db/migrations/" + file, import.meta.url), "utf8"))
+    await db.query(`
+      alter table task_runs add acting_as uuid, add actor_kind text, add actor_ref text;
+      grant usage on schema public,auth to authenticated;
+      grant select on all tables in schema public to authenticated;
+      grant insert on task_run_events to authenticated;
+    `)
+  }
   return { db, connect, port, restart() { run("pg_ctl", ["-l", join(root, "server.log"), "-m", "fast", "-w", "restart"]) } }
 }
 

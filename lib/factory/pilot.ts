@@ -5,7 +5,7 @@ import { artifactHash } from "../decisions"
 
 // Deliberately no HTTP enrollment or production adapter. The test harness must supply
 // the specific disposable client and a trusted, independently scoped stage adapter.
-type StageOutput = Pick<Receipt, "evidence" | "model" | "checks" | "critique"> & {
+export type StageOutput = Pick<Receipt, "evidence" | "model" | "checks" | "critique"> & {
   cents: number | null
   meter?: { model: string | null; costUsd: number | null; status: number | null }[]
 }
@@ -20,6 +20,7 @@ type Adapter = {
   estimate(stage: Receipt["stage"]): number
   perform(stage: Receipt["stage"], revision: number, context: {
     binding: string; previous: string; remainingCents: number
+    record?: (op: "reserve" | "price" | "checkpoint", data: Record<string, unknown>) => Promise<void>
   }): StageOutput | Promise<StageOutput>
 }
 const adapters = new WeakMap<SupabaseClient, Adapter>()
@@ -37,7 +38,7 @@ export function pilotContext(db: SupabaseClient, run: Pick<TaskRun, "id" | "owne
     throw Error("Invalid or disabled Builder pilot")
   const scope = bind({ owner: run.ownerId, workspace: run.workspaceId, run: run.id,
     initialCommit: adapter.snapshot, capabilities: adapter.capabilities, budgetCents: run.budgetCents })
-  return { adapter, scope, pin: artifactHash({ scope, payload: run.payload, engine: adapter.engine, rpc: adapter.transactions ? 1 : undefined }) }
+  return { adapter, scope, pin: artifactHash({ scope, payload: run.payload, engine: adapter.engine, rpc: adapter.transactions ? 2 : undefined }) }
 }
 
 export async function writePilot(context: ReturnType<typeof pilotContext>, op: string, body: Record<string, unknown>) {

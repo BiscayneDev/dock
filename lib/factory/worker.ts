@@ -4,7 +4,7 @@ import { artifactHash, DECISION_DEFAULT_TTL_MS, type DecisionRecord } from "../d
 import { getDecision, insertDecision, insertVerdict } from "../../app/api/decisions/store"
 import { canSpend, centsFromUsd, EVENT } from "../task-runs"
 import { definition, replay, type Receipt } from "./blueprint"
-import { pilotContext, writePilot } from "./pilot"
+import { pilotContext, writePilot, type StageOutput } from "./pilot"
 
 async function readPilot(db: SupabaseClient, run: TaskRun) {
   const context = pilotContext(db, run)
@@ -156,9 +156,21 @@ async function advance(db: SupabaseClient, run: TaskRun, worker: string,
     } else {
       const estimate = adapter.estimate(stage)
       if (!Number.isSafeInteger(estimate) || !canSpend(state.spent, estimate, scope.budgetCents)) return stop("budget")
-      const result = await adapter.perform(stage, state.retries, {
-        binding: scope.binding, previous: state.previous, remainingCents: scope.budgetCents - state.spent,
-      })
+      const transactionalBuild = atomic && stage === "build" && adapter.engine
+      const saved: { meter: NonNullable<StageOutput["meter"]>; result: StageOutput | null } | null =
+        transactionalBuild ? await commit("recover", {}) : null
+      if (transactionalBuild && !Array.isArray(saved?.meter)) throw Error("Missing dispatch history")
+      // Never dispatch again for an interrupted turn. A complete checkpoint
+      // goes through normal pricing and replay validation before the debit.
+      const result: StageOutput = saved?.result ?? (saved?.meter.length
+        ? { evidence: "", meter: saved.meter, cents: null }
+        : await adapter.perform(stage, state.retries, {
+          binding: scope.binding, previous: state.previous, remainingCents: scope.budgetCents - state.spent,
+          record: transactionalBuild ? async (op, data) => {
+            if (!["reserve", "price", "checkpoint"].includes(op)) throw Error("Unexpected SDK operation")
+            await commit(op, data)
+          } : undefined,
+        }))
       if (stage === "build" && adapter.engine) {
         const meter = result.meter ?? []
         const known = meter.filter(call => centsFromUsd(call.costUsd) !== null)
@@ -168,7 +180,10 @@ async function advance(db: SupabaseClient, run: TaskRun, worker: string,
         if (unpriced || result.cents !== charge || meter.some(c => c.status !== 200 || !c.model || c.model !== result.model)) {
           // Retain known partial spend. Missing prices must not become a zero-cost success.
           if (atomic) {
-            await commit("failure", { kind: unpriced ? "builder_unpriced" : "builder_invalid_meter", known: charge, meter })
+            const incomplete = !unpriced && saved?.meter.length && !saved.result
+            const kind = incomplete ? "builder_incomplete" : unpriced ? "builder_unpriced" : "builder_invalid_meter"
+            await commit("failure", { kind, known: charge, meter })
+            if (incomplete) return "failed:missing build checkpoint"
             return unpriced ? "failed:unknown cost" : "failed:invalid meter"
           }
           await addSpend(db, { ...run, spentCents: state.spent }, worker, charge)

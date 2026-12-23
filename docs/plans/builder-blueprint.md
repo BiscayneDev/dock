@@ -266,6 +266,94 @@ server render of Work → Projects hid replay with the flag off and showed the f
   decisions and verdicts remain under the original policies. Remove registration and return the
   application to the base above. The test also destroys its temporary cluster.
 
+### Release gates after [#47](https://github.com/BiscayneDev/dock/pull/47)
+
+The merged base is `b0ef56597a987ba52db6b12c3ae3d16b61b15b12`. The following changes
+are under local review. No pilot registration or hosted database changes are part of this step.
+
+- [x] Give only newly enrolled transactional Builder runs four total claims. This allows the
+  initial claim, two gate resumes and one recovery. Existing runs retain their original ceilings.
+  Four expired leases fail the job. Ordinary queue jobs still default to three claims.
+- [x] Exercise the pinned Nanocode WASM SDK, SQLite accounting, Dock queue and Inbox against
+  PostgREST together. A subprocess exits after two synthetic requests and before the run receives
+  a draft. Reopen the saved turn, make zero repeat calls for that draft, handle a revision,
+  collect both owner approvals and account for four simulated cents across two builds.
+- [x] Kill the SDK subprocess after the second fake dispatch but before recording its response.
+  Reopening a ledger containing an unresolved charge returns no artifact and no new dispatch.
+  Record the first simulated cent and the missing second price, then stop with an unpriced event.
+  The first recovery test required the same SDK files. The next slice covers loss of both local files.
+- [x] Apply all 34 repository SQL files in filename order on disposable PostgreSQL, including
+  0021 DAG-aware claim recovery and 0022 workspace membership, before the opt-in SQL.
+  Real roles and policies use local JWTs. Auth and Storage objects and default grants are emulated.
+
+Node 26 passed 223 checks with all migrations loaded for the RPC suite, including SDK,
+queue, Inbox, Pinpoint, Beacon and Chromium tracker regressions. The reduced fixture separately
+passed all 12 RPC checks. Neither run skipped tests. Targeted ESLint passed.
+
+#### Reproduce the full migration check
+
+Use the SDK archive and PostgREST binary from the preceding instructions. Both test modes now
+require NANOCODE_ARCHIVE. On Debian 13 x64 use the pinned pgvector extension in the disposable
+adapter dependencies only. No system-wide install or database URL is needed.
+
+```sh
+set -e
+cache="$(mktemp -d)"
+native=scripts/builder-adapter/node_modules/@embedded-postgres/linux-x64/native
+curl -fsSL https://deb.debian.org/debian/pool/main/p/pgvector/postgresql-17-pgvector_0.8.0-1_amd64.deb -o "$cache/vector.deb"
+echo "6e8a457eb252617b66cf7b2908c736127eae43703fffec94492ac131ca921515  $cache/vector.deb" | sha256sum -c -
+dpkg-deb -x "$cache/vector.deb" "$cache/extracted"
+cp "$cache"/extracted/usr/share/postgresql/17/extension/vector* "$native/share/postgresql/extension/"
+cp "$cache/extracted/usr/lib/postgresql/17/lib/vector.so" "$native/lib/postgresql/"
+DOCK_TEST_ALL_MIGRATIONS=1 node --test scripts/builder-adapter/rpc.test.mjs
+```
+
+- [ ] Verify managed Supabase Auth, gateway, grants, membership transfer and revocation in an
+  authorized isolated project. Validate a provider-supported request key and usage lookup with
+  Shipyard Inference before allowing paid dispatch. An unresolved ledger entry requires evidence
+  from the provider and operator review. Keep enrollment disabled while those gates are open.
+- Roll back by stopping the local harness and discarding the cluster. For a retained isolated
+  fixture, drain the pilot and follow the down script above, then restore the base. Never
+  retroactively change an in-flight attempt cap. Preserve unresolved ledgers for investigation.
+
+### Recovery with an empty worker directory
+
+Local follow-up to `a2393df`. The transactional pilot now includes protocol revision 2 in its
+pin. The recipe stays at `dock.builder/1`. Run only on a fresh disposable fixture with the
+updated pilot SQL. Drain earlier pilots before replacing that SQL or changing the pin.
+The preceding rollback procedure still applies. Do not apply this script over an existing schema.
+
+- [x] Before Nanocode sends each synthetic request, the server reserves its ordinal under
+  the current lease, run, pin and predecessor. The second call requires a successful priced
+  first call. A competing reservation or stale worker cannot send via this adapter.
+  These are separate short RPCs. No SQL transaction spans a model call.
+- [x] Save the status, model and price per call. After parsing a draft, save its hash and
+  aggregate charge against those exact receipts. The SDK subprocess receives no database
+  client. The server mediates its writes. The checkpoint holds no raw draft, tokens or prompt.
+- [x] Resume using a new directory and no original SDK files. A complete checkpoint goes
+  through ordinary replay, metering, review and the final owner gate. Committing the step
+  clears the temporary fields and debits once. The revision has a different predecessor.
+- [x] Interrupt a child after the second dispatch but before its response is recorded.
+  No resend occurs. Retain the first simulated cent and explicitly mark the second price
+  unknown. If both calls are priced but the hash is missing, record the two known cents
+  as `builder_incomplete` and stop. Neither failure creates a delivery approval.
+- [x] Race two PostgREST clients for the same reservation. Reject a stale attempt, wrong
+  worker, premature next dispatch, duplicate price, altered charge, mismatched meter,
+  raw draft field and checkpoint replacement.
+
+The full migration run passed 225 Node tests with zero skips, including 14 RPC checks.
+Targeted ESLint, TypeScript, the Projects flag smoke test and the production build passed.
+The tracker test required restoring the temporary Chromium executable. All tests then passed
+together. The build retains six pre-existing tracing warnings.
+
+Use the full migration command above. The fixture tests a real SDK with a fake host and
+two distinct directories on one computer. It verifies the receipt chain and simulated preview.
+A hash alone cannot restore an actual deliverable. Before enabling real jobs, verify immutable
+artifact storage and retrieval by tenant, provider-side billing and idempotency, and the managed
+Supabase deployment. The current Inference capture reads usage from responses. It cannot resolve
+a lost response. Do not retry an unresolved request without provider evidence. If the final lease
+expires before recovery, inspect the run's saved calls before archiving or rolling back.
+
 ## 2 · Comparable replay
 
 - [x] After phase 1 replay passes, run `lib/factory/benchmark.ts` against two fictional portfolios.
