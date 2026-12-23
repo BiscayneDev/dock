@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import { addEvent, addSpend, complete, decideApproval, heartbeat, listEvents, parkForApproval, type TaskRun } from "../queue"
 import { artifactHash, DECISION_DEFAULT_TTL_MS, type DecisionRecord } from "../decisions"
 import { insertDecision, insertVerdict } from "../../app/api/decisions/store"
-import { canSpend, EVENT } from "../task-runs"
+import { canSpend, centsFromUsd, EVENT } from "../task-runs"
 import { definition, replay, type Receipt } from "./blueprint"
 import { pilotContext } from "./pilot"
 
@@ -11,7 +11,7 @@ async function readPilot(db: SupabaseClient, run: TaskRun) {
   const events = await listEvents(db, run.id)
   const pins = events.filter(e => e.kind === "queued")
   if (events.length >= 500 || events.some(e => e.runId !== run.id) || pins.length !== 1 ||
-      pins[0].data.builderPin !== context.pin || artifactHash(pins[0].data.scope) !== artifactHash(context.scope))
+      pins[0].data.engine !== context.adapter.engine || pins[0].data.builderPin !== context.pin || artifactHash(pins[0].data.scope) !== artifactHash(context.scope))
     throw Error("Changed Builder assignment")
   const receipts = events.filter(e => e.kind === "builder_step").map(e => e.data as Receipt)
   const state = replay(context.scope, receipts)
@@ -108,8 +108,25 @@ export async function processPilot(db: SupabaseClient, run: TaskRun, worker: str
     } else {
       const estimate = adapter.estimate(stage)
       if (!Number.isSafeInteger(estimate) || !canSpend(state.spent, estimate, scope.budgetCents)) return stop("budget")
-      fields = adapter.perform(stage, state.retries)
-      if (!Number.isSafeInteger(fields.cents) || fields.cents < 0) return stop("invalid debit")
+      const result = await adapter.perform(stage, state.retries, {
+        binding: scope.binding, previous: state.previous, remainingCents: scope.budgetCents - state.spent,
+      })
+      if (stage === "build" && adapter.engine) {
+        const meter = result.meter ?? []
+        const known = meter.filter(call => centsFromUsd(call.costUsd) !== null)
+        const charge = centsFromUsd(known.reduce((sum, call) => sum + (call.costUsd ?? 0), 0))
+        if (charge === null || !Number.isSafeInteger(charge)) return stop("invalid cost")
+        const unpriced = !meter.length || known.length !== meter.length
+        if (unpriced || result.cents !== charge || meter.some(c => c.status !== 200 || !c.model || c.model !== result.model)) {
+          // Retain known partial spend. Missing prices must not become a zero-cost success.
+          await addSpend(db, { ...run, spentCents: state.spent }, worker, charge)
+          await addEvent(db, run.id, unpriced ? "builder_unpriced" : "builder_invalid_meter",
+            { previous: state.previous, meter, knownCents: charge })
+          return stop(unpriced ? "unknown cost" : "invalid meter")
+        }
+      }
+      if (result.cents === null || !Number.isSafeInteger(result.cents) || result.cents < 0) return stop("invalid debit")
+      fields = { ...result, cents: result.cents }
     }
     const receipt = { ...fields, binding: scope.binding, previous: state.previous, id: state.previous,
       stage, worker: rule.worker, output: rule.output }

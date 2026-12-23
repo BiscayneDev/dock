@@ -220,8 +220,8 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   const runId = (data as Record<string, unknown>).id as string
   if (input.builderPilot) {
     const run = fromRow(data as Record<string, unknown>)
-    const { pin, scope } = pilotContext(supabase, run)
-    await addEvent(supabase, runId, "queued", { target: input.target, builderPin: pin, scope })
+    const { pin, scope, adapter } = pilotContext(supabase, run)
+    await addEvent(supabase, runId, "queued", { target: input.target, builderPin: pin, scope, engine: adapter.engine })
     return run
   }
   try {
