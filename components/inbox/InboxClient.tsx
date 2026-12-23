@@ -202,6 +202,7 @@ function BriefCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => 
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {item.status==="failed" && item.title.startsWith("Revise ") && <a className="dock-action" href={"/home?revision="+encodeURIComponent(id)}>Review retry options</a>}
         {actionable && (
           <>
             <button

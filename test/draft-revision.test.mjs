@@ -20,3 +20,9 @@ test("Optional guidance extends the task, even without a critique",()=>{
   assert.match(b.assignments[0].prompt,/Make it quiet/)
   assert.match(b.assignments[0].prompt,/Independently check/)
 })
+test("Revision prioritizes staging and preserves weekly review corrections",()=>{
+  const p=revisionBrief(draft,{p0:["Week calculation"],p1:[]},"Ask once per week",revisionReason(),"123").assignments[0].prompt
+  assert.match(p,/Stage by step 3/)
+  assert.match(p,/7 days/)
+  assert.match(p,/Week calculation/)
+})

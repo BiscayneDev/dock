@@ -131,6 +131,16 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
 
   const proposed = brief.state === "proposed"
   const isSwarm = brief.assignments.length >= 2
+  const retryRevision = home && brief.state==="failed" && brief.context.startsWith("Revision of ") && !brief.goal.startsWith("Retry ·") && !brief.progress?.decision
+  async function retry(){
+    setBusy(true)
+    try{
+      const res=await fetch("/api/briefs/"+briefId+"/retry",{method:"POST"})
+      if(!res.ok)throw Error()
+      const data=await res.json()
+      window.location.assign("/home?revision="+encodeURIComponent(data.id))
+    }catch{setError("Couldn’t prepare another pass. No work started.");setBusy(false)}
+  }
 
   return (
     <section
@@ -159,7 +169,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
 
       {home && !proposed && brief.state !== "cancelled" && (
         <div className="rounded-xl bg-[var(--dock-canvas)] p-4 text-[var(--dock-ink)]">
-          <p role="status" className="text-base font-medium">{crewUpdate(brief.state, brief.progress)}</p>
+          <p role="status" className="text-base font-medium">{retryRevision?"The crew stopped before saving a new draft. You can try again with the same feedback.":crewUpdate(brief.state, brief.progress)}</p>
           {brief.progress?.decision && <Link href={"/inbox?d="+brief.progress.decision} className="dock-action mt-3 inline-flex items-center gap-2 px-3 py-2 text-sm">Review in Inbox <ArrowRight size={15}/></Link>}
           {!!brief.progress?.steps.length && <details className="mt-2 text-xs">
             <summary className="cursor-pointer">Behind the scenes</summary>
@@ -193,7 +203,8 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
           {brief.outputSummary}
         </p>
       )}
-      {brief.state === "failed" && brief.error && (
+      {retryRevision && <button type="button" disabled={busy} className="dock-action" onClick={retry}>Review retry budget</button>}
+      {!retryRevision && brief.state === "failed" && brief.error && (
         <p className="text-[13px]" style={{ color: "var(--dock-danger)" }}>
           {brief.error}
         </p>
