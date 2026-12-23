@@ -75,6 +75,7 @@ import {
 } from "@/lib/run-economics"
 import {
   applyReverifiedCritique,
+  stagedReviewInput,
   formatCritiqueRevisionPrompt,
   shouldRunCrossModelCritique,
   unavailableCritique,
@@ -641,10 +642,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       stagedProposalCount += 1
       const prop = proposalParams.proposal as { kind?: string; title?: string; files?: Array<{ path: string; content: string; diffPreview?: string }> }
       if (prop.kind === "pr" && Array.isArray(prop.files)) {
-        stagedDiffs.push(
-          `PR: ${prop.title ?? ""}\n` +
-            prop.files.map((f) => f.diffPreview ?? `+++ b/${f.path}\n${f.content.slice(0, 12000)}`).join("\n\n"),
-        )
+        stagedDiffs.push(stagedReviewInput(prop.title ?? "", prop.files))
       }
       return staged
     },
@@ -1004,7 +1002,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       // Put the actual patch ahead of commentary so a long summary cannot
       // displace the code and regression test from the review window.
       const candidate = () => stagedDiffs.length
-        ? "STAGED CHANGES:\n" + stagedDiffs.join("\n\n") + "\n\nBuilder summary:\n" + finalOutput
+        ? "STAGED CHANGES:\n" + stagedDiffs.join("\n\n")
         : finalOutput
       critique = await executeCrossModelCriticPass({
         admin,
@@ -1023,7 +1021,8 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
 
       if (critique) {
         criticCostCents = Math.max(0, centsFromUsd(critique.costUsd) ?? 0)
-        if (critique.verdict === "revise" && critique.p0.length > 0) {
+        // A text-only revision cannot change files already staged for approval.
+        if (!stagedDiffs.length && critique.verdict === "revise" && critique.p0.length > 0) {
           const preRevisionTelemetry = collectRunTelemetry(allSteps, capture)
           const accruedPrimaryCents = centsFromUsd(preRevisionTelemetry?.costUsd) ?? estimate
           const spentBeforeRevision = run.spentCents + accruedPrimaryCents + criticCostCents

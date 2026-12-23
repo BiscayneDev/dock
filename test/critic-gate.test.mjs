@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
+  stagedReviewInput,
   buildCrossModelCriticPrompt,
   formatCritiqueProvenanceBadge,
   formatCritiqueRevisionPrompt,
@@ -300,4 +301,13 @@ test("empty answers change routes and only complete, independent reviews can pas
   }
   const blocker=await execute({...params,fetchImpl:async()=>reply("gpt-5",JSON.stringify({p0:["broken import"]}),"length")})
   assert.equal(blocker.verdict,"revise")
+})
+
+test("review includes staged implementation and runner constraints within the context budget", () => {
+  const file = {path:"src/name.ts", content:"export const normalize = s => s.trim()", diffPreview:"+s.trim()"}
+  const deliverable = stagedReviewInput("Fix", [file])
+  const {system,prompt} = buildCrossModelCriticPrompt({goal:"Fix", deliverable, mode:"build", authorModel:"gpt-4.1", authorFamily:"openai"})
+  assert.ok(prompt.includes(file.content))
+  assert.match(system, /Node 26 native TypeScript/)
+  assert.equal(stagedReviewInput("Fix", [{...file,content:"x".repeat(18000)}]), "PR: Fix\n+s.trim()")
 })
