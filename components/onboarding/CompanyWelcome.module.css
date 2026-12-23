@@ -1,0 +1,119 @@
+.stage {
+  --accent: #ffd19e;
+  color: #fcf9f3;
+  background: #07141e;
+  isolation: isolate;
+  position: relative;
+  min-height: 100svh;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  padding: max(48px, env(safe-area-inset-top)) 4vw max(4.8svh, env(safe-area-inset-bottom)) 8vw;
+  gap: 16px;
+  font: 14px/1.45 var(--font-geist-sans), sans-serif;
+}
+
+.stage[data-night="true"] { --accent: #b9e0ff; }
+.scenery, .scenery::before, .scenery::after {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.scenery {
+  z-index: -1;
+  background: center 62% / cover url("/desktop/passage.png");
+}
+.scenery::before {
+  content: "";
+  background: center 62% / cover url("/desktop/beacon.png");
+  opacity: 0;
+  transition: opacity .8s;
+}
+.stage[data-night="true"] .scenery::before { opacity: 1; }
+.scenery::after {
+  content: "";
+  background: linear-gradient(90deg, #020c17ad, transparent 65%), linear-gradient(0deg, #000a15a6, transparent 21%);
+}
+.stage[data-guide="true"] .scenery::after {
+  background: linear-gradient(90deg, #050f1afc, #050f1ad6 39%, transparent 80%);
+}
+
+.content { align-self: center; max-width: 440px; animation: arrive .5s ease-out; }
+.brand, .stage button, .actions, .switcher, .switcher span { display: flex; align-items: center; }
+.brand { gap: 10px; font-size: 24px; font-weight: 570; letter-spacing: -.05em; }
+.content h1 {
+  font: 400 clamp(78px, min(8.3vw, 12.5svh), 126px)/.96 "Iowan Old Style", Georgia, serif;
+  margin: 4.8svh 0 3.2svh;
+  letter-spacing: -.045em;
+  outline: none;
+}
+.content em { color: var(--accent); }
+.content p { color: #d3dce3; line-height: 1.55; letter-spacing: -.012em; }
+.intro { max-width: 365px; font-size: clamp(16px, 1.5vw, 20px); }
+.actions { margin-top: 4.6svh; gap: 15px; flex-wrap: wrap; }
+.stage button {
+  justify-content: center;
+  cursor: pointer;
+  min-height: 42px;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  font-weight: 500;
+  transition: transform .18s, background .18s;
+}
+.stage button:hover { background: #ffffff14; }
+.stage button:active { transform: scale(.98); }
+.stage button:disabled { cursor: wait; opacity: .6; }
+.stage :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.stage .primary {
+  background: #fff8ec;
+  color: #12202b;
+  font-weight: 600;
+  padding: 13px 21px;
+  gap: 22px;
+  border-radius: 12px;
+  box-shadow: inset 0 1px 1px #fff, 0 3px 12px #0002;
+}
+.stage .primary:hover { background: white; transform: translateY(-1px); }
+
+.stage .back { margin-left: -11px; color: #d3dce3; }
+.content form h1 { font-size: clamp(40px, 4.2vw, 61px); margin: 16px 0 25px; line-height: 1.07; }
+.guide { counter-reset: guide; margin: 0 0 24px; display: grid; gap: 16px; }
+.guide li { padding-left: 40px; position: relative; counter-increment: guide; }
+.guide li::before {
+  content: counter(guide, decimal-leading-zero);
+  position: absolute;
+  top: 4px;
+  left: 0;
+  font: 12px var(--font-geist-mono), monospace;
+  color: var(--accent);
+}
+.guide strong { font-size: 16px; font-weight: 550; }
+.guide p { margin-top: 2px; }
+.field { display: grid; gap: 8px; font-size: 13px; font-weight: 500; margin-bottom: 18px; }
+.field input { padding: 12px; font-size: 16px; border-radius: 11px; border: 1px solid #ffffff40; background: #ffffff0a; }
+.content .error { margin-top: 12px; color: #ffd2c8; }
+.footer { justify-self: end; }
+.switcher {
+  font-size: 12px;
+  background: #07142180;
+  backdrop-filter: blur(18px);
+  border: 1px solid #ffffff26;
+  border-radius: 99px;
+  padding: 2px;
+}
+.switcher span { gap: 8px; justify-content: center; min-width: 116px; }
+.switcher button { padding: 8px; min-height: 32px; border-radius: 100%; }
+@keyframes arrive { from { opacity: 0; transform: translateY(12px); } }
+@media (max-width: 780px) {
+  .stage { padding: max(24px, env(safe-area-inset-top)) 6vw max(20px, env(safe-area-inset-bottom)); }
+  .scenery, .scenery::before { background-position: 78% 62%; }
+  .scenery::after { background: linear-gradient(105deg, #020c17e6, #020c1744), linear-gradient(0deg, #000a1577, transparent); }
+  .stage[data-guide="true"] .scenery::after { background: #05111fce; }
+  .content h1 { font-size: clamp(50px, 17vw, 80px); }
+  .actions { gap: 6px; }
+  .switcher button { min-height: 44px; min-width: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .content { animation: none; }
+  .stage button, .scenery::before { transition: none; }
+}

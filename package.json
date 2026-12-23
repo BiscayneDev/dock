@@ -8,6 +8,8 @@
     "shipyard": "bin/shipyard.js"
   },
   "scripts": {
+    "desktop:build": "bash desktop/build.sh build/Dock.app",
+    "desktop:test": "node --test test/desktop-crew.test.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

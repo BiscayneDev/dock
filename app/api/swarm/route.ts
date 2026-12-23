@@ -465,7 +465,13 @@ export async function GET(request: Request) {
     const parsedProject = parseProjectId(rawProjectId, state)
     if ("error" in parsedProject) return parsedProject.error
 
-    const briefs = await listBriefsForWorkspace(supabase, workspaceId, {
+    const requested = new URL(request.url).searchParams.get("review")
+    if (requested && !isUuid(requested)) return NextResponse.json({ error: "Invalid review" }, { status: 400 })
+    const review = requested ? await getBrief(supabase, requested) : null
+    if (requested && (!review || review.workspaceId !== workspaceId || review.ownerId !== ctx.userId)) {
+      return NextResponse.json({ error: "Review not found" }, { status: 404 })
+    }
+    const briefs = review ? [review] : await listBriefsForWorkspace(supabase, workspaceId, {
       projectId: parsedProject.projectId,
       limit: 15,
     })

@@ -11,6 +11,7 @@ import {
   type LaunchArrival,
   type WorkspaceReadinessSummary,
 } from "@/components/onboarding/LaunchCard"
+import { WeeklyReview } from "@/components/work/WeeklyReview"
 import { SwarmPanel } from "@/components/work/SwarmPanel"
 import { VenturePnlStrip, type VenturePnlSummaryPayload } from "@/components/work/VenturePnlStrip"
 import { VentureSwitcher } from "@/components/work/VentureSwitcher"
@@ -143,27 +144,22 @@ function WorkInner() {
     }, 60)
   }, [activeTab, setTab])
 
-  const fetchVentures = useCallback(async (requestedId: string | null) => {
-    try {
-      const qs =
-        requestedId === "__all__"
-          ? ""
-          : requestedId
-            ? `?venture=${encodeURIComponent(requestedId)}`
-            : ""
-      const res = await fetch(`/api/ventures${qs}`, { cache: "no-store" })
-      if (!res.ok) return
-      const data = (await res.json()) as {
-        ventures?: VentureListItem[]
-        activeVenture?: HydratedVenturePlaybook | null
-      }
-      setVentures(Array.isArray(data.ventures) ? data.ventures : [])
-      setActiveVenture(requestedId === "__all__" ? null : (data.activeVenture ?? null))
-    } catch {
-      // Non-fatal: keep existing state.
-    } finally {
-      setVenturesLoading(false)
-    }
+  const fetchVentures = useCallback((requestedId: string | null, signal?: AbortSignal) => {
+    const qs = requestedId && requestedId !== "__all__"
+      ? `?venture=${encodeURIComponent(requestedId)}`
+      : ""
+    return fetch(`/api/ventures${qs}`, { cache: "no-store", signal })
+      .then(async response => {
+        if (!response.ok) return
+        const data = (await response.json()) as {
+          ventures?: VentureListItem[]
+          activeVenture?: HydratedVenturePlaybook | null
+        }
+        if (signal?.aborted) return
+        setVentures(Array.isArray(data.ventures) ? data.ventures : [])
+        setActiveVenture(requestedId === "__all__" ? null : (data.activeVenture ?? null))
+      })
+      .catch(() => { /* Keep the current projects when offline. */ })
   }, [])
 
   const selectVenture = useCallback(
@@ -350,7 +346,11 @@ function WorkInner() {
       ventureParam === "all"
         ? "__all__"
         : ventureParam ?? arrival?.projectId ?? null
-    void fetchVentures(targetId)
+    const request = new AbortController()
+    void fetchVentures(targetId, request.signal).finally(() => {
+      if (!request.signal.aborted) setVenturesLoading(false)
+    })
+    return () => request.abort()
   }, [ventureParam, arrival?.projectId, fetchVentures])
 
   useEffect(() => {
@@ -681,6 +681,38 @@ function WorkInner() {
       {/* Tab 3: Projects */}
       {activeTab === "projects" && (
         <section aria-label="Projects and CI health" className="mt-6">
+          <WeeklyReview key={searchParams.get("review") ?? "new"} id={searchParams.get("review")} />
+          <div className="mb-6">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-[16px] font-medium">Your Dock projects</h2>
+              <Link href="/work?venture=all" className="text-[13px] underline underline-offset-4">
+                Open workspace briefs
+              </Link>
+            </div>
+            {venturesLoading ? (
+              <p role="status" className="text-[13px] text-zinc-400">Finding your projects…</p>
+            ) : ventures.length ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {ventures.map(project => (
+                  <Link
+                    href={`/work?venture=${encodeURIComponent(project.projectId)}`}
+                    key={project.projectId}
+                    className="min-w-0 rounded-xl border border-white/10 p-4 hover:bg-white/5"
+                  >
+                    <div className="truncate font-medium">{project.name}</div>
+                    <p className="mt-1 line-clamp-2 text-[13px] text-zinc-400">{project.goal}</p>
+                    <div className="mt-3 text-[12px] text-zinc-300">Open project and review briefs →</div>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[14px] text-zinc-400">
+                Start with a decision about work already in progress.{" "}
+                <Link className="underline underline-offset-4" href="/work?venture=all">Write a first brief</Link>
+              </p>
+            )}
+          </div>
+          <h2 className="mb-3 text-[16px] font-medium">Connected repositories</h2>
           {loading ? (
             <div
               className="rounded-[10px] border p-6 text-[13.5px]"
@@ -704,7 +736,7 @@ function WorkInner() {
                 No connected repositories yet
               </p>
               <p className="mt-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
-                Connect GitHub in Settings or launch a venture linked to a repository to inspect CI status, open pull requests, and remediation war rooms here.
+                Connect GitHub in <Link href="/settings" className="underline">Settings</Link> to see build status and open pull requests here.
               </p>
             </div>
           ) : (

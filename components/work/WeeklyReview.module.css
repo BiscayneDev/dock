@@ -1,0 +1,167 @@
+.panel {
+  background:
+    linear-gradient(180deg, transparent 0, #10171f 175px),
+    linear-gradient(90deg, #0b131dec, transparent),
+    center 61% / cover url("/desktop/passage.png") no-repeat;
+  background-size:
+    100% 100%,
+    100% 175px,
+    100% auto;
+  background-position:
+    0 0,
+    0 0,
+    center -120px;
+  background-repeat: no-repeat;
+  color: #faf7ee;
+  padding: clamp(18px, 3vw, 32px);
+  border-radius: 18px;
+  border: 1px solid #ffffff21;
+  margin-bottom: 30px;
+  overflow-wrap: anywhere;
+}
+.panel header,
+.panel footer,
+.panel button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.panel h2,
+.panel h3 {
+  font:
+    400 42px/1.15 "Iowan Old Style",
+    Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  margin: 6px 0 14px;
+}
+.panel h3 {
+  font-size: 26px;
+  margin-top: 20px;
+}
+.panel small {
+  color: #ffdbaf;
+  font:
+    11px var(--font-geist-mono),
+    monospace;
+  letter-spacing: 0.06em;
+}
+.panel p {
+  color: #cdd7df;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 8px 0;
+  max-width: 620px;
+  white-space: pre-line;
+}
+.panel header + p {
+  max-width: min(480px, 85%);
+  color: white;
+  text-shadow: 0 1px 6px #000;
+}
+.panel button,
+.panel input {
+  border: 1px solid #ffffff26;
+  background: #0b131e99;
+  color: inherit;
+  padding: 10px 13px;
+  font-size: 13px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: left;
+}
+.panel input {
+  width: 100%;
+  margin: 15px 0 10px;
+  cursor: text;
+}
+.grid,
+.snapshot,
+.team {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.grid {
+  max-height: 250px;
+  overflow: auto;
+  padding: 3px;
+}
+.grid button span span {
+  display: block;
+  color: #acbaca;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.panel button[aria-pressed="true"],
+.panel button:hover {
+  background: #ffffff14;
+  border-color: #ffd6a1;
+}
+.panel button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.panel button.primary {
+  background: #fff8ea;
+  color: #131a22;
+  font-weight: 600;
+  padding: 12px 16px;
+}
+.panel footer {
+  margin-top: 22px;
+  font-size: 12px;
+  color: #bac5cc;
+  flex-wrap: wrap;
+}
+.panel strong {
+  font-weight: 550;
+  color: #fff;
+}
+.snapshot {
+  padding-top: 18px;
+  font-size: 14px;
+}
+.snapshot div {
+  background: #101924de;
+  padding: 12px;
+  border-radius: 10px;
+}
+.snapshot p,
+.team p {
+  font-size: 13px;
+}
+.team {
+  margin-top: 14px;
+  font-size: 13px;
+  align-items: start;
+}
+.team summary {
+  cursor: pointer;
+  padding: 9px 0;
+  border-top: 1px solid #ffffff21;
+}
+.panel p.error {
+  color: #ffc4af;
+}
+@media (max-width: 640px) {
+  .grid,
+  .snapshot,
+  .team {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel h2 {
+    font-size: 35px;
+  }
+  .panel {
+    background-size:
+      100% 100%,
+      100% 175px,
+      auto 300px;
+    background-position:
+      0 0,
+      0 0,
+      center top;
+  }
+}

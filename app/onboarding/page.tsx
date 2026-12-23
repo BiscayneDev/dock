@@ -6,6 +6,7 @@ import { Brief, type BriefEntry } from "@/components/onboarding/Brief"
 import { writeLaunchArrival } from "@/components/onboarding/LaunchCard"
 import { VentureIntakeChat } from "@/components/onboarding/VentureIntakeChat"
 import { VentureLaunchStudio } from "@/components/onboarding/VentureLaunchStudio"
+import { CompanyWelcome } from "@/components/onboarding/CompanyWelcome"
 import { WaveBackground } from "@/components/onboarding/WaveBackground"
 import {
   DEFAULT_CHIEF_NAME,
@@ -23,7 +24,7 @@ import {
   type StepKey,
 } from "@/lib/onboarding-spec"
 
-// Onboarding: ten questions plus a review screen. Each answer saves when the user moves forward.
+// Optional guided setup: ten questions plus a review screen. Each answer saves when the user moves forward.
 // Skip stores null with skipped=true (the agent decides later). The Chief of Staff name is only
 // saved on Confirm, and only after a uniqueness check.
 //
@@ -164,7 +165,9 @@ export default function OnboardingPage() {
 
 function OnboardingFlow() {
   const router = useRouter()
-  const venture = useSearchParams().get("mode") === "venture"
+  const mode = useSearchParams().get("mode")
+  const venture = mode === "venture"
+  const welcome = !venture && mode !== "guided"
   const order: StepKey[] = venture ? STEP_ORDER.filter((k) => k !== "chief") : STEP_ORDER
 
   const [loaded, setLoaded] = useState(false)
@@ -201,6 +204,7 @@ function OnboardingFlow() {
           router.replace(signIn)
           return null
         }
+        if (!r.ok) throw new Error("Workspace unavailable")
         return (await r.json()) as ServerState
       })
       .then((s) => {
@@ -225,14 +229,14 @@ function OnboardingFlow() {
           return
         }
         if (s.chief) {
-          router.replace("/work")
+          router.replace("/work?tab=projects")
           return
         }
         setWorkspaceId(s.workspaceId ?? null)
         setDraft(hydrate(s))
         setLoaded(true)
       })
-      .catch(() => setError("Could not load your workspace. Refresh to try again."))
+      .catch(() => { if (!cancelled) setError("Could not load your workspace. Refresh to try again.") })
     return () => {
       cancelled = true
     }
@@ -268,6 +272,19 @@ function OnboardingFlow() {
     const data = (await res.json().catch(() => ({}))) as { error?: string }
     if (!res.ok) throw new Error(data.error ?? "Something went wrong. Try again.")
     return data
+  }
+
+  async function openProjects() {
+    if (busy || !loaded) return
+    setBusy(true)
+    setError(null)
+    try {
+      await post({ action: "chief", name: chiefName.trim() })
+      router.replace("/work?tab=projects")
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not create your Chief. Try again.")
+      setBusy(false)
+    }
   }
 
   // First-run review shows what is saved on the server, not what is typed locally.
@@ -564,7 +581,7 @@ function OnboardingFlow() {
   }, [key, loaded, launched])
 
   useEffect(() => {
-    if (!loaded || launched) return
+    if (!loaded || launched || welcome || venture) return
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.repeat) return
       const target = event.target instanceof HTMLElement ? event.target : null
@@ -594,6 +611,20 @@ function OnboardingFlow() {
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   })
+
+  if (welcome) {
+    return (
+      <CompanyWelcome
+        loaded={loaded}
+        busy={busy}
+        error={error}
+        chiefName={chiefName}
+        onNameChange={(name) => { setChiefName(name); setError(null) }}
+        onStart={openProjects}
+        onGuided={() => { setError(null); router.push("/onboarding?mode=guided") }}
+      />
+    )
+  }
 
   if (!loaded) return <main className="ob-root"><div className="ob-left"><p className="ob-content" role="status">{error ?? "Loading…"}</p></div></main>
 
