@@ -10,6 +10,7 @@ type StageOutput = Pick<Receipt, "evidence" | "model" | "checks" | "critique"> &
   meter?: { model: string | null; costUsd: number | null; status: number | null }[]
 }
 type Adapter = {
+  transactions?: SupabaseClient
   engine?: "nanocode-ts/405c3b6"
   owner: string
   workspace: string
@@ -36,5 +37,15 @@ export function pilotContext(db: SupabaseClient, run: Pick<TaskRun, "id" | "owne
     throw Error("Invalid or disabled Builder pilot")
   const scope = bind({ owner: run.ownerId, workspace: run.workspaceId, run: run.id,
     initialCommit: adapter.snapshot, capabilities: adapter.capabilities, budgetCents: run.budgetCents })
-  return { adapter, scope, pin: artifactHash({ scope, payload: run.payload, engine: adapter.engine }) }
+  return { adapter, scope, pin: artifactHash({ scope, payload: run.payload, engine: adapter.engine, rpc: adapter.transactions ? 1 : undefined }) }
+}
+
+export async function writePilot(context: ReturnType<typeof pilotContext>, op: string, body: Record<string, unknown>) {
+  const { scope, pin, adapter } = context
+  if (!adapter.transactions) throw Error("Missing transaction client")
+  const { data, error } = await adapter.transactions.rpc("builder_write_v1", {
+    p_run: scope.run, p_owner: scope.owner, p_workspace: scope.workspace, p_pin: pin, p_op: op, p_body: body,
+  })
+  if (error || !data) throw Error("Builder transaction refused: " + op)
+  return data
 }

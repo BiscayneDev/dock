@@ -7,7 +7,8 @@ process.env.DOCK_BUILDER_REPLAY = "1"
 const bundle = await build({
   stdin: { resolveDir: new URL("../", import.meta.url).pathname, contents: `
     export { enqueueRun, decideApproval } from "./lib/queue"
-    export { executeQueuedRunById } from "./lib/worker"
+    export { executeQueuedRunById, runTick } from "./lib/worker"
+    export { reconcilePilot } from "./lib/factory/worker"
     export { registerPilot } from "./lib/factory/pilot"
     export { PATCH } from "./app/api/decisions/[id]/route"
     export { setContext } from "@/lib/assistant-store"

@@ -51,7 +51,7 @@ export async function cluster(root, t) {
     grant select on all tables in schema public to authenticated;
     grant insert on task_run_events to authenticated;
   `)
-  return { db, connect }
+  return { db, connect, port, restart() { run("pg_ctl", ["-l", join(root, "server.log"), "-m", "fast", "-w", "restart"]) } }
 }
 
 function column(key) {

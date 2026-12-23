@@ -1,4 +1,4 @@
-import { pilotContext } from "./factory/pilot"
+import { pilotContext, writePilot } from "./factory/pilot"
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import {
   EVENT,
@@ -136,6 +136,8 @@ export interface EnqueueInput {
   /** Server-generated idempotency key for a single tracker check. */
   trackerRunId?: string
   builderPilot?: boolean
+  /** Trusted stable UUID reused after an ambiguous enrollment result. */
+  builderRunId?: string
   workspaceId: string
   ownerId: string
   projectId: string | null
@@ -193,8 +195,16 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   }
   if (input.builderPilot) {
     payload.builderPilot = true
-    pilotContext(supabase, { id: "preflight", ownerId: input.ownerId, workspaceId: input.workspaceId,
+    const context = pilotContext(supabase, { id: input.builderRunId ?? "preflight", ownerId: input.ownerId, workspaceId: input.workspaceId,
       actorKind, actingAs, agentKey: input.agentKey, target: input.target, payload, budgetCents: input.budgetCents })
+    if (context.adapter.transactions) {
+      if (!input.builderRunId || input.trackerRunId || input.projectId || input.agentId || input.model || actorRef)
+        throw Error("Invalid transactional Builder input")
+      return fromRow(await writePilot(context, "enroll", {
+        scope: context.scope, engine: context.adapter.engine, prompt: input.prompt,
+      }))
+    }
+    if (input.builderRunId) throw Error("Builder transaction client required")
   }
   const { data, error } = await supabase
     .from("task_runs")
@@ -398,7 +408,7 @@ export async function decideApproval(
   const actionId = plan.actionId
   if (Object.hasOwn(run.payload, "builderPilot") || events.some(e => e.kind === "queued" && e.data.builderPin)) {
     if (!userId || !pilotAction || pilotAction !== actionId) return { ok: false, reason: "bound_decision_required" }
-    pilotContext(supabase, run)
+    if (pilotContext(supabase, run).adapter.transactions) return { ok: false, reason: "bound_decision_required" }
   } else if (pilotAction) return { ok: false, reason: "changed" }
 
   const now = new Date().toISOString()
