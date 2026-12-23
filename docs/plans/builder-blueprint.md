@@ -188,6 +188,84 @@ The Projects and CLI benchmark still report Nanocode missing in their normal run
 harness demonstrates execution and replay mechanics only. Both agent replies and prices are simulated,
 so no model leaderboard, quality gain, measured bill or live availability follows from this test.
 
+### Follow-up · Atomic queue and Inbox writes over PostgREST
+
+Base [#46](https://github.com/BiscayneDev/dock/pull/46) at `39d93f69404e24503a400bc13858b07d94c20a29`.
+This separate local change is disabled and outside the automatic migration directory.
+
+- [x] `lib/factory/pilot.ts` still requires test mode, explicit replay opt-in and registration
+  against the exact client. For the RPC path inject a server-only transaction client, pinned engine
+  and server-generated stable `builderRunId`. Reuse that UUID if enrollment times out. The pin includes
+  the protocol version. Never expose the transaction client or accept a pin from a browser.
+- [x] `db/pilots/builder-v1.sql` adds one nullable run column and two invoker-rights functions.
+  Only service_role gets execute access among API roles. Check current owner membership under a
+  shared row lock. Restrictive policies narrow 0022 member writes on pilot runs, Inbox cards and
+  verdicts. Ordinary member runs remain editable. Members retain workspace read visibility.
+- [x] `builder_write_v1` inserts the run and queued evidence together. For each new transition
+  lock the run and compare owner, workspace, pin, worker, lease expiry, attempt, predecessor and spend.
+  Append the receipt, advance the cursor and charge once. Exact repeats only return a replay marker.
+  On unknown pricing, fail with a meter event and retain known costs. Park the request and card
+  together. Dock still validates the recipe, evidence, digest and price before writing. SQL trusts
+  that server boundary. It cannot authenticate model output or deduplicate a provider call.
+- [x] Inbox PATCH checks the session, critic and current artifact before `builder_vote_v1` writes
+  the claim, verdict, grant or rejection and run status together. For an interrupted parked claim,
+  call internal `reconcilePilot(service, runId, decisionId)` with the registered client.
+  This replays the pinned history, checks the artifact and requires exactly one matching durable
+  owner verdict decided before expiry. No verdict, conflict or changed authority leaves the run
+  parked for owner investigation. Never synthesize a verdict. Repeated recovery cannot grant twice.
+- [x] `lib/factory/worker.ts` returns `pilot_interrupted` on an ambiguous transaction.
+  Existing queue lease recovery and attempt limits apply. Two owner gates consume two resumes,
+  so the default three claims leave no spare claim for a full successful run after a lost lease.
+  Recovery can end in a bounded failure. No lock spans model execution.
+
+#### Reproduce on disposable Linux x64
+
+Use the Node 26 and adapter setup above. Fetch the pinned PostgREST binary outside the checkout
+or point POSTGREST_BIN to an already verified copy. Run as a non-root user.
+
+```sh
+tools_dir="$(mktemp -d)"
+curl -fsSL https://github.com/PostgREST/postgrest/releases/download/v16.8/postgrest-v16.8-linux-static-x86-64.tar.xz -o "$tools_dir/pgr.tar.xz"
+echo "b71a3d14938c9539d04080d14ecfb21bf2ee010feb8f20261abd38eabcaf2fac  $tools_dir/pgr.tar.xz" | sha256sum -c - &&
+  tar -xf "$tools_dir/pgr.tar.xz" -C "$tools_dir"
+export POSTGREST_BIN="$tools_dir/postgrest"
+node --test scripts/builder-adapter/rpc.test.mjs
+```
+
+The test starts PostgreSQL 17.12 and PostgREST 16.8 on loopback and signs temporary synthetic
+JWTs. It applies 0005, 0012, 0015, relevant 0022 membership policies and the 0032 PayBox origin
+trigger against minimal identity tables. Each Supabase JS request has its own HTTP transaction.
+The session provider, model, reviewer, prices and connector hooks are fixtures. The separate
+adapter suite exercises the actual WASM SDK with a fake host.
+
+**Results.** Nine RPC checks passed including the parent workflow. Two service clients produced
+one vote and one debit. Trigger faults rolled back enrollment, card creation, receipt and spend,
+claim, verdict, grant and requeue. The periodic worker reclaimed a lease without repeating two steps.
+Restarting PostgreSQL preserved the verdict and allowed one grant. Wrong tenant, revoked owner,
+member mutation, stale artifact, expired lease or decision, over-budget spend and conflicting replay
+were refused. An unknown price stopped the run with two simulated cents retained. The synthetic
+happy path completed at four simulated cents with one revision and two gates.
+
+The broader Node 26 run passed 220 tests with no skips. It included both adapter suites, Inbox,
+Builder replay, Beacon, critic, approvals, queue, resume, economics, Pinpoint, Studio, connectors,
+worker tools and Chromium tracker regressions. TypeScript and targeted ESLint passed. A mock
+server render of Work → Projects hid replay with the flag off and showed the fixtures with it on.
+
+#### Gate and rollback
+
+- [ ] Before any hosted rollout, validate the full migration chain, auth gateway, role grants,
+  owner transfers, service key isolation, queue retry capacity and capability revocation on isolated
+  Supabase. Prove end-to-end SDK plus RPC recovery with provider idempotency and usage reconciliation
+  across process loss. Obtain independent approval for real inference, permissions and spend.
+  Local PostgREST coverage does not establish hosted Supabase parity. No production enrollment.
+- [x] For disposable rollback stop enrollment, drain or explicitly cancel active pilot jobs,
+  archive the fence and ledger, then stop the test workers. Run
+  `psql "$DISPOSABLE_DB_URL" -X -v ON_ERROR_STOP=1 -f db/pilots/builder-v1-down.sql`
+  only against that isolated fixture. The transaction refuses active runs. It removes the two RPCs,
+  seven restrictive policies and fence column and reloads the schema cache. Existing events,
+  decisions and verdicts remain under the original policies. Remove registration and return the
+  application to the base above. The test also destroys its temporary cluster.
+
 ## 2 · Comparable replay
 
 - [x] After phase 1 replay passes, run `lib/factory/benchmark.ts` against two fictional portfolios.

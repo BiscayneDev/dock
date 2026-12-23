@@ -1,10 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { addEvent, addSpend, complete, decideApproval, heartbeat, listEvents, parkForApproval, type TaskRun } from "../queue"
+import { addEvent, addSpend, complete, decideApproval, getRun, heartbeat, listEvents, parkForApproval, type TaskRun } from "../queue"
 import { artifactHash, DECISION_DEFAULT_TTL_MS, type DecisionRecord } from "../decisions"
-import { insertDecision, insertVerdict } from "../../app/api/decisions/store"
+import { getDecision, insertDecision, insertVerdict } from "../../app/api/decisions/store"
 import { canSpend, centsFromUsd, EVENT } from "../task-runs"
 import { definition, replay, type Receipt } from "./blueprint"
-import { pilotContext } from "./pilot"
+import { pilotContext, writePilot } from "./pilot"
 
 async function readPilot(db: SupabaseClient, run: TaskRun) {
   const context = pilotContext(db, run)
@@ -30,19 +30,38 @@ function card(state: ReturnType<typeof replay>) {
 
 const ref = (run: TaskRun, action: string) => "builder-pilot:" + run.id + ":" + action
 
+// Internal recovery only. Recheck the original artifact and the durable owner verdict.
+// No client-provided actor or outcome, no fallback to a non-atomic grant.
+export async function reconcilePilot(db: SupabaseClient, runId: string, decisionId: string) {
+  const run = await getRun(db, runId)
+  const decision = await getDecision(db, decisionId)
+  if (!run || !decision || !pilotContext(db, run).adapter.transactions) return false
+  return decidePilot(db, run, decision, run.ownerId, run.workspaceId, decision.artifactHash,
+    decision.status, null, true)
+}
+
 // Called after the standard Inbox producer, critic, expiry and current artifact checks.
 export async function decidePilot(db: SupabaseClient, run: TaskRun, decision: DecisionRecord,
-  actor: string, workspace: string, hash: string | null, status: string, reason: string | null) {
+  actor: string, workspace: string, hash: string | null, status: string, reason: string | null, reconcile = false) {
   if (run.status !== "awaiting_approval" || actor !== run.ownerId || workspace !== run.workspaceId ||
       decision.ownerId !== actor || decision.workspaceId !== workspace || decision.requestedByRun !== run.id ||
       decision.kind !== "approval" || !hash || hash !== decision.artifactHash ||
       (status !== "approved" && status !== "changes_requested")) return false
-  const { state, events } = await readPilot(db, run)
+  const { state, events, adapter, pin } = await readPilot(db, run)
   const action = card(state)
   if (state.status !== "waiting" || decision.artifactRef !== ref(run, action.actionId) ||
       artifactHash(action) !== hash ||
       artifactHash(events.filter(e => e.kind === EVENT.approvalRequested).at(-1)?.data) !== hash) return false
 
+  if (adapter.transactions) {
+    const { data, error } = await adapter.transactions.rpc("builder_vote_v1", {
+      p_run: run.id, p_workspace: workspace, p_owner: actor, p_pin: pin, p_decision: decision.id,
+      p_hash: hash, p_status: status, p_reason: reason, p_reconcile: reconcile,
+    })
+    return !error && data === true
+  }
+
+  if (reconcile) return false
   // Claim once before writing the ledger. A partial failure leaves the run parked.
   const now = new Date().toISOString()
   const { data, error } = await db.from("decisions").update({ status, decided_by: actor, decided_at: now, updated_at: now })
@@ -57,18 +76,42 @@ export async function decidePilot(db: SupabaseClient, run: TaskRun, decision: De
 }
 
 export async function processPilot(db: SupabaseClient, run: TaskRun, worker: string) {
-  const { scope, adapter, receipts, events } = await readPilot(db, run)
+  const { adapter } = pilotContext(db, run)
+  try {
+    return await advance(db, run, worker, await readPilot(db, run))
+  } catch (error) {
+    // Never issue an unguarded terminal write on an ambiguous RPC result.
+    // The queue recovers the lease, then replays only committed steps.
+    if (adapter.transactions) return "pilot_interrupted"
+    throw error
+  }
+}
+
+async function advance(db: SupabaseClient, run: TaskRun, worker: string,
+  context: Awaited<ReturnType<typeof readPilot>>) {
+  const { scope, adapter, receipts, events } = context
+  const atomic = adapter.transactions
+  const commit = (op: string, body: Record<string, unknown>) => {
+    const state = replay(scope, receipts)
+    return writePilot(context, op, { ...body, worker, attempt: run.attempts, previous: state.previous, spent: state.spent })
+  }
   const recipe = definition()
   const stop = async (error: string) => {
-    await complete(db, run.id, worker, { status: "failed", error })
+    if (atomic) await commit("finish", { status: "failed", error })
+    else await complete(db, run.id, worker, { status: "failed", error })
     return "failed:" + error
   }
   if (run.attempts > run.maxAttempts) return stop("attempt limit")
   for (;;) {
-    if (!(await heartbeat(db, run.id, worker))) return "lease_lost"
+    if (atomic) await commit("renew", {})
+    else if (!(await heartbeat(db, run.id, worker))) return "lease_lost"
     const state = replay(scope, receipts)
     if (state.status === "blocked") return stop(state.reason)
     if (state.stage === "staged") {
+      if (atomic) {
+        await commit("finish", { status: "succeeded" })
+        return "succeeded"
+      }
       return await complete(db, run.id, worker, { status: "succeeded", output: "Synthetic local preview" })
         ? "succeeded" : "lease_lost"
     }
@@ -89,13 +132,18 @@ export async function processPilot(db: SupabaseClient, run: TaskRun, worker: str
         return stop("changed artifact")
       if (!grants.length) {
         if (existing && (existing.status !== "pending" || existing.artifact_hash !== hash)) return stop("changed decision")
+        const options = [{ id: "approve", label: "Approve", description: "Continue offline" },
+          { id: "request_changes", label: "Request changes", description: "Stop this run" }]
+        const expires = new Date(Date.now() + DECISION_DEFAULT_TTL_MS).toISOString()
+        if (atomic) {
+          await commit("park", { action, hash, options, expires })
+          return "awaiting_approval"
+        }
         if (!requests.length) await addEvent(db, run.id, EVENT.approvalRequested, action)
         if (!existing) await insertDecision(db, { workspaceId: scope.workspace, ownerId: scope.owner, kind: "approval",
           title: stage === "consent" ? "Approve Builder spec" : "Approve local preview", summary: action.description,
           artifactRef, artifactHash: hash, requestedByRun: run.id, producerId: null, reason: null,
-          options: [{ id: "approve", label: "Approve", description: "Continue offline" },
-            { id: "request_changes", label: "Request changes", description: "Stop this run" }],
-          expiresAt: new Date(Date.now() + DECISION_DEFAULT_TTL_MS).toISOString() })
+          options, expiresAt: expires })
         return await parkForApproval(db, run.id, worker) ? "awaiting_approval" : "lease_lost"
       }
       if (grants.length !== 1 || requests.length !== 1 || existing?.status !== "approved" ||
@@ -119,6 +167,10 @@ export async function processPilot(db: SupabaseClient, run: TaskRun, worker: str
         const unpriced = !meter.length || known.length !== meter.length
         if (unpriced || result.cents !== charge || meter.some(c => c.status !== 200 || !c.model || c.model !== result.model)) {
           // Retain known partial spend. Missing prices must not become a zero-cost success.
+          if (atomic) {
+            await commit("failure", { kind: unpriced ? "builder_unpriced" : "builder_invalid_meter", known: charge, meter })
+            return unpriced ? "failed:unknown cost" : "failed:invalid meter"
+          }
           await addSpend(db, { ...run, spentCents: state.spent }, worker, charge)
           await addEvent(db, run.id, unpriced ? "builder_unpriced" : "builder_invalid_meter",
             { previous: state.previous, meter, knownCents: charge })
@@ -131,8 +183,16 @@ export async function processPilot(db: SupabaseClient, run: TaskRun, worker: str
     const receipt = { ...fields, binding: scope.binding, previous: state.previous, id: state.previous,
       stage, worker: rule.worker, output: rule.output }
     const next = replay(scope, [...receipts, receipt])
-    await addSpend(db, { ...run, spentCents: state.spent }, worker, receipt.cents)
-    await addEvent(db, run.id, "builder_step", receipt)
+    if (atomic) {
+      if (next.history.length === state.history.length || next.status === "blocked") {
+        await commit("failure", { kind: "builder_blocked", known: receipt.cents, meter: { receipt, reason: next.reason } })
+        return "failed:" + next.reason
+      }
+      await commit("step", { receipt, next: next.previous, destination: next.stage })
+    } else {
+      await addSpend(db, { ...run, spentCents: state.spent }, worker, receipt.cents)
+      await addEvent(db, run.id, "builder_step", receipt)
+    }
     if (next.history.length === state.history.length) return stop(next.reason)
     receipts.push(receipt)
   }
