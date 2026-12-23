@@ -22,12 +22,15 @@ export async function GET() {
 
   ])
   const pending=(decisions.data??[]).filter(d=>!d.expires_at||Date.parse(d.expires_at)>Date.now())
-  const crew=[...active.data??[],...recent.data??[]].map(r=>{
+  const rows=[...active.data??[],...recent.data??[]]
+  const ids=[...new Set(rows.map(r=>r.briefId).filter(Boolean))]
+  const goals=ids.length ? await ctx.supabase.from("project_briefs").select("id,goal").match(scope).in("id",ids) : null
+  const crew=rows.map(r=>{
     const name=weeklyTeam.find(t=>t[0]===r.agent_key)?.[1]||r.agent_key||"Crew"
     const task=r.prompt===updatePrompt?"Weekly actions · GitHub review":
       r.prompt===trackerCheck?"Weekly actions · Next step":
       r.actor_ref?.startsWith("tracker:")?"Tracker review":
-      r.briefId?"Project brief":String(r.prompt||"Workspace task").replace(/\s+/g," ").slice(0,100)
+      r.briefId?(goals?.data?.find(b=>b.id===r.briefId)?.goal?.slice(0,100)||"Project brief"):String(r.prompt||"Workspace task").replace(/\s+/g," ").slice(0,100)
     return {name,task,status:r.status,at:r.updated_at,brief:r.briefId}
   })
   const attention=[

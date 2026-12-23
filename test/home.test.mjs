@@ -46,3 +46,12 @@ test("Home boots, loads tracker rows and opens a crew draft without submitting i
   assert.equal(messages[0].action,"home-crew")
   assert.equal(messages[0].project,"org/repo")
 })
+
+import {crewUpdate} from "../lib/home-crew.ts"
+test("A tool attempt is not proof that a draft exists",()=>{
+  const steps=["github_read_file","propose_github_pr"]
+  assert.match(crewUpdate("running",{steps}),/preparing/)
+  assert.match(crewUpdate("failed",{steps}),/stopped/)
+  assert.match(crewUpdate("running",{steps,decision:"pending"}),/ready/)
+  assert.doesNotMatch(crewUpdate("succeeded",{steps}),/ready/)
+})

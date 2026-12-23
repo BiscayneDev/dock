@@ -1,5 +1,6 @@
 "use client"
 
+import { crewUpdate, type CrewProgress } from "@/lib/home-crew"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import { ArrowRight, Check, Loader2, ScrollText, X } from "lucide-react"
@@ -17,6 +18,7 @@ export interface AssignmentView {
 }
 
 export interface BriefView {
+  progress?: CrewProgress
   id: string
   agentKey: string
   assignments: AssignmentView[]
@@ -69,14 +71,15 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
     let timer: ReturnType<typeof setTimeout> | null = null
     async function load() {
       try {
-        const res = await fetch(`/api/briefs/${briefId}`, { cache: "no-store" })
+        const res = await fetch(`/api/briefs/${briefId}${home ? "?progress=1" : ""}`, { cache: "no-store" })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = (await res.json()) as BriefView
         if (cancelled) return
+        setError(null)
         setBrief(data)
-        if (data.state === "approved" || data.state === "running") timer = setTimeout(load, 4000)
+        if (data.state === "approved" || data.state === "running") timer = setTimeout(load, home ? 2200 : 4000)
       } catch {
-        if (!cancelled) setError("Could not load this swarm brief.")
+        if (!cancelled) { setError("Connection interrupted. Reconnecting…"); timer=setTimeout(load,5000) }
       }
     }
     load()
@@ -84,7 +87,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [briefId,reload])
+  }, [briefId,reload,home])
 
   const settledState = brief?.state
   useEffect(() => {
@@ -103,7 +106,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
       }
       if (data.brief) setBrief(data.brief)
       else {
-        const refreshed = await fetch(`/api/briefs/${briefId}`, { cache: "no-store" })
+        const refreshed = await fetch(`/api/briefs/${briefId}${home ? "?progress=1" : ""}`, { cache: "no-store" })
         if (refreshed.ok) setBrief((await refreshed.json()) as BriefView)
       }
     } catch {
@@ -154,6 +157,16 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
         </span>
       </header>
 
+      {home && !proposed && brief.state !== "cancelled" && (
+        <div className="rounded-xl bg-[var(--dock-canvas)] p-4 text-[var(--dock-ink)]">
+          <p role="status" className="text-base font-medium">{crewUpdate(brief.state, brief.progress)}</p>
+          {brief.progress?.decision && <Link href={"/inbox?d="+brief.progress.decision} className="dock-action mt-3 inline-flex items-center gap-2 px-3 py-2 text-sm">Review in Inbox <ArrowRight size={15}/></Link>}
+          {!!brief.progress?.steps.length && <details className="mt-2 text-xs">
+            <summary className="cursor-pointer">Behind the scenes</summary>
+            <ol className="mt-2 list-inside list-decimal">{brief.progress.steps.map((step,i)=><li key={i}>{step.replaceAll("_"," ")}</li>)}</ol>
+          </details>}
+        </div>
+      )}
       <p className="text-[15px] font-medium leading-snug tracking-[-0.01em]" style={{ color: "var(--dock-ink)" }}>
         {brief.goal}
       </p>
