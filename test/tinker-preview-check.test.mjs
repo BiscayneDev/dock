@@ -117,7 +117,7 @@ test("real sandbox smoke probe separates working and inert buttons", {skip:!proc
   const page=await browser.newPage()
   await page.setContent("<body></body>")
   await page.addScriptTag({content:[
-    'const uid=()=>crypto.getRandomValues(new Uint32Array(2)).join("-"),scene=a=>a.html',
+    'const embedded=false,uid=()=>crypto.getRandomValues(new Uint32Array(2)).join("-"),scene=a=>a.html',
     section("function isTracker(", "function card("),
     section("function requiredButtons(", "async function submitChief("),
   ].join("\n")})
