@@ -64,6 +64,9 @@ const PUBLIC_RECEIPT_PATTERNS = [
 ]
 
 function isPublic(pathname: string): boolean {
+  // The isolated fixture authenticates the exact connector bearer and signature in its handler.
+  if (pathname === "/api/connector/inbox-briefs" && process.env.NODE_ENV === "test" &&
+      process.env.DINGHY_FIXTURE_WATCH === "1") return true
   if (PUBLIC_EXACT_PATHS.includes(pathname)) return true
   if (PUBLIC_RECEIPT_PATTERNS.some((re) => re.test(pathname))) return true
   if (DEVICE_BEARER_PATTERNS.some((re) => re.test(pathname))) return true
