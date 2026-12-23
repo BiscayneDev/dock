@@ -216,7 +216,8 @@ function HomeView({
   const [agentId, setAgentId] = useState<string | null>(null)
   const [text, setText] = useState("")
   const tinkerEnabled = useTinkerEnabled()
-  const [sketch, setSketch] = useState(false)
+  const createArtifact = useSearchParams().get("create")==="artifact"
+  const [sketch, setSketch] = useState(createArtifact)
   const [sending, setSending] = useState(false)
   // The project for the chat being started. Null = "No project". Sent with the first message.
   const [projectId, setProjectId] = useState<string | null>(null)

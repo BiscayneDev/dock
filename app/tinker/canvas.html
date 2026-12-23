@@ -78,6 +78,19 @@ body.embedded{background:#f4f2eb;color:#263c36;--accent:#246454}
 @media(prefers-reduced-motion:reduce){#workbench span{animation:none}}
 @media(max-width:550px){.embedded header{padding:7px}.embedded header button,.embedded #list{padding:7px;font-size:11px}.embedded #agency svg{display:none}.pairGrid{display:block}.pairGrid iframe{height:28vh}.pairGrid section+section{margin-top:12px}}
 @media(max-height:410px){#welcome svg{width:22vh;margin:0 auto 4px}#welcome h1{font-size:23px}#welcome button{padding:5px}#workbench{bottom:55px;padding:9px}}
+
+/* The artifact owns the viewport. Board coordinates are only for sketches. */
+.reader header,.reader .tool,.reader nav.dock,.reader #ink,.reader #sketch,
+.reader .card:not(.current),.reader .cap,.reader .resize{display:none!important}
+.reader #stage{background:none;cursor:auto;isolation:isolate}
+.reader #world,.reader #world .card.current,.reader .surface,.reader .surface iframe{
+ inset:0!important;width:100%!important;height:100%!important;transform:none!important;
+ transition:none!important;cursor:auto;touch-action:auto;user-select:auto;
+ border-radius:0!important;box-shadow:none!important;outline:none!important}
+.reader #world .surface iframe{pointer-events:auto}
+.reader .surface:after{display:none}
+.reader .card.note textarea{height:100%!important;padding:5vw;font:20px/1.6 Georgia,serif}
+.reader #welcome{top:50%}
 </style>
 <header><div class=group><svg width="29" height="28" viewBox="0 0 29 28"><path d="M1 19 11 2v17zm13 0V0l13 19zM0 22h29l-6 5H6z"/></svg><b class=brand>Dock</b><span class=slash>/</span><button class=title id=list>Tinker <i data-i=down></i></button></div>
 <div class="center centerbar"><small id=status></small></div>
@@ -438,9 +451,17 @@ function notifyDock(event,data={}){
 }
 function selectionName(){return parts().map(a=>a.name+' · v'+a.version).join(' + ')}
 function dockFields(){return dockTurn?{agent:dockTurn.agent,model:dockTurn.model,conversationId:dockTurn.conversationId,context:dockTurn.context}:{}}
+let readingId=''
+function reading(){return document.body.classList.contains('reader')}
+function displayArtifact(a){
+ readingId=a?.id||''
+ for(const node of world.querySelectorAll('article'))node.classList.toggle('current',node.id===readingId)
+ notifyDock('artifacts',{current:readingId,tracker:isTracker(a),reader:reading(),
+   items:board.items.map(c=>({id:c.id,name:c.name||'Note',version:c.version,compare:c.inputs?.length===1&&board.items.some(v=>v.id===c.inputs[0])}))})
+}
 function initDock(){
  if(!embedded)return
- document.body.classList.add('embedded')
+ document.body.classList.add('embedded','reader')
  $('#list').firstChild.textContent='Canvas '
  const welcome=document.createElement('section')
  welcome.id='welcome'
@@ -450,7 +471,7 @@ function initDock(){
  <path d="M0 99 Q120 69 300 97" fill="#9ab1a8"/>
  <g fill="#214e47"><path d="M137 9v78H82Q129 45 137 9M141 24v63h35zM78 91h108l-14 11H94z"/></g>
  <path d="M93 108h81m-57 6h38M65 50q7-6 14 0 5-7 14-5" stroke="#608578" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
- <h1>What shall we make?</h1><p>Describe an idea in chat, or start with a sketch.</p>
+ <h1>What shall we make?</h1><p>Describe a tool in chat or try one of these ideas.</p>
  <div><button>Quote calculator</button><button>Team icebreaker</button><button>Light garden</button></div>`
  document.body.append(welcome)
  const seeds=['Build a small instant quote calculator for a design studio. Enter hours and hourly rate, show the live total in dollars, and include a reset button.','Build a shuffle button that deals a playful conversation question for a team meeting. Use six original questions and avoid immediate repeats.','Grow a garden of glowing flowers where I touch the canvas']
@@ -478,13 +499,31 @@ function initDock(){
    }
    d.onclose=()=>d.remove();document.body.append(d);d.showModal()
  }
- const a=board.items.filter(a=>a.brief||a.release).at(-1)
- if(a){selected.add(a.id);refreshPick();center(a)}
+ const a=board.items.at(-1)
+ if(a){if(pickable(a))selected.add(a.id);refreshPick();center(a)}
  window.reveal()
  window.addEventListener('message',async e=>{
   if(e.origin!==location.origin||e.source!==parent)return
   const d=e.data
-  if(d.action==='hello')return notifyDock('ready',{selection:selectionName()})
+  if(d.action==='hello'){
+    displayArtifact(board.items.find(a=>a.id===readingId)||board.items.at(-1))
+    return notifyDock('ready',{selection:selectionName()})
+  }
+  if(d.action==='layout'){
+    document.body.classList.toggle('reader',d.reader)
+    use('pointer')
+    const a=parts()[0]||active||board.items.find(c=>c.id===readingId)||board.items.at(-1)
+    if(d.reader&&a){selected.clear();if(pickable(a))selected.add(a.id);refreshPick()}
+    displayArtifact(a)
+    if(!d.reader)fit()
+    return
+  }
+  if(d.action==='options'){
+    const a=board.items.find(c=>c.id===readingId)
+    if(a)options(a,{clientX:innerWidth,clientY:6})
+    return
+  }
+  if(d.action==='compare')return compare.click()
   if(d.action==='stop')return controller?.abort()
   if(building)return
   if(d.action==='tools')return pick()
@@ -494,7 +533,7 @@ function initDock(){
   if(d.action==='focus'){
    const a=board.items.find(a=>a.id===d.experiment)
    if(!a)return openRun(d.experiment).catch(err=>notifyDock('notice',{text:err.message}))
-   selected.clear();selected.add(a.id);refreshPick();center(a);return
+   selected.clear();if(pickable(a))selected.add(a.id);refreshPick();center(a);return
   }
   if(d.action!=='create')return
   dockTurn=d;$('#ask').value=d.prompt
@@ -691,6 +730,7 @@ function parts(){return board.items.filter(a=>selected.has(a.id)&&pickable(a))}
 function refreshPick(){
  const chosen=parts()
  if(embedded&&$('#compare')){
+   displayArtifact(chosen[0]||active||board.items.find(c=>c.id===readingId)||board.items.at(-1))
    const a=chosen[0]
    $('#compare').hidden=building||chosen.length!==1||a.inputs?.length!==1||!board.items.some(v=>v.id===a.inputs[0])
    window.reveal?.()
@@ -977,7 +1017,7 @@ function update(){
  world.style.transform='translate('+x+'px,'+y+'px) scale('+z+')'
  stage.style.backgroundPosition=x+'px '+y+'px';stage.style.backgroundSize=(z*25)+'px '+(z*25)+'px';$('#scale').textContent=Math.round(z*100)+'%'
 }
-function fit(){glide();
+function fit(){if(reading())return;glide();
  if(!board.items.length&&!board.lines.some(d=>d.includes(' L')&&!/[lQ]/.test(d))){x=y=0;z=1;update();return}
  let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity
  board.items.forEach(a=>{l=Math.min(l,a.left);t=Math.min(t,a.top);r=Math.max(r,a.left+a.w);b=Math.max(b,a.top+card(a).offsetHeight)})
@@ -992,14 +1032,14 @@ function glide(){
  clearTimeout(flight);world.classList.add('gliding')
  flight=setTimeout(()=>world.classList.remove('gliding'),570)
 }
-function center(a){glide();z=Math.min(1.35,(innerWidth-50)/a.w,(innerHeight-(embedded?124:200))/card(a).offsetHeight);x=innerWidth/2-(a.left+a.w/2)*z;y=innerHeight/2-(a.top+card(a).offsetHeight/2)*z;select(a);update()}
-function add(a,near){keep();board.items.push(a);paint(a);select(a);save();use('pointer');if(near)fit();else center(a);if(a.kind==='note')card(a).querySelector('textarea').focus()}
+function center(a){if(reading()){select(a);displayArtifact(a);return}glide();z=Math.min(1.35,(innerWidth-50)/a.w,(innerHeight-(embedded?124:200))/card(a).offsetHeight);x=innerWidth/2-(a.left+a.w/2)*z;y=innerHeight/2-(a.top+card(a).offsetHeight/2)*z;select(a);update()}
+function add(a,near){if(reading()){selected.clear();if(pickable(a))selected.add(a.id)}keep();board.items.push(a);paint(a);select(a);save();use('pointer');if(near)fit();else center(a);if(a.kind==='note')card(a).querySelector('textarea').focus()}
 function create(kind,data={}){
  if(kind==='note'){
  const n=item('note',(innerWidth/2-x)/z-120,(innerHeight/2-y)/z-90,-3);keep();board.items.push(n);paint(n);select(n);save();use('pointer');card(n).querySelector('textarea').focus();return
  }
  const p=item(kind,0,0);p.left=Math.max(0,...board.items.map(a=>a.left+a.w))+65;p.top=100
- add({...p,...data},false);if(kind!=='note')toast('Drag the title to move · F fits everything')
+ add({...p,...data},false);if(!reading()&&kind!=='note')toast('Drag the title to move · F fits everything')
 }
 function fork(a,vary=false){let copy={...structuredClone(a),id:uid(),left:a.left+a.w+38,top:a.top+10,angle:0,version:a.version+1}
  delete copy.crewRead;delete copy.release;delete copy.brief;delete copy.slug;delete copy.family;if(vary){copy.theme=(copy.theme+1)%4;copy.seed++;if(a.kind==='beat'){copy.bpm=Math.min(170,a.bpm+8);copy.pattern=a.pattern.slice(1)+a.pattern[0]}}
@@ -1008,6 +1048,7 @@ function remove(a){keep();board.items.splice(board.items.indexOf(a),1);card(a).r
 function arrange(){keep();let px=0,py=0,h=0;board.lines=[];for(const a of board.items){if(px+a.w>1180){px=0;py+=h+52;h=0}a.left=px;a.top=py;a.angle=0;position(a);px+=a.w+36;h=Math.max(h,card(a).offsetHeight)}fit();save()}
 function use(m){mode=m;$('#sketch').hidden=m!=='pen';for(let v of ['pointer','pen','hand'])$('#'+v).classList.toggle('active',m===v);stage.classList.toggle('drawing',m==='pen');stage.classList.toggle('hand',m==='hand')}
 stage.onpointerdown=e=>{
+ if(reading())return
  if(e.target.closest('button,textarea')||drag)return
  let a=board.items.find(a=>a.id===e.target.closest('article')?.id)
  if(mode!=='pointer'||e.button===1)a=null; if(a&&e.shiftKey&&pickable(a)){togglePick(a);return}
@@ -1027,7 +1068,7 @@ stage.onpointermove=e=>{
  else{x=p.px+dx;y=p.py+dy;update()}
 }
 stage.onlostpointercapture=stage.onpointercancel=stage.onpointerup=e=>{if(drag?.id!==e.pointerId)return;drag=null;document.body.classList.remove('dragging');save()}
-stage.addEventListener('wheel',e=>{e.preventDefault();if(e.ctrlKey||e.metaKey)zoom(z*Math.exp(-e.deltaY*.009),e.clientX,e.clientY);else{x-=e.deltaX;y-=e.deltaY;update()}},{passive:false})
+stage.addEventListener('wheel',e=>{if(reading())return;e.preventDefault();if(e.ctrlKey||e.metaKey)zoom(z*Math.exp(-e.deltaY*.009),e.clientX,e.clientY);else{x-=e.deltaX;y-=e.deltaY;update()}},{passive:false})
 function download(a){let link=document.createElement('a');link.download=a.name.replace(/[^a-z0-9-]/gi,'-')+'-v'+a.version+'.html';link.href=URL.createObjectURL(new Blob([scene(a)],{type:'text/html'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)}
 function panel(title,content,large=false){
  if(D.open)D.close();D.className=large?'fullview':'';D.innerHTML='<div class=line><h2>'+esc(title)+'</h2><button aria-label="Close">'+icon('x')+'</button></div>'+content
@@ -1044,7 +1085,7 @@ function pop(e,options){menu.replaceChildren();for(const [name,fn] of options){l
  menu.hidden=false;menu.style.left=clamp(e.clientX,8,innerWidth-menu.offsetWidth-9)+'px';menu.style.top=clamp(e.clientY,8,innerHeight-menu.offsetHeight-8)+'px'}
 document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.hidden=true},true)
 function options(a,e){select(a);const note=a.kind==='note'
- pop(e,[...(isTracker(a)&&embedded?[[a.crewRead?'Stop sharing records with crew':'Let crew read saved records',()=>{a.crewRead=!a.crewRead;save();toast(a.crewRead?'Crew access enabled after sync':'Crew access removed after sync')}]]:[]),...(!note?[['Open full size',()=>focusCard(a)],['Edit HTML copy',()=>editor(a)],['Try in Agency ↗',()=>review(a)],['Invite testers',()=>invite(a)],['Download HTML',()=>download(a)],['Rename',()=>{panel('Experiment name','<form><input maxlength=50 required><button class="full blue">Save</button></form>');let field=$('dialog input');field.value=a.name;field.select();$('dialog form').onsubmit=e=>{e.preventDefault();keep();a.name=field.value.trim()||a.name;card(a).querySelector('b').textContent=a.name;D.close();save()}}]]:[]),['Duplicate',()=>fork(a)],...(['radio','orbit','beat'].includes(a.kind)?[['Remix variation',()=>fork(a,true)]]:[]),['Straighten',()=>{keep();a.angle=0;position(a);save()}],['Remove',()=>remove(a)]])}
+ pop(e,[...(isTracker(a)&&embedded?[[a.crewRead?'Stop sharing records with crew':'Let crew read saved records',()=>{a.crewRead=!a.crewRead;save();toast(a.crewRead?'Crew access enabled after sync':'Crew access removed after sync')}]]:[]),...(!note?[...(reading()?[]:[['Open full size',()=>focusCard(a)]]),['Edit HTML copy',()=>editor(a)],['Try in Agency ↗',()=>review(a)],['Invite testers',()=>invite(a)],['Download HTML',()=>download(a)],['Rename',()=>{panel('Experiment name','<form><input maxlength=50 required><button class="full blue">Save</button></form>');let field=$('dialog input');field.value=a.name;field.select();$('dialog form').onsubmit=e=>{e.preventDefault();keep();a.name=field.value.trim()||a.name;card(a).querySelector('b').textContent=a.name;D.close();save()}}]]:[]),['Duplicate',()=>fork(a)],...(['radio','orbit','beat'].includes(a.kind)?[['Remix variation',()=>fork(a,true)]]:[]),...(reading()?[['Sketch mode',()=>{document.body.classList.remove('reader');displayArtifact(a);fit()}]]:[['Straighten',()=>{keep();a.angle=0;position(a);save()}]]),['Remove',()=>{if(!reading()||confirm('Remove this artifact version?'))remove(a)}]])}
 function choices(title,list,fn){
  panel(title,'<div class=chooser></div>')
  for(const [name,info,k,val] of list){const b=document.createElement('button');b.className='row';b.innerHTML='<div class=symbol>'+icon(k,23)+'</div><div><b>'+esc(name)+'</b><small>'+esc(info)+'</small></div>';b.onclick=()=>{D.close();fn(val)};$('.chooser').append(b)}
@@ -1105,8 +1146,8 @@ async function queueBuild(prompt,parts){
 function pick(agency=false){
  let items=board.items.filter(a=>!agency||a.kind!=='note')
  if(!items.length){newTest();appendRuns();return}
- choices(agency?'Try a copy in Agency':'On this canvas',items.map(a=>[a.kind==='note'?a.text.slice(0,32)||'Untitled':a.name,catalog[a.kind][0]+' · v'+a.version,catalog[a.kind][1],a]),a=>{if(agency)return review(a);if(embedded&&pickable(a)){selected.clear();selected.add(a.id);refreshPick()}center(a)})
- if(!agency){appendRuns();let empty=document.createElement('button');empty.textContent='Clear canvas';empty.className='full';empty.onclick=()=>{if(confirm('Clear this canvas? Undo restores it until reload.')){keep();board={items:[],lines:[]};active=null;render();fit();D.close()}};D.append(empty);let b=document.createElement('button');b.textContent='Restore starter canvas';b.className='full';b.onclick=()=>{keep();board=initial();active=null;render();fit();D.close();toast('Undo to restore your previous canvas')};D.append(b)}
+ choices(agency?'Try a copy in Agency':'Artifacts and versions',items.map(a=>[a.kind==='note'?a.text.slice(0,32)||'Untitled':a.name,catalog[a.kind][0]+' · v'+a.version,catalog[a.kind][1],a]),a=>{if(agency)return review(a);if(embedded&&pickable(a)){selected.clear();selected.add(a.id);refreshPick()}center(a)})
+ if(!agency){appendRuns();if(reading())return;let empty=document.createElement('button');empty.textContent='Clear canvas';empty.className='full';empty.onclick=()=>{if(confirm('Clear this canvas? Undo restores it until reload.')){keep();board={items:[],lines:[]};active=null;render();fit();D.close()}};D.append(empty);let b=document.createElement('button');b.textContent='Restore starter canvas';b.className='full';b.onclick=()=>{keep();board=initial();active=null;render();fit();D.close();toast('Undo to restore your previous canvas')};D.append(b)}
 }
 function newTest(){choices('Start an experiment',[
  ['HTML playground','Write or paste code with a live preview','open','editor'],['Ink melody','Draw a line to make music','pen','sketch'],['Postcard Radio','Play a looping synth landscape','sound','radio'],['Pocket Planet','Spin a little world','globe','orbit'],['Beat Machine','Write an eight-step loop','grid','beat'],['Venture App','Try the sample partnership table','grid','table'],['Import from a file','Self-contained HTML or a Dock table JSON','upload','file']],v=>v==='editor'?editor():v==='sketch'?(use('pen'),toast('Draw a line, then choose Play drawing')):v==='file'?$('#file').click():create(v))}
@@ -1187,7 +1228,7 @@ $('#undo').onclick=revert;$('#agency').onclick=()=>parts().length===1?review(par
 $('#list').onclick=()=>pick();$('#new').ariaLabel='New test';$('#new').title='New test';$('#new').onclick=newTest;$('#note').onclick=()=>create('note');$('#import').onclick=()=>$('#file').click()
 for(const m of ['pointer','hand','pen'])$('#'+m).onclick=()=>use(m)
 $('#help').onclick=()=>panel('A private space to tinker','<p>Drag titles to move experiments. Use the corner of a selected piece to resize. Double-click a title to focus. Use ••• to fork, remix or download.</p><p>Scroll to move. Pinch on a trackpad to zoom. Use H to pan over experiments, P to draw and V to select. Press F to find everything or ⌘Z to undo. Arrange tidies the layout and clears drawings.</p><p>Your canvas, notes and sketches sync to this conversation. Tracker records sync here. Zoom and other app inputs stay on this device. Agency snapshots exclude your tracker records. Versions sent directly from Dock are session-only. Table filters and playback reset when reopened. Use trusted imports only.</p><p>Try in Agency checks a saved build and asks you to confirm before publishing a private snapshot.</p>')
-window.onkeydown=e=>{if(D.open||chat||e.target.matches('textarea,input,select'))return
+window.onkeydown=e=>{if(reading()){if(e.key==='Escape')menu.hidden=true;return}if(D.open||chat||e.target.matches('textarea,input,select'))return
  let k=e.key.toLowerCase()
  if((e.metaKey||e.ctrlKey)&&k==='z'){e.preventDefault();return revert()}
  if(e.ctrlKey||e.metaKey||e.altKey)return
@@ -1196,7 +1237,7 @@ window.onkeydown=e=>{if(D.open||chat||e.target.matches('textarea,input,select'))
  if(active&&k==='delete')remove(active)}
 window.addEventListener('blur',()=>{requestAnimationFrame(()=>{let n=document.activeElement?.closest('article');if(n&&!D.open)select(board.items.find(a=>a.id===n.id))})})
 window.onresize=()=>{
- if(drag||document.activeElement?.matches('textarea'))return
+ if(reading()||drag||document.activeElement?.matches('textarea'))return
  if(embedded&&parts().length===1)center(parts()[0]);else fit()
 }
 use('pointer');render();fit()

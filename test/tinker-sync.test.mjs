@@ -36,6 +36,7 @@ test('two independent device caches restore notes and protect concurrent edits',
       localStorage:{getItem:k=>cache.get(k)??null,setItem:(k,v)=>cache.set(k,v)},
       window:{addEventListener(){}},document:{hidden:false,addEventListener(){}},notifyDock:(_,v)=>events.push(v.text),
       setInterval:fn=>{ctx.poll=fn},setTimeout:fn=>timers.push(fn),clearTimeout(){},parts:()=>[],
+      reading:()=>true,pickable:c=>c.kind==='html',center:c=>{ctx.visible=c.id},refreshPick(){},
       storage:true,selected:new Set(),undo:[],active:null,building:false,drag:null,D:{open:false},render(){},fit(){}}
     const edit=runInNewContext('('+syncCanvas.toString()+')()',ctx)
     return {ctx,events,timers,edit}
@@ -46,6 +47,8 @@ test('two independent device caches restore notes and protect concurrent edits',
   const b=device({items:[],lines:[]})
   await settle()
   assert.equal(b.ctx.board.items[0].text,"First")
+  assert.equal(b.ctx.visible,note.id)
+  assert.equal(b.events.at(-1),"Synced")
   a.ctx.board.items[0].text='A'
   b.ctx.board.items[0].text='B'
   a.edit();b.edit()
@@ -75,4 +78,20 @@ test('rotated credentials are durable before identity verification and revoked g
   deps.exchange=async()=>{throw new auth.ReconnectRequired()}
   await assert.rejects(store.validate({refresh:'expired',expires:0}),auth.ReconnectRequired)
   assert.deepEqual(await store.load('login'),{reconnect:true})
+})
+
+test('the artifact reader shows one version without reloading or rewriting saved content',()=>{
+  const code=readFileSync('app/tinker/canvas.html','utf8')
+  const items=[1,2].map(version=>({...note,kind:'html',version,id:'version'+version,html:'private'}))
+  const before=structuredClone(items),visible=new Set()
+  const nodes=items.map(({id})=>({id,classList:{toggle:(_,on)=>on?visible.add(id):visible.delete(id)}}))
+  const ctx={board:{items},world:{querySelectorAll:()=>nodes},reading:()=>true,isTracker:()=>false,notifyDock:(_,data)=>{ctx.state=data}}
+  runInNewContext(code.slice(code.indexOf('function displayArtifact('),code.indexOf('function initDock(')),ctx)
+  for(const item of items){
+    ctx.displayArtifact(item)
+    assert.deepEqual([...visible],[item.id])
+    assert.equal(ctx.state.current,item.id)
+    assert.ok(!JSON.stringify(ctx.state).includes('private'))
+  }
+  assert.deepEqual(items,before)
 })

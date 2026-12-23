@@ -421,7 +421,7 @@ export function ChatThread({
           onSubmit={() => submit(canvas?.send)}
           tinker={canvas}
           onStop={canvas ? canvas.stop : busy ? stop : undefined}
-          placeholder={canvas?.selection ? "What should change?" : canvas ? "Describe an experiment…" : `Message ${agent.name}…`}
+          placeholder={canvas?.selection ? "What should change?" : canvas ? "Describe what you want to build…" : `Message ${agent.name}…`}
           agents={agents}
           agent={agent}
           onAgentChange={onAgentChange}
@@ -489,8 +489,8 @@ export function ChatThread({
             }
             const meta = message.metadata as {experiment?:string;kind?:string} | undefined
             if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
-              <p className="whitespace-pre-wrap">{getText(message)}</p>
-              {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Show on canvas ↗</button>}
+              <p className="whitespace-pre-wrap">{getText(message).replace("Crew access is read-only and can be changed in the card options.", "Manage crew access in artifact options.")}</p>
+              {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Open artifact ↗</button>}
             </div>
             return (
               <AnswerMessage

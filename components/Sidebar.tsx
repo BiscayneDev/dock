@@ -1,12 +1,13 @@
 "use client";
 
+import {useTinkerEnabled} from "./assistant/useTinkerEnabled";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { DesktopRailPnlMeter, useShellPnlState } from "@/components/ShellPnlPill";
 
 import {
-  BookOpen, Bot, Inbox, Layers, LogOut, MessageSquarePlus,
+  Orbit, BookOpen, Bot, Inbox, Layers, LogOut, MessageSquarePlus,
   PanelLeftClose, PanelLeftOpen, Plus, Search, Settings,
 } from "lucide-react";
 import { openCommandPalette } from "@/components/CommandPalette";
@@ -14,10 +15,12 @@ import styles from "./Sidebar.module.css";
 
 const CHIEF = { href: "/assistant", label: "Chief", icon: MessageSquarePlus } as const;
 const SETTINGS = { href: "/settings", label: "Settings", icon: Settings } as const;
+const TINKER = { href: "/artifacts", label: "Tinker", icon: Orbit } as const;
 const SURFACES = [
   { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/work", label: "Work", icon: Layers },
   CHIEF,
+  TINKER,
   { href: "/agents", label: "Agents", icon: Bot },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen },
   SETTINGS,
@@ -32,6 +35,7 @@ const LEGACY_PREFIXES: Record<SurfaceHref, string[]> = {
   "/work": ["/dashboard", "/tasks", "/projects", "/calendar", "/company"],
   "/assistant": ["/chat", "/conversations", "/messages"],
   "/agents": [],
+  "/artifacts": [],
   "/knowledge": ["/memory", "/skills", "/agents/skills", "/docs", "/intel"],
   "/settings": ["/costs", "/treasury", "/schedules", "/shipwright"],
 };
@@ -120,6 +124,7 @@ export function Sidebar() {
       .catch(() => null);
   }, []);
 
+  const tinkerEnabled = useTinkerEnabled();
   const activeSurface = resolveActiveSurface(pathname);
   const { compact, toggle, modifier } = useSidebar();
   const toggleLabel = compact ? "Expand sidebar" : "Collapse sidebar";
@@ -129,6 +134,7 @@ export function Sidebar() {
   ) : null;
 
   function item({ href, label, icon: Icon }: (typeof SURFACES)[number], mobile = false) {
+    if(href==="/artifacts" && (!tinkerEnabled || mobile))return null;
     const chief = href === "/assistant" && !mobile;
     const name = chief ? "Ask Chief" : label;
     const inbox = href === "/inbox" && count > 0;

@@ -358,7 +358,7 @@ export function Composer({
               }}
             />
             {(tinker?.tools || showQuickActions) && <button type="button" onClick={()=>tinker?tinker.tools?.():fileInput.current?.click()}
-              disabled={!!tinker&&busy} aria-label={tinker?"Canvas and recent experiments":"Attach text files"}
+              disabled={!!tinker&&busy} aria-label={tinker?"Browse artifacts":"Attach text files"}
               className="grid size-9 place-items-center rounded-full bg-[var(--surface-3)] hover:opacity-80"><Plus size={19}/></button>}
             <AgentPicker agents={agents} value={agent} onChange={onAgentChange}/>
           </div>
@@ -368,8 +368,8 @@ export function Composer({
           </button>
           {tinker && value.length>1200 && <small>{value.length}/1400</small>}
           <button type={onStop?"button":"submit"} onClick={onStop} disabled={!onStop&&(busy||(!value.trim()&&(tinker?!tinker.home:!attachments.length)))}
-            aria-label={onStop?(tinker?"Stop waiting for build":"Stop response"):tinker?(tinker.home?"Open canvas":"Send to Tinker"):"Send"}
-            title={tinker?.home?"Open canvas":undefined}
+            aria-label={onStop?(tinker?"Stop waiting for build":"Stop response"):tinker?(tinker.home?"Create artifact":"Send to Tinker"):"Send"}
+            title={tinker?.home?"Create artifact":undefined}
             className="grid size-9 shrink-0 place-items-center rounded-full transition-opacity disabled:opacity-30"
             style={{background:"var(--ink)",color:"var(--surface-0)"}}>
             {onStop?<Square size={14} fill="currentColor"/>:<ArrowUp size={20}/>}

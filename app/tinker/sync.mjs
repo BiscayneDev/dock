@@ -10,7 +10,7 @@ export function syncCanvas(){
    if(cached){revision=cached.revision;dirty=cached.dirty}
  }catch{}
  function state(text,warning=false){
-   notifyDock('sync',{text,warning})
+   notifyDock('sync',{text,warning,revision})
  }
  function cache(){
    try{
@@ -46,9 +46,9 @@ export function syncCanvas(){
        for(const c of existing.values())card(c)?.remove()
        ink();save()
      }
-     const selectedCard=board.items.find(c=>c.id===prior)||board.items.filter(c=>c.runId).at(-1)
+     const selectedCard=board.items.find(c=>c.id===prior)||(reading()?board.items.at(-1):board.items.filter(c=>c.runId).at(-1))
      if(selectedCard){
-       selected.add(selectedCard.id);refreshPick()
+       if(pickable(selectedCard))selected.add(selectedCard.id);refreshPick()
        if(!prior || prior!==selectedCard.id)center(selectedCard)
        else select(selectedCard)
      }else fit()

@@ -3,24 +3,15 @@ import {TrackerCheck} from "./TrackerCheck"
 
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useSearchParams } from "next/navigation"
-import { MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle } from "lucide-react"
+import Link from "next/link"
+import { Ellipsis, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle } from "lucide-react"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
 import { getText, type AgentDef } from "./shared"
 import { isNewArtifact } from "./tinker-intent"
 import s from "./Tinker.module.css"
 
-export function useTinkerEnabled(){
-  const [enabled,setEnabled]=useState(false)
-  useEffect(()=>{
-    const controller=new AbortController()
-    fetch("/tinker?access=1",{signal:controller.signal,cache:"no-store"})
-      .then(r=>setEnabled(r.status===204)).catch(()=>{})
-    return ()=>controller.abort()
-  },[])
-  return enabled
-}
-
+export {useTinkerEnabled} from "./useTinkerEnabled"
 export function TinkerToggle({open, change}:{open:boolean; change:(open:boolean)=>void}) {
   return <div className={s.switcher} role="group" aria-label="Conversation mode">
     <button aria-pressed={!open} onClick={()=>change(false)}><MessageCircle size={14}/>Chat</button>
@@ -46,9 +37,14 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
   const [turn,setTurn] = useState<Turn>()
   const lastJump = useRef<Props["jump"]>(undefined)
   const build = useSearchParams().get("build")
+  const [expanded,setExpanded]=useState(!!build)
+  const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;items:{id:string;name:string;version:number;compare:boolean}[]}>({current:"",tracker:false,reader:true,items:[]})
+  const [revision,setRevision]=useState(0)
+  const current=artifact.items.find(a=>a.id===artifact.current)
   const focused = useRef<string | null>(null)
   const base=useRef<HTMLDivElement>(null)
   const [sync,setSync]=useState({text:"Syncing…",warning:false})
+  const full=expanded && !!current && !error && !turn && !sync.warning
   const focus=()=>base.current?.querySelector("textarea")?.focus({preventScroll:true})
   const mounted = open || !!turn
   if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
@@ -56,15 +52,16 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     frame.current?.contentWindow?.postMessage({action,...data},location.origin)
   }
   useEffect(()=>{
-    if(!mounted) return
-    const timer = window.setTimeout(()=>{if(!ready)setError("Canvas unavailable. Reload Dock to reconnect.")},10000)
+    if(!mounted){focused.current=null;return}
+    const timer = window.setTimeout(()=>{if(!ready)setError("Artifact unavailable. Reload Dock to reconnect.")},10000)
     function receive(e:MessageEvent) {
       if(e.origin!==location.origin || e.source!==frame.current?.contentWindow || e.data?.channel!=="dock-canvas") return
       const data=e.data
-      if(data.event==="sync"){setSync({text:data.text,warning:!!data.warning});return}
+      if(data.event==="artifacts"){setArtifact(data);return}
+      if(data.event==="sync"){setRevision(data.revision);setSync({text:data.text,warning:!!data.warning});return}
       if(data.event==="ready"){setReady(true);setError("");setSelection(data.selection);return}
       if(data.event==="selection"){setSelection(data.selection);return}
-      if(data.event==="draft"){setInput(data.text);focus();return}
+      if(data.event==="draft"){setExpanded(false);setInput(data.text);focus();return}
       if(data.event==="notice"){setError(data.text);return}
       if(!turn || turn.id!==data.id)return
       if(data.event==="progress"){setProgress(data.text);return}
@@ -76,7 +73,7 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
       fetch("/tinker/turn",{method:"POST",headers:{"Content-Type":"application/json","x-tinker":"1"},
         body:JSON.stringify({conversationId,agent:turn.agent,prompt:turn.prompt,reply:data.text,experiment:data.experiment})})
         .then(async r=>{if(!r.ok)throw Error();await refresh();requestAnimationFrame(scroll)})
-        .catch(()=>setError("Could not sync the conversation. Check the local canvas before reloading."))
+        .catch(()=>setError("Could not sync the conversation. Check the local artifact before reloading."))
         .finally(()=>{setTurn(undefined);focus()})
     }
     window.addEventListener("message",receive)
@@ -84,8 +81,8 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     return ()=>{window.clearTimeout(timer);window.removeEventListener("message",receive)}
   },[mounted,ready,turn,conversationId,setInput,refresh,scroll])
   useEffect(()=>{
-    if(open){requestAnimationFrame(scroll);focus()}
-  },[open,messages,scroll])
+    if(open&&!full){requestAnimationFrame(scroll);focus()}
+  },[open,messages,scroll,full])
   useEffect(()=>{
     if(ready && open && sync.text === "Synced" && jump && lastJump.current!==jump){
       lastJump.current=jump;post("focus",{experiment:jump.id})
@@ -127,21 +124,21 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     const context=messages.slice(-6).map(m=>m.role+" · "+getText(m).split("--- Attached:")[0].slice(-650)).join("\n").slice(-1350)
     post("create",{...next,context,conversationId,model,fresh:isNewArtifact(prompt)})
   }
-  return <div className={open?s.split:s.closed}>
+  return <div className={open?s.split:s.closed} data-full={full||undefined}>
     <div className={s.thread}>
       {children}
       <div ref={base}>
         {open && error && <p role="alert" className="px-3 py-2 text-sm text-amber-600">{error}</p>}
         {open && requested && !error && (
           <p role="status" className="px-3 py-2 text-sm text-[var(--ink-2)]">
-            {sync.warning ? "Your idea is still here. Resolve the sync issue below to start building." : "Getting your canvas ready…"}
+            {sync.warning ? "Your idea is still here. Resolve the sync issue below to start building." : "Preparing your artifact…"}
           </p>
         )}
         {open && turn && <div className={s.status} role="status">
           <span>{turn.prompt}</span><b>{progress}</b>
         </div>}
-        {open && build && <TrackerCheck resync={()=>post("sync")} key={build} canvasId={conversationId} toolId={build} synced={sync.text==="Synced"}/>}
-        {composer(open ? {send,selection,clear:()=>post("clear"),tools:()=>post("tools"),fit:()=>post("fit"),recent:()=>post("recent"),
+        {open && artifact.tracker && current && <TrackerCheck resync={()=>post("sync")} key={current.id+":"+revision} canvasId={conversationId} toolId={current.id} synced={sync.text==="Synced"}/>}
+        {composer(open ? {send,selection,clear:()=>post("clear"),tools:()=>post("tools"),fit:artifact.reader?undefined:()=>post("fit"),recent:()=>post("recent"),
           busy:!ready||!!turn||!!requested,stop:turn?()=>post("stop"):undefined} : undefined)}
         {open && <div className={s.sync}>
           <button type="button" onClick={()=>post("sync")} data-warning={sync.warning} aria-live="polite">
@@ -152,7 +149,26 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
         </div>}
       </div>
     </div>
-    {mounted && <iframe ref={frame} hidden={!open} className={s.canvas} title="Tinker canvas"
-      onLoad={()=>post("hello")} src={"/tinker?thread="+encodeURIComponent(conversationId)}/>}
+    {mounted && <section hidden={!open} className={s.preview}>
+      <div className={s.bar}>
+        {current && <button disabled={!!turn} aria-label={full?"Show conversation":"Expand artifact"} title={full?"Show conversation":"Expand artifact"} onClick={()=>setExpanded(!full)}>
+          <PanelLeft size={16}/>{full && <span>{artifact.tracker?"Chat & crew":"Chat"}</span>}
+        </button>}
+        <Link href="/artifacts" title="All saved artifacts">Tinker</Link>
+        {current && <>
+          <span aria-hidden="true">/</span>
+          <select aria-label="Artifact and version" value={current.id} disabled={!!turn} onChange={e=>post("focus",{experiment:e.target.value})}>
+            {artifact.items.map(a=><option key={a.id} value={a.id}>{a.name} · v{a.version}</option>)}
+          </select>
+        </>}
+        <div className={s.space}/>
+        {!artifact.reader && <button onClick={()=>post("layout",{reader:true})}>Exit sketch</button>}
+        {current?.compare && <button disabled={!!turn} onClick={()=>post("compare")}>Compare</button>}
+        {full && <button title={sync.text} aria-label={sync.text} onClick={()=>post("sync")}>{sync.text==="Synced"?<CloudCheck size={16}/>:<LoaderCircle size={16}/>}</button>}
+        {current && <button aria-label="Artifact options" title="Artifact options" onClick={()=>post("options")}><Ellipsis size={18}/></button>}
+      </div>
+      <iframe ref={frame} className={s.canvas} title="Tinker artifact"
+        onLoad={()=>post("hello")} src={"/tinker?thread="+encodeURIComponent(conversationId)}/>
+    </section>}
   </div>
 }
