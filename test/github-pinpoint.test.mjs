@@ -86,3 +86,15 @@ test("the approved branch uses the exact parent and commit recorded for Builder 
   })
   assert.equal((await record({...executed,fix:base}))[1].kind,"pinpoint_unverified")
 })
+
+test("source-only test drafts resolve TypeScript without rewriting ambiguous imports", () => {
+  const draft = script.replace("import assert from 'node:assert/strict'", 'import { strict as assert } from "node:assert"')
+    .replace("../lib/a.ts", "../lib/a.js")
+  const fixed = github.pinpointDraft(draft)
+  assert.ok(fixed.includes("node:assert/strict"))
+  assert.ok(fixed.includes("../lib/a.ts"))
+  assert.equal(github.pinpointDraft(fixed),fixed)
+  assert.ok(github.pinpointDraft(draft.replace("lib/b.ts","lib/a.js")).includes("../lib/a.js"))
+  const other = draft.replace("@pinpoint","other")
+  assert.equal(github.pinpointDraft(other),other)
+})

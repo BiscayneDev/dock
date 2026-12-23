@@ -58,6 +58,7 @@ import { requestSecondOpinion } from "@/lib/paybox-inference"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
 import { stageGithubProposalDecision } from "@/lib/github-proposals-server"
+import { pinpointDraft } from "@/lib/github-proposals"
 import { stageCommerceProposalDecision } from "@/lib/commerce-rail-server"
 import { composeLaunchSwarmBrief } from "@/lib/launch-swarm"
 import { CHIEF_EXECUTIVE_TOOLS_PROMPT } from "@/lib/chief-chat-tools-pure"
@@ -982,6 +983,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       }
     }
 
+    if (isExplore && run.agentKey === "builder") finalOutput = pinpointDraft(finalOutput)
     // Signal 1: Cross-Model Adversarial P0/P1 Critic Gate (independent model family via exclude_families).
     let critique: CrossModelCritique | null = null
     let criticCostCents = 0

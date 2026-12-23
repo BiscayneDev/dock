@@ -12,6 +12,7 @@ import { supabaseKnowledgeRepo, type DocRow, type KnowledgeRepo } from "./knowle
 import { compactSources, ownsSourceIndex, recallSource } from "./source-recall.ts"
 import { recordKnowledgeFlag } from "./knowledge-runtime.ts"
 import {
+  pinpointDraft,
   validateGithubIssueProposal,
   validateGithubPrProposal,
   validateRepoFilePath,
@@ -1033,6 +1034,11 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
             }
           }
 
+          for (const file of resolvedFiles) {
+            if (/^test\/pinpoint-[\w.-]+\.mjs$/.test(file.path) && !file.diffPreview) {
+              file.content = pinpointDraft(file.content)
+            }
+          }
           const check = validateGithubPrProposal({
             ...input,
             repo: repoCheck.repo,

@@ -599,3 +599,17 @@ export async function executeApprovedGithubProposal(
     pinpoint: pinpointScenario(proposal),
   }
 }
+
+// Builder sometimes writes transpiled .js imports for a source-only fixture.
+// Canonicalize the draft before review and hashing. Never rewrite approved code.
+export function pinpointDraft(text: string) {
+  if (!text.includes("PINPOINT_REGRESSION") || !/^\/\/ @pinpoint \w+/m.test(text)) return text
+  const lists = [...text.matchAll(/^\/\/ @sources ([\w./ -]+)\r?$/gm)]
+  if (lists.length !== 1) return text
+  const paths = new Set(lists[0][1].trim().split(/\s+/))
+  return text
+    .replace(/^import \{\s*strict as assert\s*\} from ["']node:assert["']/gm, 'import assert from "node:assert/strict"')
+    .replace(/^(import [^;\n]+ from ["']\.\.\/)([\w./-]+)\.js(["'])/gm,
+      (original, prefix, stem, quote) => paths.has(stem + ".ts") && !paths.has(stem + ".js")
+        ? prefix + stem + ".ts" + quote : original)
+}

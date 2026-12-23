@@ -38,7 +38,7 @@ const regressionFormat = [
   "The first two lines must be comments like the following. Substitute the real function name and all required relative source paths (1–8 existing files including the changed implementation).",
   "// @pinpoint functionName",
   "// @sources src/module.ts",
-  'Use node:assert/strict and import the real function by relative path. The first failing assertion must have the exact message "PINPOINT_REGRESSION". Use deterministic synthetic data only. No packages, network, subprocesses, secrets or file I/O.',
+  'Use import assert from "node:assert/strict" and import the function directly from "../src/module.ts" using the exact declared source extension. No compilation. The first failing assertion must have the exact message "PINPOINT_REGRESSION". Use deterministic synthetic data only. No packages, network, subprocesses, secrets or file I/O.',
   "The unchanged script must reproduce the bug on the base and pass on the fix. Never simulate failure or claim execution without evidence. Explain any unsupported case.",
 ].join("\n")
 const proposalCheck = "Verify proposal delivery"
