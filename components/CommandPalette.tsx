@@ -198,6 +198,12 @@ const KBD_STYLE = {
 
 // ── Component ────────────────────────────────────────────────────────────────
 
+const OPEN_PALETTE = "dock:open-command-palette"
+
+export function openCommandPalette() {
+  window.dispatchEvent(new Event(OPEN_PALETTE))
+}
+
 export function CommandPalette() {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -228,6 +234,12 @@ export function CommandPalette() {
   // ── Global keyboard shortcuts (⌘K palette, ⌘J Chief; ⌘P left to browser Print) ──
 
   useEffect(() => {
+    function showPalette() {
+      setOpen(true)
+      setQuery("")
+      setSelectedIndex(0)
+    }
+
     function onWindowKeyDown(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       const key = e.key.toLowerCase()
@@ -248,7 +260,11 @@ export function CommandPalette() {
       }
     }
     window.addEventListener("keydown", onWindowKeyDown)
-    return () => window.removeEventListener("keydown", onWindowKeyDown)
+    window.addEventListener(OPEN_PALETTE, showPalette)
+    return () => {
+      window.removeEventListener("keydown", onWindowKeyDown)
+      window.removeEventListener(OPEN_PALETTE, showPalette)
+    }
   }, [router])
 
   // Focus input when opening
@@ -268,25 +284,22 @@ export function CommandPalette() {
 
   // ── Item keyboard nav ──────────────────────────────────────────────────
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === "ArrowDown") {
-        e.preventDefault()
-        setSelectedIndex((i) => Math.min(i + 1, Math.max(flatFiltered.length - 1, 0)))
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault()
-        setSelectedIndex((i) => Math.max(i - 1, 0))
-      } else if (e.key === "Enter" && flatFiltered[activeIndex]) {
-        e.preventDefault()
-        flatFiltered[activeIndex].action()
-        setOpen(false)
-      } else if (e.key === "Escape") {
-        e.preventDefault()
-        setOpen(false)
-      }
-    },
-    [flatFiltered, activeIndex],
-  )
+  function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault()
+      setSelectedIndex((i) => Math.min(i + 1, Math.max(flatFiltered.length - 1, 0)))
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault()
+      setSelectedIndex((i) => Math.max(i - 1, 0))
+    } else if (e.key === "Enter" && flatFiltered[activeIndex]) {
+      e.preventDefault()
+      flatFiltered[activeIndex].action()
+      setOpen(false)
+    } else if (e.key === "Escape") {
+      e.preventDefault()
+      setOpen(false)
+    }
+  }
 
   if (!open) return null
 

@@ -1,6 +1,8 @@
 "use client"
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { inboxBuild, inboxPreviewDocument } from "@/lib/inbox-build"
+import { INLINE_PREVIEW_SANDBOX } from "@/lib/html-preview-pure"
 import { overview, subject, threadHref } from "@/lib/inbox-overview"
 import { ArrowUpRight, ChevronDown, CircleCheck, CircleDashed, CircleAlert, Search } from "lucide-react"
 import { filterInbox, searchInbox } from "@/lib/inbox-query"
@@ -233,13 +235,66 @@ function BriefCard({ item, onChanged }: { item: InboxCardItem; onChanged: () => 
   )
 }
 
-function ActivityRow({ item, children }: { item: InboxCardItem; children?: React.ReactNode }) {
+function BuildDetails({ build, items }: {
+  build: NonNullable<ReturnType<typeof inboxBuild>>
+  items: InboxCardItem[]
+}) {
+  const [previous, setPrevious] = useState(false)
+  const parent = build.parentRunId && items.find(row => row.type === "run" && row.runId === build.parentRunId)
+  const prior = parent ? inboxBuild(parent)?.html : null
+  const comparing = previous && !!prior
+  const html = comparing ? prior : build.html
+  return (
+    <div className="space-y-3 pb-5 text-sm leading-relaxed sm:pl-7">
+      {build.request && (
+        <div>
+          <p className="text-xs font-medium text-[var(--dock-ink-2)]">Your request</p>
+          <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{build.request}</p>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {prior && build.html ? (
+          <div role="group" aria-label="Preview version" className="flex rounded-lg border border-[var(--dock-line)] p-1">
+            {["Current", "Previous"].map((label, index) => (
+              <button
+                type="button"
+                key={label}
+                aria-pressed={comparing === (index === 1)}
+                onClick={() => setPrevious(index === 1)}
+                className="min-h-9 rounded-md px-3 text-xs text-[var(--dock-ink-2)] aria-pressed:bg-[var(--dock-selection)] aria-pressed:text-[var(--dock-ink)]"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="text-xs text-[var(--dock-ink-2)]">{html ? "Interactive preview" : "Preview unavailable"}</span>
+        )}
+        <Link href={build.href ?? "/work"} prefetch={false} className="dock-action inline-flex items-center gap-1">
+          {build.href ? "Open in Tinker" : "Open Work"} <ArrowUpRight aria-hidden size={14} />
+        </Link>
+      </div>
+      {html && (
+        <iframe
+          title={`${build.title} · ${comparing ? "Previous" : "Current"} preview`}
+          sandbox={INLINE_PREVIEW_SANDBOX}
+          referrerPolicy="no-referrer"
+          srcDoc={inboxPreviewDocument(html)}
+          className="block h-[min(65dvh,580px)] min-h-80 w-full rounded-xl border border-[var(--dock-line)] bg-white"
+        />
+      )}
+    </div>
+  )
+}
+
+function ActivityRow({ item, items, children }: { item: InboxCardItem; items?: InboxCardItem[]; children?: React.ReactNode }) {
+  const build = inboxBuild(item)
   const [open, setOpen] = useState(false)
   const payload = item.raw?.payload as { prompt?: unknown } | undefined
   const failed = item.status === "failed"
   const Icon = failed || item.needsHuman ? CircleAlert : item.group === "running" ? CircleDashed : CircleCheck
   const thread = threadHref(item)
-  const title = children
+  const title = build ? build.title : children
     ? subject(null, item.title)
     : item.needsHuman && item.type === "run"
       ? item.title
@@ -264,7 +319,7 @@ function ActivityRow({ item, children }: { item: InboxCardItem; children?: React
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">{title}</span>
           <span className="mt-1 block truncate text-xs text-[var(--dock-ink-2)]">
-            {agent} · {status}
+            {build ? `${build.parentRunId ? "Revision" : "Build"} ${build.html ? "ready to try" : "completed"} · ${agent}` : `${agent} · ${status}`}
           </span>
         </span>
         <time dateTime={item.updatedAt} className="shrink-0 text-xs tabular-nums text-[var(--dock-ink-2)]">
@@ -273,7 +328,9 @@ function ActivityRow({ item, children }: { item: InboxCardItem; children?: React
         <ChevronDown aria-hidden size={15} className={open ? "rotate-180" : ""} />
       </button>
       {open &&
-        (children ? (
+        (build ? (
+          <BuildDetails build={build} items={items ?? []} />
+        ) : children ? (
           <ul className="pb-4">{children}</ul>
         ) : (
           <div className="space-y-3 pb-5 pl-7 text-sm leading-relaxed">
@@ -398,7 +455,7 @@ function InboxInner() {
               {card}
             </ActivityRow>
           )
-        return <ActivityRow key={item.key} item={item} />
+        return <ActivityRow key={item.key} item={item} items={data?.items} />
       })}
     </ul>
   )

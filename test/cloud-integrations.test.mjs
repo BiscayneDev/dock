@@ -13,7 +13,8 @@ import {
 import { isBetaPathAllowed } from "../lib/owner-gate.ts"
 import { CHIEF_EXECUTIVE_TOOLS_PROMPT } from "../lib/chief-chat-tools-pure.ts"
 
-test("sanitizeReturnTo allows only /assistant and /settings and blocks open redirects", () => {
+test("sanitizeReturnTo allows assistant, settings and knowledge and blocks open redirects", () => {
+  assert.equal(sanitizeReturnTo("/knowledge?welcome=1"), "/knowledge?welcome=1")
   assert.equal(sanitizeReturnTo("/assistant"), "/assistant")
   assert.equal(sanitizeReturnTo("/settings?tab=connections"), "/settings?tab=connections")
   assert.equal(sanitizeReturnTo("//evil.example.com"), "/settings")

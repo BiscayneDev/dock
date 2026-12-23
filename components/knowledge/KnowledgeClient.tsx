@@ -28,7 +28,8 @@ import {
   trustBadge,
   typeBadge,
 } from "./format"
-import { Badge, GhostButton, GoldButton } from "./badges"
+import { Badge, GhostButton } from "./badges"
+import { GithubSync } from "./GithubSync"
 import { DocViewer } from "./DocViewer"
 import { FlagsQueue } from "./FlagsQueue"
 import { ProposalQueue } from "./ProposalCard"
@@ -350,22 +351,23 @@ function KnowledgeInner() {
               Knowledge
             </h1>
             <p className="mt-1.5 max-w-[68ch] text-[14px] leading-[1.5]" style={{ color: "var(--dock-ink-2)" }}>
-              Skills, domain research, and data-access docs — recalled automatically by agent runs and curated from run flags.
+              The documents and project context your agents use when they work.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <GhostButton onClick={() => void refreshAll()} disabled={anyLoading}>
-              Refresh
+              Reload library
             </GhostButton>
             <GhostButton onClick={() => void exportBundle()} disabled={exporting}>
               {exporting ? "Exporting…" : "Export"}
             </GhostButton>
-            <GoldButton onClick={() => void runCurator()} disabled={curating}>
+            <GhostButton onClick={() => void runCurator()} disabled={curating}>
               {curating ? "Curating…" : "Run curator"}
-            </GoldButton>
+            </GhostButton>
           </div>
         </div>
 
+        <GithubSync refresh={loadDocs} />
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div
             role="tablist"
@@ -407,7 +409,7 @@ function KnowledgeInner() {
                 fontWeight: activeTab === "curation" ? 500 : 400,
               }}
             >
-              <span>Curation &amp; flags</span>
+              <span>Review</span>
               {!flagsLoading && !proposalsLoading && (
                 <span className="font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
                   {curationQueueCount}
@@ -533,11 +535,11 @@ function KnowledgeInner() {
                     No documents in this view
                   </p>
                   <p className="mt-1.5 text-[12.5px] leading-[1.5]" style={{ color: "var(--dock-ink-2)" }}>
-                    Save any completed Swarm Brief to Knowledge in one click from{" "}
+                    Sync GitHub above or save a completed brief from{" "}
                     <Link href="/work" className="underline underline-offset-4" style={{ color: "var(--dock-ink)" }}>
                       Work
                     </Link>
-                    , or run the curator when agents flag missing context.
+                    .
                   </p>
                 </div>
               ) : (

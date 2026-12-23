@@ -395,7 +395,7 @@ function ThreadView({
   const router = useRouter()
   const searchParams = useSearchParams()
   const tinkerEnabled = useTinkerEnabled()
-  const [tinker, setTinker] = useState(!!sketch)
+  const [tinker, setTinker] = useState(!!sketch || searchParams.has("build"))
   const [seed] = useState(sketch)
   const pendingQuery = searchParams.get("q")
   const [pending, setPending] = useState<string | null>(pendingQuery)
@@ -648,6 +648,7 @@ function AssistantInner() {
         className={`flex flex-col overflow-hidden rounded-[18px] ${id ? "h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] md:h-[calc(100dvh-4rem)]" : "min-h-[calc(100vh-1rem)]"}`}
         style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}
       >
+        {searchParams.has("missingBuild") && <p role="status" className="p-4 text-sm" style={dim}>The original canvas is unavailable. You can still preview this update in your <a className="underline" href="/inbox">Inbox</a>.</p>}
         {id ? (
           <ThreadView
             agents={agents}

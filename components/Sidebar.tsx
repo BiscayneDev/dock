@@ -2,21 +2,25 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DesktopRailPnlMeter, useShellPnlState } from "@/components/ShellPnlPill";
 
-// ── Six primary surfaces ──────────────────────────────────────────────────────
-// Inbox, Work, and Chief are the daily surfaces; Agents, Knowledge, and Settings hold the rest.
-// Legacy pages (/dashboard, /tasks, /treasury, …) stay live as redirects and deep links —
-// nothing a user bookmarked is allowed to 404.
+import {
+  BookOpen, Bot, Inbox, Layers, LogOut, MessageSquarePlus,
+  PanelLeftClose, PanelLeftOpen, Plus, Search, Settings,
+} from "lucide-react";
+import { openCommandPalette } from "@/components/CommandPalette";
+import styles from "./Sidebar.module.css";
 
+const CHIEF = { href: "/assistant", label: "Chief", icon: MessageSquarePlus } as const;
+const SETTINGS = { href: "/settings", label: "Settings", icon: Settings } as const;
 const SURFACES = [
-  { href: "/inbox", label: "Inbox" },
-  { href: "/work", label: "Work" },
-  { href: "/assistant", label: "Chief" },
-  { href: "/agents", label: "Agents" },
-  { href: "/knowledge", label: "Knowledge" },
-  { href: "/settings", label: "Settings" },
+  { href: "/inbox", label: "Inbox", icon: Inbox },
+  { href: "/work", label: "Work", icon: Layers },
+  CHIEF,
+  { href: "/agents", label: "Agents", icon: Bot },
+  { href: "/knowledge", label: "Knowledge", icon: BookOpen },
+  SETTINGS,
 ] as const;
 
 type SurfaceHref = (typeof SURFACES)[number]["href"];
@@ -50,6 +54,50 @@ function resolveActiveSurface(pathname: string): SurfaceHref | null {
   return null;
 }
 
+const SIDEBAR_KEY = "dock.sidebar.compact";
+
+function useSidebar() {
+  const [compact, setCompact] = useState(false);
+  const [modifier, setModifier] = useState("");
+
+  const toggle = useCallback(() => {
+    setCompact(!compact);
+    try {
+      localStorage.setItem(SIDEBAR_KEY, String(!compact));
+    } catch {
+      // Storage can be disabled. Keep the choice for this session.
+    }
+  }, [compact]);
+
+  useEffect(() => {
+    function restore() {
+      try {
+        setCompact(localStorage.getItem(SIDEBAR_KEY) === "true");
+      } catch {
+        // The expanded layout is the default.
+      }
+      setModifier(/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl ");
+    }
+    restore();
+  }, []);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.shiftKey || event.altKey ||
+          !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "b" ||
+          !window.matchMedia("(min-width: 48rem)").matches) return;
+      if (event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.closest("input, textarea, select, [role=textbox]"))) return;
+      event.preventDefault();
+      toggle();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggle]);
+
+  return { compact, toggle, modifier };
+}
+
 export function Sidebar() {
   const pathname = usePathname();
   const [wallet, setWallet] = useState<string | null>(null);
@@ -73,173 +121,110 @@ export function Sidebar() {
   }, []);
 
   const activeSurface = resolveActiveSurface(pathname);
-  const isActive = (href: SurfaceHref) => activeSurface === href;
+  const { compact, toggle, modifier } = useSidebar();
+  const toggleLabel = compact ? "Expand sidebar" : "Collapse sidebar";
+  const count = pnlState.pendingDecisionsCount;
+  const badge = count > 0 ? (
+    <span className={styles.badge} aria-hidden="true">{count > 99 ? "99+" : count}</span>
+  ) : null;
+
+  function item({ href, label, icon: Icon }: (typeof SURFACES)[number], mobile = false) {
+    const chief = href === "/assistant" && !mobile;
+    const name = chief ? "Ask Chief" : label;
+    const inbox = href === "/inbox" && count > 0;
+    return (
+      <Link
+        key={href}
+        href={href}
+        aria-label={inbox ? `${name}, ${count} pending` : name}
+        aria-current={activeSurface === href ? "location" : undefined}
+        data-tip={chief ? `${name}  ${modifier}J` : name}
+        className={chief ? `${styles.item} ${styles.primary}` : styles.item}
+      >
+        <Icon aria-hidden size={mobile ? 18 : 17} />
+        <span className={styles.label}>{name}</span>
+        {chief && modifier && <kbd aria-hidden>{modifier}J</kbd>}
+        {inbox && badge}
+      </Link>
+    );
+  }
 
   return (
     <>
-      {/* Desktop rail */}
-      <aside
-        className="dock-rail hidden shrink-0 flex-col border-r px-3.5 py-5 md:flex"
-        style={{
-          width: "13rem",
-          minHeight: "100vh",
-        }}
-      >
-        <Link
-          href="/work"
-          className="dock-wordmark mb-5 rounded-lg px-2 py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
-        >
-          <span aria-hidden="true" />
-          Dock
-        </Link>
-        <Link
-          href="/onboarding?mode=venture"
-          className="mb-4 flex items-center rounded-[8px] border px-3 py-2 text-[13px] font-medium transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
-          style={{
-            borderColor: "var(--dock-line-2)",
-            color: "var(--dock-ink)",
-          }}
-        >
-          + New venture
-        </Link>
-        <nav aria-label="Workspace" className="flex flex-1 flex-col gap-1">
-          <p
-            className="px-2.5 pb-1.5 pt-3 font-mono text-[10px] uppercase tracking-[0.14em]"
-            style={{ color: "var(--dock-ink-2)" }}
+      <aside className={`dock-rail hidden md:flex ${styles.rail}`} data-compact={compact}>
+        <div className={styles.header}>
+          <Link href="/work" className="dock-wordmark rounded-lg">
+            <span aria-hidden="true" />
+            Dock
+          </Link>
+          <button
+            type="button"
+            className={styles.item}
+            aria-label={toggleLabel}
+            aria-expanded={!compact}
+            aria-keyshortcuts="Meta+B Control+B"
+            data-tip={`${toggleLabel}  ${modifier}B`}
+            onClick={toggle}
           >
-            Surfaces
-          </p>
-          {SURFACES.map(({ href, label }) => (
-            <RailItem
-              key={href}
-              href={href}
-              label={label}
-              active={isActive(href)}
-              badgeCount={href === "/inbox" ? pnlState.pendingDecisionsCount : 0}
-            />
-          ))}
+            {compact ? <PanelLeftOpen aria-hidden size={18} /> : <PanelLeftClose aria-hidden size={18} />}
+          </button>
+        </div>
+
+        <nav aria-label="Workspace" className={styles.nav}>
+          {item(CHIEF)}
+          <button type="button" className={styles.item} data-tip={`Commands  ${modifier}K`}
+            aria-label="Commands" aria-haspopup="dialog" onClick={openCommandPalette}>
+            <Search aria-hidden size={17} />
+            <span className={styles.label}>Commands</span>
+            {modifier && <kbd aria-hidden>{modifier}K</kbd>}
+          </button>
+          <div className={styles.divider} />
+          {SURFACES.filter(surface => surface !== SETTINGS && surface !== CHIEF).map(surface => item(surface))}
+          <div className={styles.spacer} />
+          <Link href="/onboarding?mode=venture" className={styles.item} data-tip="New venture" aria-label="New venture">
+            <Plus aria-hidden size={17} />
+            <span className={styles.label}>New venture</span>
+          </Link>
+          {item(SETTINGS)}
         </nav>
 
-        {/* Footer: glanceable P&L + spend cap + wallet + shortcut hint */}
-        <div className="mt-auto border-t pt-3" style={{ borderColor: "var(--dock-line)" }}>
-          <DesktopRailPnlMeter />
-          {wallet ? (
-            <div className="px-2.5">
-              <p className="flex items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--dock-ink-2)" }}>
-                <span aria-hidden="true" className="h-[5px] w-[5px] rounded-full bg-[var(--dock-ready)]" />
+        <div className={styles.divider} />
+        {!compact && (
+          <div>
+            <DesktopRailPnlMeter />
+            {wallet && (
+              <p className="mb-2 flex items-center gap-1.5 px-2.5 font-mono text-[10.5px] text-[var(--dock-ink-2)]">
+                <span aria-hidden className="size-[5px] rounded-full bg-[var(--dock-ready)]" />
                 <span className="sr-only">Wallet connected: </span>
                 {wallet.length > 12 ? `${wallet.slice(0, 5)}…${wallet.slice(-4)}` : wallet}
               </p>
-            </div>
-          ) : null}
-          <p className="mt-2 px-2.5 font-mono text-[10px]" style={{ color: "var(--dock-ink-2)" }}>
-            ⌘K commands · ⌘J chief
-          </p>
-          <button
-            type="button"
-            onClick={async () => {
-              const { createBrowserClient } = await import("@supabase/ssr");
-              const supabase = createBrowserClient(
-                process.env.NEXT_PUBLIC_SUPABASE_URL!,
-                process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-              );
-              await supabase.auth.signOut();
-              window.location.href = "/login";
-            }}
-            className="mt-2 w-full rounded-[8px] px-2.5 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
-            style={{ color: "var(--dock-ink-2)" }}
-          >
-            Sign out
-          </button>
-        </div>
-      </aside>
-
-      {/* Mobile bottom nav — all 6 primary surfaces in 390px with >= 44px touch targets */}
-      <nav
-        aria-label="Workspace"
-        className="dock-rail fixed bottom-0 left-0 right-0 z-40 flex items-stretch border-t px-2 md:hidden"
-        style={{
-          borderColor: "var(--dock-line)",
-          paddingBottom: "env(safe-area-inset-bottom)",
-        }}
-      >
-        {SURFACES.map(({ href, label }) => {
-          const active = isActive(href);
-          return (
-            <Link
-              key={href}
-              href={href}
-              aria-current={active ? "location" : undefined}
-              className="relative flex min-h-[44px] min-w-0 flex-1 items-center justify-center px-1 text-[10.5px] font-medium tracking-[-0.01em] whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
-              style={{
-                color: active ? "var(--dock-ink)" : "var(--dock-ink-2)",
-              }}
-            >
-              {active ? (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-1.5 top-0 h-[2px]"
-                  style={{ backgroundColor: "var(--dock-ink)" }}
-                />
-              ) : null}
-              <span>{label}</span>
-              {href === "/inbox" && pnlState.pendingDecisionsCount > 0 ? (
-                <span
-                  className="ml-1 font-mono text-[9.5px] tabular-nums"
-                  style={{ color: "var(--dock-ink)" }}
-                >
-                  {pnlState.pendingDecisionsCount}
-                </span>
-              ) : null}
-            </Link>
-          );
-        })}
-      </nav>
-    </>
-  );
-}
-
-function RailItem({
-  href,
-  label,
-  active,
-  badgeCount = 0,
-}: {
-  href: string;
-  label: string;
-  active: boolean;
-  badgeCount?: number;
-}) {
-  return (
-    <Link
-      href={href}
-      aria-current={active ? "location" : undefined}
-      className={`flex items-center justify-between rounded-lg px-2.5 py-[7px] text-[13px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 ${
-        active ? "font-medium" : ""
-      }`}
-      style={{
-        backgroundColor: active ? "var(--dock-selection)" : undefined,
-        color: active ? "var(--dock-ink)" : "var(--dock-ink-2)",
-      }}
-    >
-      <span>{label}</span>
-      {badgeCount > 0 ? (
-        <span
-          className="rounded-full border px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums"
-          style={{
-            borderColor: "var(--dock-line-2)",
-            color: "var(--dock-ink)",
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          className={styles.item}
+          aria-label="Sign out"
+          data-tip="Sign out"
+          onClick={async () => {
+            const { createBrowserClient } = await import("@supabase/ssr");
+            const supabase = createBrowserClient(
+              process.env.NEXT_PUBLIC_SUPABASE_URL!,
+              process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+            );
+            await supabase.auth.signOut();
+            // Unload workspace data held in memory when switching accounts.
+            window.location.replace("/login");
           }}
         >
-          {badgeCount}
-        </span>
-      ) : active ? (
-        <span
-          aria-hidden="true"
-          className="h-[5px] w-[5px] shrink-0 rounded-full"
-          style={{ backgroundColor: "var(--dock-ready)" }}
-        />
-      ) : null}
-    </Link>
+          <LogOut aria-hidden size={17} />
+          <span className={styles.label}>Sign out</span>
+        </button>
+      </aside>
+
+      <nav aria-label="Workspace" className={`dock-rail fixed inset-x-0 bottom-0 z-40 grid border-t md:hidden ${styles.mobile}`}>
+        {SURFACES.map(surface => item(surface, true))}
+      </nav>
+    </>
   );
 }

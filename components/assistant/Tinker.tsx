@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useSearchParams } from "next/navigation"
 import { MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle } from "lucide-react"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
@@ -41,6 +42,8 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
   const [error,setError] = useState("")
   const [turn,setTurn] = useState<Turn>()
   const lastJump = useRef(jump)
+  const build = useSearchParams().get("build")
+  const focused = useRef<string | null>(null)
   const base=useRef<HTMLDivElement>(null)
   const [sync,setSync]=useState({text:"Syncing…",warning:false})
   const focus=()=>base.current?.querySelector("textarea")?.focus({preventScroll:true})
@@ -85,6 +88,13 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
       lastJump.current=jump;post("focus",{experiment:jump.id})
     }
   },[jump,open,ready])
+  // Let the remote layout arrive before opening a revision on a new device.
+  useEffect(()=>{
+    if (ready && open && sync.text === "Synced" && build && /^[a-f0-9-]{36}$/.test(build) && focused.current !== build) {
+      focused.current = build
+      post("focus", {experiment: build})
+    }
+  }, [ready, open, sync.text, build])
   function send(){
     if(turn){post("stop");return}
     const prompt=input.trim()

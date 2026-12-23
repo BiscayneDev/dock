@@ -175,6 +175,7 @@ function OnboardingFlow() {
   const [customRule, setCustomRule] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [setupGithub, setSetupGithub] = useState(false)
   const [launched, setLaunched] = useState<Launched | null>(null)
   const [launchStage, setLaunchStage] = useState(0)
   const [architecting, setArchitecting] = useState(false)
@@ -404,7 +405,7 @@ function OnboardingFlow() {
         }
         await post({ action: "chief", name: chiefName.trim() })
         writeLaunchArrival(workspaceId, draft.goal)
-        router.replace("/work")
+        router.replace(setupGithub ? "/knowledge?welcome=1" : "/work")
         return
       }
       if (key === "goal") {
@@ -772,6 +773,14 @@ function OnboardingFlow() {
                   <>
                     <p className="ob-help">Select an entry in the brief to change it before you confirm.</p>
                     <div className="ob-inline">{brief}</div>
+                    {!venture && (
+                      <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border border-white/20 bg-white/5 p-4 text-left">
+                        <input type="checkbox" checked={setupGithub} onChange={e => setSetupGithub(e.target.checked)} className="mt-1 size-4 shrink-0 accent-teal-300" />
+                        <span className="text-sm font-medium">Set up GitHub next
+                          <span className="mt-1 block text-sm font-normal opacity-75">Give {chiefName.trim() || "Chief"} a head start with your existing projects. Review access and start syncing in Knowledge after setup.</span>
+                        </span>
+                      </label>
+                    )}
                   </>
                 )}
               </div>

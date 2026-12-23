@@ -24,7 +24,7 @@ export function sanitizeReturnTo(raw: string | null | undefined, fallback = "/se
   try {
     const parsed = new URL(trimmed, "https://dock.internal")
     if (parsed.origin !== "https://dock.internal") return fallback
-    if (parsed.pathname !== "/assistant" && parsed.pathname !== "/settings") {
+    if (parsed.pathname !== "/assistant" && parsed.pathname !== "/settings" && parsed.pathname !== "/knowledge") {
       return fallback
     }
     return `${parsed.pathname}${parsed.search}${parsed.hash}`
