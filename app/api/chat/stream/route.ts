@@ -1,3 +1,4 @@
+import { prepareBeacon } from "@/lib/beacon-server"
 import { createUIMessageStream, createUIMessageStreamResponse, generateText } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
 import { randomUUID } from "crypto"
@@ -284,10 +285,14 @@ export async function POST(request: Request) {
         let reply = ""
         let upstreamStreamError: unknown = null
 
+        const beacon = assistantChat && ctx && ctx.role === "owner"
+          ? await prepareBeacon(adminClient(), ctx.workspaceId, ctx.userId, agent, modelPrompt)
+          : undefined
+        let toolError = false
         const chiefToolBundle =
           isChiefWithWorkspace && ctx
             ? buildChiefExecutiveTools({
-                ctx,
+                ctx: { ...ctx, beacon },
                 projectId,
                 conversationId,
                 chiefKey: chiefAgent,
@@ -298,6 +303,8 @@ export async function POST(request: Request) {
         const base = agent === chiefAgent ? await chiefSystemPrompt(projectId, prompt) : null
         const systemParts = [
           base,
+          beacon?.skillBlock,
+          chiefToolBundle && beacon?.tools(chiefToolBundle.tools),
           chiefToolBundle ? CHIEF_EXECUTIVE_TOOLS_PROMPT : null,
           projectId ? buildProtocolPrompt(roster) : null,
           projectId && makeTask ? MAKE_TASK_INSTRUCTION : null,
@@ -333,6 +340,11 @@ export async function POST(request: Request) {
           let steps: Awaited<typeof result.steps> = []
           try {
             steps = await result.steps
+            toolError = steps.some(step => step.content.some(c => c.type === "tool-error") ||
+              step.toolResults.some(tr => {
+                const out = tr.output as {ok?:boolean; staged?:boolean; error?:unknown} | null
+                return out?.ok === false || out?.staged === false || !!out?.error
+              }))
             telemetry = collectRunTelemetry(steps, capture)
           } catch {
             telemetry = null
@@ -524,6 +536,7 @@ export async function POST(request: Request) {
               ...(artifact && { artifactId: artifact.id, artifactTitle: artifact.title, artifactVersion: 1 }),
               ...(allBriefIds.length > 0 ? { briefIds: allBriefIds } : {}),
               ...(toolsUsed.length > 0 ? { toolsUsed } : {}),
+              ...(beacon && { beacon: beacon.snapshot(toolError) }),
               trace: { run: traceRun, events: traceEvents },
             },
           })

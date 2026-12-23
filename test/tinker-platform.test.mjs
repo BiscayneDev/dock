@@ -116,6 +116,7 @@ test('real worker dispatcher keeps Tinker separate from ordinary and managed run
  const gates=await import('../lib/task-runs.ts')
  const policy={}
  const {processRun}=load('lib/worker',{...gates,...policy,...contract,
+   guide:(await import("../lib/beacon.ts")).guide,reportFor:async()=>{throw Error("History offline")},
    markRunning:async()=>true,addEvent:async()=>{},listEvents:async()=>[],
    buildExperiment:async()=>{calls.push('build');return {output:html,spentCents:20}},
    complete:async(_db,_id,_worker,result)=>calls.push(result.status),

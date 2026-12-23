@@ -1,3 +1,4 @@
+import { recallOrder, recordRecall, type BeaconRecall } from "./beacon-recall.ts"
 import { jsonSchema, tool, type ToolSet } from "ai"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { evaluateToolPolicy, type RunMode } from "./tool-permissions.ts"
@@ -102,6 +103,7 @@ export type StageCommerceProposalCaller = (params: {
 }) => Promise<{ decisionId: string; artifactRef: string; artifactHash: string }>
 
 export interface WorkerToolsContext {
+  beacon?: BeaconRecall
   admin: SupabaseClient
   workspaceId: string
   ownerId: string
@@ -571,10 +573,11 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
             (row) => (row.status as string) !== "archived" && row.status !== "superseded",
           )
           const tokens = tokenizeQuery(typeof query === "string" ? query : "")
+          const beacon = tokens.length ? ctx.beacon : undefined
           const scored = activeRows
-            .map((doc) => ({ doc, score: scoreDocMatch(doc, tokens) }))
+            .map((doc) => ({ doc, title: doc.title, score: scoreDocMatch(doc, tokens) }))
             .filter((entry) => entry.score > 0)
-            .sort((a, b) => b.score - a.score)
+            .sort(recallOrder(beacon))
             .slice(0, 5)
             .map(({ doc }) => ({
               docId: doc.doc_id,
@@ -585,6 +588,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
               body: (doc.body ?? "").slice(0, 1200),
             }))
 
+          recordRecall(beacon, scored)
           return { matches: scored, sources: compactSources(symbols) }
         } catch {
           return { matches: [] }

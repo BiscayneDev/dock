@@ -25,13 +25,21 @@ import {
   typeBadge,
 } from "./format"
 import { GhostButton } from "./badges"
+import { Beacon } from "./Beacon"
 import { Connections } from "./Connections"
 import { GithubSync } from "./GithubSync"
 import { DocViewer } from "./DocViewer"
 import { FlagsQueue } from "./FlagsQueue"
 import { ProposalQueue } from "./ProposalCard"
 
-type KnowledgeTab = "library" | "curation" | "connections"
+const KNOWLEDGE_TABS = [
+  { id: "library", label: "Library" },
+  { id: "connections", label: "Connections" },
+  { id: "beacon", label: "Beacon" },
+  { id: "curation", label: "Review" },
+] as const
+
+type KnowledgeTab = typeof KNOWLEDGE_TABS[number]["id"]
 
 const TYPE_TABS: Array<{ id: TypeFilter; label: string }> = [
   { id: "all", label: "All" },
@@ -49,7 +57,7 @@ const STATUS_TABS: Array<{ id: StatusFilter; label: string }> = [
 ]
 
 function normalizeKnowledgeTab(raw: string | null): KnowledgeTab {
-  if (raw === "connections") return raw
+  if (raw === "connections" || raw === "beacon") return raw
   if (raw === "curation" || raw === "flags" || raw === "proposals") return "curation"
   return "library"
 }
@@ -349,7 +357,7 @@ function KnowledgeInner() {
               The documents and project context your agents use when they work.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          {activeTab !== "beacon" && <div className="flex flex-wrap items-center gap-2">
             <GhostButton onClick={() => void refreshAll()} disabled={anyLoading}>
               Reload library
             </GhostButton>
@@ -359,63 +367,26 @@ function KnowledgeInner() {
             <GhostButton onClick={() => void runCurator()} disabled={curating}>
               {curating ? "Curating…" : "Run curator"}
             </GhostButton>
-          </div>
+          </div>}
         </div>
 
-        <GithubSync refresh={async () => { setGraphVersion(v => v + 1); await loadDocs() }} />
+        {activeTab !== "beacon" && <GithubSync refresh={async () => { setGraphVersion(v => v + 1); await loadDocs() }} />}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div
             role="tablist"
             aria-label="Knowledge views"
-            className="inline-flex rounded-[8px] border p-1"
-            style={{
-              backgroundColor: "var(--dock-panel)",
-              borderColor: "var(--dock-line)",
-            }}
+            className="grid w-full grid-cols-2 rounded-lg border border-[var(--dock-line)] bg-[var(--dock-panel)] p-1 sm:inline-flex sm:w-auto"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "library"}
-              onClick={() => setTab("library")}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] px-3 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
-              style={{
-                backgroundColor: activeTab === "library" ? "var(--dock-selection)" : "transparent",
-                color: activeTab === "library" ? "var(--dock-ink)" : "var(--dock-ink-2)",
-                fontWeight: activeTab === "library" ? 500 : 400,
-              }}
-            >
-              <span>Library</span>
-              {!docsLoading && (
-                <span className="font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
-                  {docs.length}
-                </span>
-              )}
-            </button>
-            <button type="button" role="tab" aria-selected={activeTab === "connections"}
-              onClick={() => setTab("connections")}
-              className="min-h-8 rounded-md px-3 text-[13px] text-[var(--dock-ink-2)] aria-selected:bg-[var(--dock-selection)] aria-selected:text-[var(--dock-ink)]">
-              Connections
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "curation"}
-              onClick={() => setTab("curation")}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] px-3 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
-              style={{
-                backgroundColor: activeTab === "curation" ? "var(--dock-selection)" : "transparent",
-                color: activeTab === "curation" ? "var(--dock-ink)" : "var(--dock-ink-2)",
-                fontWeight: activeTab === "curation" ? 500 : 400,
-              }}
-            >
-              <span>Review</span>
-              {!flagsLoading && !proposalsLoading && (
-                <span className="font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
-                  {curationQueueCount}
-                </span>
-              )}
-            </button>
+            {KNOWLEDGE_TABS.map(({ id, label }) => {
+              const count = id === "library" && !docsLoading ? docs.length
+                : id === "curation" && !flagsLoading && !proposalsLoading ? curationQueueCount : null
+              return <button key={id} type="button" role="tab" aria-selected={activeTab === id}
+                onClick={() => setTab(id)}
+                className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-3 py-1 text-[13px] text-[var(--dock-ink-2)] transition-colors hover:text-[var(--dock-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 aria-selected:bg-[var(--dock-selection)] aria-selected:font-medium aria-selected:text-[var(--dock-ink)] [@media(pointer:coarse)]:min-h-[44px]">
+                {label}
+                {count !== null && <span className="text-[11px] tabular-nums text-[var(--dock-ink-2)]">{count}</span>}
+              </button>
+            })}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
@@ -434,7 +405,7 @@ function KnowledgeInner() {
         </div>
       </header>
 
-      {activeTab === "connections" ? (
+      {activeTab === "beacon" ? <Beacon/> : activeTab === "connections" ? (
         <Connections key={graphVersion} read={docId => {
           setSearchInput(docId)
           setDebouncedQuery(docId)

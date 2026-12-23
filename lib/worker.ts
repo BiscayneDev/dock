@@ -1,3 +1,5 @@
+import { prepareBeacon, reportFor } from "@/lib/beacon-server"
+import { guide } from "@/lib/beacon"
 import { validJob } from "@/lib/tinker/contract"
 import { buildExperiment } from "@/lib/tinker/worker"
 import { generateText, stepCountIs, streamText } from "ai"
@@ -48,9 +50,9 @@ import { resolveRunMode } from "@/lib/agent-mode"
 import { supabaseKnowledgeRepo } from "@/lib/knowledge-store"
 import { recordKnowledgeFlag } from "@/lib/knowledge-runtime"
 import { loadInjectableSkills as loadInjectableSkillList } from "@/lib/injectable-skills"
-import { profile, skillInjectionBlock } from "@/lib/agent-templates"
+import { profile } from "@/lib/agent-templates"
 import { PLAN_GRAPH_INSTRUCTION } from "@/lib/plan-graph"
-import { topSkills, type ParsedSkill } from "@/lib/skills-skillmd"
+import { type ParsedSkill } from "@/lib/skills-skillmd"
 import { requestSecondOpinion } from "@/lib/paybox-inference"
 import { buildWorkerTools } from "@/lib/worker-tools"
 import { summarizeToolCallLabel } from "@/lib/worker-tools-pure"
@@ -448,7 +450,11 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   if (tinker) {
     let built
     try {
-      built = await buildExperiment(admin, run, workerId, estimate, opts.deadlineMs)
+      const history = await reportFor(admin,run.workspaceId,run.ownerId).catch(()=>null)
+      const beacon = guide(history?.lessons ?? [],run.agentKey,String(run.payload.prompt))
+      const hint = beacon.tinker()
+      if (hint) await addEvent(admin, run.id, "beacon", beacon.snapshot()).catch(()=>null)
+      built = await buildExperiment(admin, run, workerId, estimate, opts.deadlineMs, undefined, hint)
     } catch {
       return finish(admin, run, workerId, "failed", { error: "Experiment generation failed" }, { emit: emitStream })
     }
@@ -554,14 +560,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   const isPlan = mode === "plan"
   const isExplore = mode === "explore"
   const modeInstruction = isPlan ? PLAN_MODE_INSTRUCTION : isExplore ? EXPLORE_MODE_INSTRUCTION : null
-  // Skill injection (P7): if the agent's unified profile has skills, match them against the
-  // run prompt and inject the top-2 descriptions. Pure enhancement; failures are swallowed.
-  let skillBlock: string | null = null
-  const agentProfile = profile(run.agentKey)
-  if (agentProfile && agentProfile.skills.length > 0 && prompt.trim()) {
-    const skills = await loadInjectableSkills()
-    skillBlock = skillInjectionBlock(skills, prompt, (s, q, n) => topSkills(s as ParsedSkill[], q, n))
-  }
+  const localSkills = profile(run.agentKey)?.skills.length ? await loadInjectableSkills() : []
+  const beacon = await prepareBeacon(admin,run.workspaceId,creatorPerms.creatorUserId,run.agentKey,prompt,localSkills)
+  const {skillBlock} = beacon
   // Plan mode also asks for a machine-readable plan graph the review card can parse.
   const graphInstruction = isPlan ? PLAN_GRAPH_INSTRUCTION : null
   const ghRuntime = creatorPerms.github
@@ -596,6 +597,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   // receives the exact same workspace tools & connected integrations for this execution mode —
   // no Chief-only or per-specialist tool ACLs.
   const tools = buildWorkerTools({
+    beacon,
     admin,
     workspaceId: run.workspaceId,
     ownerId: creatorPerms.creatorUserId,
@@ -701,7 +703,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     recordEvent: (kind, data) => addEvent(admin, run.id, kind, data),
   })
   const hasTools = Object.keys(tools).length > 0
-  if (hasTools) systemParts.push(TOOL_DISCIPLINE_INSTRUCTION)
+  if (hasTools) systemParts.push(TOOL_DISCIPLINE_INSTRUCTION, beacon.tools(tools))
   const finalSystem = systemParts.filter(Boolean).join("\n\n") || null
 
   const handleStepFinish = async (step: {
@@ -1288,6 +1290,10 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       { error: taggedError },
       { emit: emitStream, servedModel: lastServed?.model ?? model.label ?? null },
     )
+  } finally {
+    const evidence = beacon.snapshot()
+    if (evidence.used.length || evidence.applied.length)
+      await addEvent(admin, run.id, "beacon", evidence).catch(()=>null)
   }
 }
 

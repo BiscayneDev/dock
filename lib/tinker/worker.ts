@@ -17,7 +17,7 @@ import { readRevision } from './runs'
 // Executed only after the queue has claimed the run and checked its budget.
 // Only bounded source metadata for code questions. No raw files or general tools.
 export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:string,
-  estimate:number,deadline:number,signal?:AbortSignal){
+  estimate:number,deadline:number,signal?:AbortSignal,hint=""){
   if(process.env.DOCK_TINKER_WORKSPACE && process.env.DOCK_TINKER_WORKSPACE!==run.workspaceId)throw Error('Workspace not enabled')
   const ref=readRef(run.payload)
   if(!ref||!run.model)throw Error('Invalid experiment assignment')
@@ -48,7 +48,7 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
     await addEvent(db,run.id,'tinker_build',{stage:step.role,chief:ref.chief,coder:run.agentKey,parentRunId:ref.parentRunId})
     const timeout=AbortSignal.timeout(ms)
     const result=await generateText({
-      model,system:step.system,prompt:context ? JSON.stringify({brief:step.prompt,context}) : step.prompt,
+      model,system:step.system+hint,prompt:context ? JSON.stringify({brief:step.prompt,context}) : step.prompt,
       maxRetries:0,maxOutputTokens:step.maxOutputTokens,abortSignal:signal?AbortSignal.any([signal,timeout]):timeout,
     })
     const telemetry=collectRunTelemetry(result.steps,capture)

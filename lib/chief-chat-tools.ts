@@ -1,3 +1,4 @@
+import { recallOrder, recordRecall, type BeaconRecall } from "./beacon-recall.ts"
 import { jsonSchema, tool } from "ai"
 import type { AssistantContext } from "@/lib/assistant-store"
 import { createBriefs, maxBriefBudgetCents } from "@/lib/briefs-store"
@@ -50,7 +51,7 @@ export interface ChiefExecutiveToolBundle {
 }
 
 export function buildChiefExecutiveTools(input: {
-  ctx: AssistantContext
+  ctx: AssistantContext & { beacon?: BeaconRecall }
   projectId: string | null
   conversationId: string
   chiefKey: string
@@ -260,7 +261,9 @@ export function buildChiefExecutiveTools(input: {
             owner ? recallSource(admin, workspaceId, query) : [],
           ])
           const active = docs.filter((d) => d.status === "active")
-          const matches = rankKnowledgeDocsForQuery(
+          const beacon = input.ctx.beacon
+          const titles = new Map(active.map(doc => [doc.doc_id, doc.title]))
+          const candidates = rankKnowledgeDocsForQuery(
             active.map((d) => ({
               docId: d.doc_id,
               title: d.title ?? d.doc_id,
@@ -271,8 +274,13 @@ export function buildChiefExecutiveTools(input: {
               body: d.body,
             })),
             query,
-            5,
+            beacon?.prefer.length ? 10 : 5,
           )
+          // Chief's scorer awards up to 0.5 for trust even with no text match.
+          // Those rows and blank searches must not train future retrieval.
+          const matches = beacon
+            ? candidates.filter(hit => hit.score >= 2).sort(recallOrder(beacon)).slice(0, 5)
+            : candidates
           const graph = buildKnowledgeGraph(active, indexed)
           const seeds = matches.filter(match => match.score >= 2).map(match => match.docId)
           const sources = compactSources(symbols)
@@ -288,6 +296,7 @@ export function buildChiefExecutiveTools(input: {
             if (JSON.stringify([...related, item]).length <= 3800) related.push(item)
             if (related.length === 5) break
           }
+          recordRecall(beacon, matches.map(hit => ({ type: hit.type, title: titles.get(hit.docId) ?? null })))
           return {
             ok: true,
             related,
