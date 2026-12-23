@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import { useTinkerEnabled } from "@/components/assistant/Tinker"
 import { saveExploreDraft } from "@/lib/explore-draft"
-import { repoDraft, tasks, tools, trackerDraft } from "@/lib/studio"
+import { repoDraft, tasks, tools } from "@/lib/studio"
 import type { ReviewProject } from "@/lib/weekly-review"
 import s from "./Studio.module.css"
 
@@ -42,6 +42,30 @@ export function Studio({
   const [mode, setMode] = useState<"build" | "github" | "review">(
     reviewId ? "review" : "build",
   )
+  const [opening, setOpening] = useState(false)
+  async function openTracker() {
+    if (opening) return
+    setOpening(true)
+    setWarning("")
+    try {
+      const response = await fetch("/tinker/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-tinker": "1" },
+        body: JSON.stringify({ review: reviewId }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw Error(data.error || "Could not open tracker.")
+      router.push(
+        "/assistant?id=" +
+          encodeURIComponent(data.id) +
+          "&build=" +
+          encodeURIComponent(data.build),
+      )
+    } catch (e) {
+      setWarning((e as Error).message)
+      setOpening(false)
+    }
+  }
   const [history, setHistory] = useState<HistoryData>()
   const [warning, setWarning] = useState("")
   const [drafts, setDrafts] = useState({ build: "", github: "" })
@@ -211,14 +235,14 @@ export function Studio({
       {mode === "review" && children}
       {reviewId && ranking?.length && enabled ? (
         <div className={s.follow}>
-          <button
-            disabled={!history}
-            onClick={() => handoff(trackerDraft(ranking), true)}
-          >
+          <button disabled={opening} onClick={openTracker}>
             <Orbit size={17} />
-            Turn this review into an action tracker
+            {opening ? "Opening…" : "Open weekly action tracker"}
             <ArrowRight size={15} />
           </button>
+          <p className="mt-2 text-xs">
+            Saved to Tinker · Crew can read these actions · Free to open
+          </p>
         </div>
       ) : null}
       {warning && <p role="alert">{warning}</p>}

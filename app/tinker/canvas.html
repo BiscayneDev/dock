@@ -1002,7 +1002,7 @@ function create(kind,data={}){
  add({...p,...data},false);if(kind!=='note')toast('Drag the title to move · F fits everything')
 }
 function fork(a,vary=false){let copy={...structuredClone(a),id:uid(),left:a.left+a.w+38,top:a.top+10,angle:0,version:a.version+1}
- delete copy.release;delete copy.brief;delete copy.slug;delete copy.family;if(vary){copy.theme=(copy.theme+1)%4;copy.seed++;if(a.kind==='beat'){copy.bpm=Math.min(170,a.bpm+8);copy.pattern=a.pattern.slice(1)+a.pattern[0]}}
+ delete copy.crewRead;delete copy.release;delete copy.brief;delete copy.slug;delete copy.family;if(vary){copy.theme=(copy.theme+1)%4;copy.seed++;if(a.kind==='beat'){copy.bpm=Math.min(170,a.bpm+8);copy.pattern=a.pattern.slice(1)+a.pattern[0]}}
  add(copy,true)}
 function remove(a){keep();board.items.splice(board.items.indexOf(a),1);card(a).remove();select(null);save()}
 function arrange(){keep();let px=0,py=0,h=0;board.lines=[];for(const a of board.items){if(px+a.w>1180){px=0;py+=h+52;h=0}a.left=px;a.top=py;a.angle=0;position(a);px+=a.w+36;h=Math.max(h,card(a).offsetHeight)}fit();save()}
@@ -1044,7 +1044,7 @@ function pop(e,options){menu.replaceChildren();for(const [name,fn] of options){l
  menu.hidden=false;menu.style.left=clamp(e.clientX,8,innerWidth-menu.offsetWidth-9)+'px';menu.style.top=clamp(e.clientY,8,innerHeight-menu.offsetHeight-8)+'px'}
 document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.hidden=true},true)
 function options(a,e){select(a);const note=a.kind==='note'
- pop(e,[...(!note?[['Open full size',()=>focusCard(a)],['Edit HTML copy',()=>editor(a)],['Try in Agency ↗',()=>review(a)],['Invite testers',()=>invite(a)],['Download HTML',()=>download(a)],['Rename',()=>{panel('Experiment name','<form><input maxlength=50 required><button class="full blue">Save</button></form>');let field=$('dialog input');field.value=a.name;field.select();$('dialog form').onsubmit=e=>{e.preventDefault();keep();a.name=field.value.trim()||a.name;card(a).querySelector('b').textContent=a.name;D.close();save()}}]]:[]),['Duplicate',()=>fork(a)],...(['radio','orbit','beat'].includes(a.kind)?[['Remix variation',()=>fork(a,true)]]:[]),['Straighten',()=>{keep();a.angle=0;position(a);save()}],['Remove',()=>remove(a)]])}
+ pop(e,[...(isTracker(a)&&embedded?[[a.crewRead?'Stop sharing records with crew':'Let crew read saved records',()=>{a.crewRead=!a.crewRead;save();toast(a.crewRead?'Crew access enabled after sync':'Crew access removed after sync')}]]:[]),...(!note?[['Open full size',()=>focusCard(a)],['Edit HTML copy',()=>editor(a)],['Try in Agency ↗',()=>review(a)],['Invite testers',()=>invite(a)],['Download HTML',()=>download(a)],['Rename',()=>{panel('Experiment name','<form><input maxlength=50 required><button class="full blue">Save</button></form>');let field=$('dialog input');field.value=a.name;field.select();$('dialog form').onsubmit=e=>{e.preventDefault();keep();a.name=field.value.trim()||a.name;card(a).querySelector('b').textContent=a.name;D.close();save()}}]]:[]),['Duplicate',()=>fork(a)],...(['radio','orbit','beat'].includes(a.kind)?[['Remix variation',()=>fork(a,true)]]:[]),['Straighten',()=>{keep();a.angle=0;position(a);save()}],['Remove',()=>remove(a)]])}
 function choices(title,list,fn){
  panel(title,'<div class=chooser></div>')
  for(const [name,info,k,val] of list){const b=document.createElement('button');b.className='row';b.innerHTML='<div class=symbol>'+icon(k,23)+'</div><div><b>'+esc(name)+'</b><small>'+esc(info)+'</small></div>';b.onclick=()=>{D.close();fn(val)};$('.chooser').append(b)}

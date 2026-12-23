@@ -132,6 +132,8 @@ function eventFromRow(r: Record<string, unknown>): RunEvent {
 }
 
 export interface EnqueueInput {
+  /** Server-generated idempotency key for a single tracker check. */
+  trackerRunId?: string
   workspaceId: string
   ownerId: string
   projectId: string | null
@@ -190,6 +192,7 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   const { data, error } = await supabase
     .from("task_runs")
     .insert({
+      ...(input.trackerRunId ? { id: input.trackerRunId } : {}),
       workspace_id: input.workspaceId,
       owner_id: input.ownerId,
       project_id: input.projectId,

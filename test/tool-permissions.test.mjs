@@ -17,6 +17,7 @@ const TOOLS = [
   "write_deliverable",
   "propose_github_issue",
   "propose_github_pr",
+  "tinker_records",
   "inspect_workspace",
   "stage_swarm_brief",
   "buoy_discover",
@@ -34,7 +35,7 @@ const TOOLS = [
 test("plan mode permissions", () => {
   const perms = Object.fromEntries(permissionsFor("plan").map(p => [p.tool, p]));
   assert.deepEqual([...TOOLS].sort(), Object.keys(perms).sort());
-  for (const t of ["read", "grep", "glob", "webfetch", "web_search", "inspect_workspace", "buoy_discover", "github_list_files", "github_read_file", "google_calendar_events", "gmail_search"]) {
+  for (const t of ["read", "grep", "glob", "webfetch", "web_search", "inspect_workspace", "tinker_records", "buoy_discover", "github_list_files", "github_read_file", "google_calendar_events", "gmail_search"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
   for (const t of ["write", "edit", "diagnostics", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "stage_swarm_brief", "buoy_call", "create_usdc_paylink", "propose_x402_endpoint", "propose_payout_change", "render_html_preview"]) {
@@ -57,7 +58,7 @@ test("explore mode permissions", () => {
     assert.deepEqual(perms[t], { tool: t, allowed: true, ask: false });
   }
   assert.deepEqual(perms.bash, { tool: "bash", allowed: false, ask: true });
-  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "inspect_workspace", "stage_swarm_brief", "buoy_call", "create_usdc_paylink", "propose_x402_endpoint", "propose_payout_change", "render_html_preview"]) {
+  for (const t of ["write", "edit", "webfetch", "diagnostics", "memory", "flag_knowledge", "write_deliverable", "propose_github_issue", "propose_github_pr", "inspect_workspace", "tinker_records", "stage_swarm_brief", "buoy_call", "create_usdc_paylink", "propose_x402_endpoint", "propose_payout_change", "render_html_preview"]) {
     assert.deepEqual(perms[t], { tool: t, allowed: false, ask: false }, t);
   }
 });

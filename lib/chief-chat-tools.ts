@@ -1,3 +1,4 @@
+import {readRecords,recordsDescription,recordsSchema,type RecordsQuery} from "./tinker/records.ts"
 import { recallOrder, recordRecall, type BeaconRecall } from "./beacon-recall.ts"
 import { jsonSchema, tool } from "ai"
 import type { AssistantContext } from "@/lib/assistant-store"
@@ -586,5 +587,10 @@ export function buildChiefExecutiveTools(input: {
     }),
   }
 
+  if(input.ctx.role==="owner") tools.tinker_records=tool({
+    description:recordsDescription,
+    inputSchema:jsonSchema<RecordsQuery>(recordsSchema),
+    execute:async args=>withSpan("tinker_records",()=>readRecords(adminClient(),{workspaceId:input.ctx.workspaceId,ownerId:input.ctx.userId},args))
+  })
   return { tools, stagedBriefIds, htmlPreviews, usedTools, toolSpans }
 }

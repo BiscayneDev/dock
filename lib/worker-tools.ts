@@ -1,3 +1,4 @@
+import {readRecords,recordsDescription,recordsSchema,type RecordsQuery} from "./tinker/records.ts"
 import { recallOrder, recordRecall, type BeaconRecall } from "./beacon-recall.ts"
 import { jsonSchema, tool, type ToolSet } from "ai"
 import type { SupabaseClient } from "@supabase/supabase-js"
@@ -104,6 +105,7 @@ export type StageCommerceProposalCaller = (params: {
 }) => Promise<{ decisionId: string; artifactRef: string; artifactHash: string }>
 
 export interface WorkerToolsContext {
+  trackerAccess?: boolean
   beacon?: BeaconRecall
   admin: SupabaseClient
   workspaceId: string
@@ -1708,6 +1710,16 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
     })
   }
 
+  if(ctx.trackerAccess)candidates.tinker_records=tool({
+    description:recordsDescription,
+    inputSchema:jsonSchema<RecordsQuery>(recordsSchema),
+    execute:async args=>{
+      if(!isToolAllowed("tinker_records"))return {error:"denied"}
+      const result=await readRecords(ctx.admin,ctx,args)
+      await writeEvent(EVENT.toolCall,{tool:"tinker_records",label:"Read shared Tinker records",count:result.tools?.[0]?.count,revision:result.tools?.[0]?.revision})
+      return result
+    },
+  })
   const permitted: ToolSet = {}
   for (const [name, def] of Object.entries(candidates)) {
     if (isToolAllowed(name)) {

@@ -24,6 +24,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     write_deliverable: [false, false],
     propose_github_issue: [false, false],
     propose_github_pr: [false, false],
+    tinker_records: [true, false],
     inspect_workspace: [true, false],
     stage_swarm_brief: [false, false],
     buoy_discover: [true, false],
@@ -57,6 +58,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     // never touch GitHub until a human approves the exact hash on /inbox.
     propose_github_issue: [true, false],
     propose_github_pr: [true, false],
+    tinker_records: [true, false],
     inspect_workspace: [true, false],
     stage_swarm_brief: [true, false],
     buoy_discover: [true, false],
@@ -85,6 +87,7 @@ const PERMISSIONS: Record<RunMode, Record<string, Rule>> = {
     write_deliverable: [false, false],
     propose_github_issue: [false, false],
     propose_github_pr: [false, false],
+    tinker_records: [false, false],
     inspect_workspace: [false, false],
     stage_swarm_brief: [false, false],
     buoy_discover: [true, false],
@@ -161,6 +164,7 @@ export const DEFAULT_TOOL_DENY: Record<RunMode, readonly string[]> = {
   ],
   build: [],
   explore: [
+    "tinker_records",
     "write",
     "edit",
     "webfetch",
