@@ -16,7 +16,13 @@ async function fingerprint(output: string) {
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-export function RunFeedback({ runId, output }: { runId: string; output: string }) {
+export function RunFeedback({ runId, output, chat = false, onSaved }: {
+  runId: string
+  output: string
+  chat?: boolean
+  onSaved?: () => void
+}) {
+  const view = chat || onSaved ? "Beacon" : "Work"
   const id = useId()
   const [review, setReview] = useState<Review | null>(null)
   const [rating, setRating] = useState<Review["rating"]>(null)
@@ -35,10 +41,10 @@ export function RunFeedback({ runId, output }: { runId: string; output: string }
     setError("")
     setMessage("")
     try {
-      const url = "/api/runs/" + encodeURIComponent(runId) + "/learning"
+      const url = (chat ? "/api/messages/" : "/api/runs/") + encodeURIComponent(runId) + "/learning"
       const withdrawing = action === "withdraw"
       if (action === "save" && (!valid || review?.stale || await fingerprint(output) !== review?.outputHash)) {
-        setError("The output has changed. Refresh Work before reviewing it.")
+        setError(`The output has changed. Refresh ${view} before reviewing it.`)
         return
       }
       const response = await fetch(url, action === "load" ? { cache: "no-store" } : {
@@ -54,7 +60,7 @@ export function RunFeedback({ runId, output }: { runId: string; output: string }
       })
       if (!response.ok) {
         setError(response.status === 409
-          ? "This review or output changed. Refresh Work to see the latest version."
+          ? `This review or output changed. Refresh ${view} to see the latest version.`
           : response.status === 422
             ? "Check the note length and remove contact details or secrets before sharing."
             : response.status === 403
@@ -71,9 +77,10 @@ export function RunFeedback({ runId, output }: { runId: string; output: string }
       } else {
         setReview(null)
         setMessage(withdrawing ? "Review withdrawn. History kept in Dock." : saved.share ? "Feedback shared with Loft." : "Private review saved.")
+        onSaved?.()
       }
     } catch {
-      setError("Couldn’t verify the review. Refresh Work and try again.")
+      setError(`Couldn’t verify the review. Refresh ${view} and try again.`)
     } finally {
       setBusy(false)
     }
@@ -94,7 +101,7 @@ export function RunFeedback({ runId, output }: { runId: string; output: string }
           setShare(false)
         }}
       >
-        {review ? "Close review" : busy ? "Loading review…" : "Review this output"}
+        {review ? "Close review" : busy ? "Loading review…" : chat ? "Review this reply" : "Review this output"}
       </button>
       <span role="status" className="ml-2">{message}</span>
       <div id={id}>
@@ -123,7 +130,7 @@ export function RunFeedback({ runId, output }: { runId: string; output: string }
                 {review.share && <p>Your previous note is shared. Saving privately stops future use.</p>}
                 <label className="flex items-start gap-2">
                   <input type="checkbox" className="mt-1" checked={share} onChange={e => setShare(e.target.checked)} />
-                  Let Loft use my rating and note to evaluate future work in this workspace. No model training.
+                  Let Loft and Beacon use my rating and note to evaluate work in this workspace. No model training.
                 </label>
                 <button type="button" className="dock-action" disabled={!valid} onClick={() => void request("save")}>
                   {share ? "Save and share note" : "Save privately"}

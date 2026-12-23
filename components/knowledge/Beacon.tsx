@@ -1,5 +1,8 @@
 "use client"
 
+import { BeaconTrends } from "./BeaconTrends"
+import { BeaconReview } from "./BeaconReview"
+import type { Observation } from "@/lib/beacon-trends"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 import { ArrowUpRight, BookOpen, RefreshCw, Shapes, Wrench } from "lucide-react"
@@ -18,6 +21,7 @@ type Lesson = {
   advice: string
 }
 type Report = {
+  observations: Observation[]
   runs: number
   completed: number
   reportedUsd: number
@@ -263,7 +267,7 @@ function Lessons({ lessons }: { lessons: Lesson[] }) {
   )
 }
 
-function Recent({ recent }: { recent: Report["recent"] }) {
+function Recent({ recent, onSaved }: { recent: Report["recent"]; onSaved: () => void }) {
   return (
     <section className="min-w-0">
       <h3 className="mb-2 flex min-h-9 items-center text-base font-medium">Recent runs</h3>
@@ -288,6 +292,9 @@ function Recent({ recent }: { recent: Report["recent"] }) {
                 {relativeTime(run.at)}
               </time>
             </div>
+            {run.status === "succeeded" && (
+              <BeaconReview id={run.id} surface={run.surface} onSaved={onSaved} />
+            )}
             {!!run.applied.length && (
               <p className="mt-1.5 text-[13px] leading-relaxed text-teal-200">
                 Guidance received · {run.applied.map(label).join(" · ")}
@@ -360,13 +367,21 @@ export function Beacon() {
         </div>
       </details>
       {!loading && result?.error && <ErrorNote message={result.error} />}
+      {report && report.observations?.length > 0 && (
+        <BeaconTrends
+          rows={report.observations}
+          agentName={agentName}
+          label={label}
+          onSaved={() => setRevision((n) => n + 1)}
+        />
+      )}
       {report && <Costs report={report} />}
       {report &&
         (report.runs ? (
           <>
             <div className="grid gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:gap-12">
               <Lessons lessons={report.lessons} />
-              <Recent recent={report.recent} />
+              <Recent recent={report.recent} onSaved={() => setRevision((n) => n + 1)} />
             </div>
           </>
         ) : (

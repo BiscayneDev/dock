@@ -62,7 +62,7 @@ function cost(events: RunEventLike[]) {
   return { usd: estimated ? estimates + (total ?? 0) : total, estimated }
 }
 
-export function beaconReport(rows: Evidence[]) {
+export function beaconReport(rows: Evidence[], recentLimit=12) {
   const stats = new Map<string, Lesson>()
   let reportedUsd = 0,
     estimatedUsd = 0,
@@ -136,7 +136,7 @@ export function beaconReport(rows: Evidence[]) {
     priced,
     estimated,
     lessons,
-    recent: recent.slice(0, 12),
+    recent: recent.slice(0, recentLimit),
   }
 }
 

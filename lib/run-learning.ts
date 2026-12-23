@@ -23,14 +23,16 @@ async function readBody(request: Request) {
   return JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(bytes.subarray(0, size)))
 }
 
-export async function handleLearning(request: Request, ctx: AssistantContext | null, run: string) {
+export async function handleLearning(request: Request, ctx: AssistantContext | null, run: string, source: "run" | "chat" = "run") {
   if (!ctx || ctx.role !== "owner") return reply(null, ctx ? 403 : 401)
   const { supabase, workspaceId, userId } = ctx
   const url = new URL(request.url)
-  const scope = { p_workspace_id: workspaceId, p_run_id: run }
+  const scope = source === "chat"
+    ? { p_workspace_id: workspaceId, p_message_id: run }
+    : { p_workspace_id: workspaceId, p_run_id: run }
   const identity = { workspace_id: workspaceId, run_id: run, actor_id: userId }
   if (request.method === "GET") {
-    const { data, error } = await supabase.rpc("read_run_learning", scope)
+    const { data, error } = await supabase.rpc(source === "chat" ? "read_chat_learning" : "read_run_learning", scope)
     if (error) return reply(null, 503)
     if (!data) return reply(null, 404)
     if (!url.search) return reply(data)
@@ -58,7 +60,7 @@ export async function handleLearning(request: Request, ctx: AssistantContext | n
   } catch {
     return reply(null, 422)
   }
-  const { data, error } = await supabase.rpc("review_run_learning", {
+  const { data, error } = await supabase.rpc(source === "chat" ? "review_chat_learning" : "review_run_learning", {
     ...scope, p_revision: revision, p_rating: rating, p_lesson: lesson, p_share: share, p_output_hash: hash,
   })
   if (error) {
