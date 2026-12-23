@@ -1066,20 +1066,25 @@ async function review(a){
  const button=D.querySelector('.ink'),status=D.querySelector('[role=status]'),link=D.querySelector('a')
  D.querySelector('pre').textContent=a.html
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(a.html))),v=>v.toString(16).padStart(2,'0')).join('')
- async function submit(action){
+ async function submit(action,upgrade){
    status.textContent=action==='review'?'Checking saved revision…':'Publishing privately…'
    button.disabled=true
    try{
      const response=await fetch('/tinker/agency',{method:'POST',headers:{'Content-Type':'application/json','x-tinker':'1'},
-       body:JSON.stringify({action,hash,runId:a.runId,confirm:action==='publish'?'private':undefined})})
+       body:JSON.stringify({action,upgrade,hash,runId:a.runId,confirm:action==='publish'?'private':undefined})})
      const data=await response.json()
      if(!response.ok)throw Error(data.error||'Publisher unavailable.')
      if(data.url){
        const [handle,slug]=new URL(data.url).pathname.slice(2).split('/')
-       a.release={url:data.url,handle,slug,version:'0.1.1'};save()
-       status.textContent='Published privately to @'+handle
+       a.release={url:data.url,handle,slug,version:data.version};save()
+       status.textContent='Published privately to @'+handle+' · v'+data.version
        link.hidden=false;link.href=data.url;link.textContent='Open in Agency ↗'
-       button.hidden=true;return
+       if(data.upgrade){
+         status.textContent+=' · Update the runtime to repair launch issues. The snapshot and visibility stay the same.'
+         button.textContent='Update privately to v'+data.upgrade
+         button.disabled=false;button.onclick=()=>submit('publish',data.upgrade)
+       }else button.hidden=true
+       return
      }
      if(data.connect){
        status.textContent='Connect @'+data.handle+' and reopen this review.'

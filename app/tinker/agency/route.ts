@@ -10,7 +10,7 @@ export const maxDuration=120
 const reply=(value:object,status=200)=>Response.json(value,{status,headers:{"Cache-Control":"no-store"}})
 const fail=(error:string,status=409)=>reply({error},status)
 const redirect_uri=agency+"/api/v1/oauth/cli/code"
-type Receipt={publishId:string;hash:string;verifyUrl?:string;url?:string}
+type Receipt={publishId:string;version?:string;hash:string;verifyUrl?:string;url?:string}
 
 export async function POST(request:Request){
   if(request.headers.get("x-tinker")!=="1" || request.headers.get("origin")!==new URL(request.url).origin)
@@ -91,7 +91,13 @@ export async function POST(request:Request){
     const path="releases/"+runId
     let receipt=await load<Receipt>(path)
     if(receipt && receipt.hash!==hash)return fail("Release source changed.")
-    if(receipt?.url)return reply({url:receipt.url})
+    if(receipt?.url){
+      const previous=receipt.version ?? "0.1.1"
+      if(previous===version)return reply({url:receipt.url,version})
+      if(action==="review")return reply({url:receipt.url,version:previous,upgrade:version})
+      if(body.upgrade!==version)return fail("Review and confirm the runtime update first.")
+      receipt=null
+    }
     let login=await load<Login>("login")
     if(!login)return reply({connect:true,handle})
     if(action==="review")return reply({name,handle,verifyUrl:receipt?.verifyUrl})
@@ -107,7 +113,7 @@ export async function POST(request:Request){
       const upload=await fetch(init.uploadUrl,{method:"PUT",body:new Uint8Array(zip),redirect:"error",
         signal:AbortSignal.timeout(25000),headers:{"Content-Type":"application/octet-stream"}})
       if(!upload.ok)throw Error("Upload failed")
-      receipt={publishId:init.publishId,hash}
+      receipt={publishId:init.publishId,hash,version}
       if(init.verifyUrl){
         const verify=new URL(init.verifyUrl)
         if(verify.origin!==agency || !verify.pathname.startsWith("/publish/"))throw Error("Invalid approval URL")
@@ -123,8 +129,8 @@ export async function POST(request:Request){
     if(![1,"PUBLISH_STATUS_COMPLETE"].includes(result.status)||result.agent?.name!==name||result.agent.version!==version)
       return fail("Agency did not confirm the release. Check the agent in Agency.")
     const url=agency+"/@"+handle+"/"+name
-    await save(path,{hash,publishId:receipt.publishId,url})
-    return reply({url})
+    await save(path,{hash,publishId:receipt.publishId,url,version})
+    return reply({url,version})
   }catch{
     if(action==="status")return fail("Could not verify Agency. Retry the check or reconnect if your grant expired.",502)
     return fail("Could not finish "+stage+". Check Agency before retrying.",502)

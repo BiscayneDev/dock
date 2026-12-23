@@ -24,6 +24,11 @@ test("release packages exactly the selected document as data",async()=>{
   const html='<title>Test</title><script>throw Error("never run")</script>'
   const zip=unzipSync(await pack("12345678",html))
   const read=path=>Buffer.from(zip[path]).toString()
+  const manifest=JSON.parse(read("agent.json"))
+  assert.equal(manifest.protocol,"portal.v1")
+  assert.equal(manifest.network,"none")
+  assert.deepEqual(manifest.runtime.model.default,{type:"llm",capabilities:[],optional:false})
+  assert.deepEqual(manifest.runtime.pay,[])
   const lock=JSON.parse(read("ai.lock.json"))
   for(const file of lock.files)assert.equal(file.sha256,digest(zip[file.path]))
   assert.equal(lock.bundle.name,"dock-test-12345678")
