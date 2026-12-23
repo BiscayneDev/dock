@@ -4,7 +4,7 @@
 
 export type KnowledgeType = "skill" | "domain" | "data_access"
 export type DocStatusFilter = "active" | "stale" | "superseded"
-export type TypeFilter = "all" | KnowledgeType
+export type TypeFilter = "all" | "github" | KnowledgeType
 export type StatusFilter = "all" | DocStatusFilter
 
 export interface KnowledgeDocument {
@@ -17,7 +17,7 @@ export interface KnowledgeDocument {
   trustTier?: string | null
   freshness?: string | null
   tags?: string[] | null
-  sources?: string[] | null
+  sources?: Array<string | { resource?: string | null; title?: string | null; id?: string }> | null
   staleAfter?: string | null
   supersededBy?: string | null
   contentHash?: string | null

@@ -505,10 +505,10 @@ function InboxInner() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="dock-entry-title">Inbox</h1>
         <Link
-          href="/assistant"
+          href="/assistant?prefill=Summarize%20my%20latest%20workspace%20updates%20and%20highlight%20decisions%20that%20need%20me."
           className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--dock-ink)] px-4 text-sm font-medium text-[var(--dock-panel)]"
         >
-          Ask Chief <ArrowUpRight aria-hidden size={15} />
+          Brief me <ArrowUpRight aria-hidden size={15} />
         </Link>
       </header>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--dock-line)]">

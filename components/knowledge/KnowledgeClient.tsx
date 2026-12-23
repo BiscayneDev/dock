@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import type {
@@ -18,17 +18,13 @@ import type {
   TypeFilter,
 } from "./types"
 import {
-  badgeFor,
   countOf,
-  DOC_STATUSES,
   errorMessage,
-  freshnessBadge,
   isPending,
   relativeTime,
-  trustBadge,
   typeBadge,
 } from "./format"
-import { Badge, GhostButton } from "./badges"
+import { GhostButton } from "./badges"
 import { GithubSync } from "./GithubSync"
 import { DocViewer } from "./DocViewer"
 import { FlagsQueue } from "./FlagsQueue"
@@ -38,6 +34,7 @@ type KnowledgeTab = "library" | "curation"
 
 const TYPE_TABS: Array<{ id: TypeFilter; label: string }> = [
   { id: "all", label: "All" },
+  { id: "github", label: "GitHub" },
   { id: "skill", label: "Skills" },
   { id: "domain", label: "Domain" },
   { id: "data_access", label: "Data access" },
@@ -56,7 +53,7 @@ function normalizeKnowledgeTab(raw: string | null): KnowledgeTab {
 }
 
 function normalizeTypeFilter(raw: string | null): TypeFilter {
-  if (raw === "skill" || raw === "domain" || raw === "data_access") return raw
+  if (raw === "github" || raw === "skill" || raw === "domain" || raw === "data_access") return raw
   return "all"
 }
 
@@ -73,16 +70,14 @@ function KnowledgeInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const activeTab = normalizeKnowledgeTab(searchParams.get("tab"))
-  const urlType = normalizeTypeFilter(searchParams.get("type"))
+  const typeFilter = normalizeTypeFilter(searchParams.get("type"))
 
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>(urlType)
+
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [searchInput, setSearchInput] = useState("")
   const [debouncedQuery, setDebouncedQuery] = useState("")
 
-  useEffect(() => {
-    setTypeFilter(urlType)
-  }, [urlType])
+
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(searchInput.trim()), 180)
@@ -102,7 +97,6 @@ function KnowledgeInner() {
 
   const selectType = useCallback(
     (next: TypeFilter) => {
-      setTypeFilter(next)
       const params = new URLSearchParams(searchParams.toString())
       if (next === "all") params.delete("type")
       else params.set("type", next)
@@ -135,27 +129,32 @@ function KnowledgeInner() {
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
 
+  const docRequest = useRef<symbol | null>(null)
   const loadDocs = useCallback(async () => {
+    const request = Symbol()
+    docRequest.current = request
     setDocsLoading(true)
     try {
       const params = new URLSearchParams()
-      if (typeFilter !== "all") params.set("type", typeFilter)
+      if (typeFilter !== "all" && typeFilter !== "github") params.set("type", typeFilter)
       if (statusFilter !== "all") params.set("status", statusFilter)
       if (debouncedQuery) params.set("q", debouncedQuery)
       const qs = params.toString()
       const data = await fetchJson<DocsResponse | KnowledgeDocument[]>(
         `/api/knowledge/docs${qs ? `?${qs}` : ""}`,
       )
+      if (request !== docRequest.current) return
       const payload = data as DocsResponse | KnowledgeDocument[] | null
       const list = Array.isArray(payload)
         ? payload
         : (payload as Partial<DocsResponse> | null)?.documents
-      setDocs(Array.isArray(list) ? list : [])
+      const results = Array.isArray(list) ? list : []
+      setDocs(typeFilter === "github" ? results.filter(doc => doc.docId?.startsWith("repo/")) : results)
       setDocsError(null)
     } catch (e) {
-      setDocsError(errorMessage(e, "Could not load documents."))
+      if (request === docRequest.current) setDocsError(errorMessage(e, "Could not load documents."))
     } finally {
-      setDocsLoading(false)
+      if (request === docRequest.current) setDocsLoading(false)
     }
   }, [typeFilter, statusFilter, debouncedQuery])
 
@@ -192,27 +191,20 @@ function KnowledgeInner() {
   }, [])
 
   useEffect(() => {
-    void loadDocs()
+    const timer = window.setTimeout(() => void loadDocs(), 0)
+    return () => {
+      clearTimeout(timer)
+      docRequest.current = null
+    }
   }, [loadDocs])
 
   useEffect(() => {
-    void loadFlags()
-  }, [loadFlags])
-
-  useEffect(() => {
-    void loadProposals()
-  }, [loadProposals])
-
-  useEffect(() => {
-    if (docs.length === 0) {
-      setSelectedId(null)
-      return
-    }
-    setSelectedId((current) => {
-      if (current && docs.some((doc) => doc.id === current)) return current
-      return docs[0]?.id ?? null
-    })
-  }, [docs])
+    const timer = window.setTimeout(() => {
+      void loadFlags()
+      void loadProposals()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [loadFlags, loadProposals])
 
   const sortedProposals = useMemo(
     () =>
@@ -231,7 +223,7 @@ function KnowledgeInner() {
   )
 
   const selectedDoc = useMemo(
-    () => docs.find((doc) => doc.id === selectedId) ?? null,
+    () => docs.find((doc) => doc.id === selectedId) ?? docs[0] ?? null,
     [docs, selectedId],
   )
 
@@ -545,32 +537,31 @@ function KnowledgeInner() {
               ) : (
                 <ul className="flex max-h-[640px] flex-col divide-y overflow-y-auto" style={{ borderColor: "var(--dock-line)" }}>
                   {docs.map((doc) => {
-                    const selected = doc.id === selectedId
+                    const selected = doc.id === selectedDoc?.id
                     return (
                       <li key={doc.id} style={{ borderColor: "var(--dock-line)" }}>
                         <button
                           type="button"
-                          onClick={() => setSelectedId(doc.id)}
+                          onClick={() => {
+                            setSelectedId(doc.id)
+                            if (window.matchMedia("(max-width: 1023px)").matches)
+                              document.getElementById("document-viewer")?.scrollIntoView({block:"start"})
+                          }}
                           className="flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors hover:bg-[var(--dock-selection)]"
                           style={{
                             backgroundColor: selected ? "var(--dock-selection)" : "transparent",
                           }}
                           aria-pressed={selected}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <Badge style={typeBadge(doc.type)} />
-                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums" style={{ color: "#6b6b73" }}>
-                              {relativeTime(doc.updatedAt)}
-                            </span>
-                          </div>
-                          <span className="text-[13.5px] font-medium leading-snug" style={{ color: "var(--dock-ink)" }}>
-                            {doc.title || "Untitled document"}
+                          <span className="text-sm font-medium leading-snug [overflow-wrap:anywhere]">
+                            {doc.title?.replace(/^Repo: /, "") || "Untitled document"}
                           </span>
-                          <div className="flex flex-wrap gap-1">
-                            <Badge style={trustBadge(doc.trustTier)} />
-                            <Badge style={freshnessBadge(doc)} />
-                            {doc.status ? <Badge style={badgeFor(DOC_STATUSES, doc.status)} /> : null}
-                          </div>
+                          <span className="flex w-full items-center justify-between gap-2 text-xs text-[var(--dock-ink-2)]">
+                            <span>{doc.docId?.startsWith("repo/") ? "GitHub" : typeBadge(doc.type).label}
+                              {doc.status && doc.status !== "active" ? " · " + doc.status : ""}
+                            </span>
+                            <span>{relativeTime(doc.updatedAt)}</span>
+                          </span>
                         </button>
                       </li>
                     )
@@ -580,12 +571,12 @@ function KnowledgeInner() {
             </div>
 
             <div
-              className="self-start rounded-[10px] border p-4 sm:p-5"
+              className="min-w-0 scroll-mt-4 self-start rounded-[10px] border p-4 sm:p-5"
               style={{
                 backgroundColor: "var(--dock-panel)",
                 borderColor: "var(--dock-line)",
               }}
-              data-testid="document-viewer"
+              id="document-viewer" data-testid="document-viewer"
             >
               <DocViewer doc={selectedDoc} />
             </div>
