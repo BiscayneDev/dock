@@ -256,7 +256,12 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         if webView === online {
             let url = navigationAction.request.url
-            let allowed = url?.scheme == "https" || matchesOrigin(url)
+            // WebKit uses about:srcdoc for sandboxed Tinker cards and about:blank
+            // while switching preview frames. Never open either as the main page.
+            let preview = navigationAction.targetFrame?.isMainFrame == false
+                && matchesOrigin(webView.url)
+                && (url?.absoluteString == "about:srcdoc" || url?.absoluteString == "about:blank")
+            let allowed = preview || url?.scheme == "https" || matchesOrigin(url)
             if allowed, navigationAction.targetFrame == nil {
                 decisionHandler(.cancel)
                 webView.load(navigationAction.request)
