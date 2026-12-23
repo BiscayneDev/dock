@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createHash } from "node:crypto"
 import { key } from "./stable-id.ts"
-import { actionDocument } from "./actions.ts"
+import { actionDocument, previousWeeklyTemplates } from "./actions.ts"
 import { sharedRows } from "./records.ts"
 import {
   applyVerdict,
@@ -150,11 +150,7 @@ export async function syncTracker(
   }
   if (!ok && mode === "enable") throw Error("Check GitHub access in Settings")
   const digest = createHash("sha256").update(card.html).digest("hex")
-  if (
-    digest === "ee5e799f314ecde65ea8e4d900c59cec2e90eef5d5eec008863e81bf0b09360d" || digest === "11a1d7466f2beb6cd60be5a6297d601a231c6e221fdd50395f0ae54545644b41" || digest === "40c0dbc9ee29f6d92d0919a770d14dd316ee07de5b046ff384b22d97a1ac2d12" || digest ===
-    "f92b47deae3ecb7f43ce8f7c163b663d4855f114af23ce58307ec222d27406ef"
-  )
-    card.html = actionDocument
+  if (previousWeeklyTemplates.includes(digest)) card.html = actionDocument
   snapshot.automation = {
     tool: s.toolId,
     at: new Date().toISOString(),

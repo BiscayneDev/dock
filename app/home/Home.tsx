@@ -82,6 +82,7 @@ export function Home({tracker,unavailable}:{tracker?:Tracker;unavailable?:boolea
       try{
         const data=await board({action:"read",conversationId:t.id,revision:state?0:start})
         if(stopped||(!state&&(t.revision!==start||saving)))return
+        if(!state)post("home-connected")
         const card=data.snapshot?.items?.find((a:{id:string})=>a.id===t.tool)
         if(state){
           if(!card||data.revision!==start)throw Error()

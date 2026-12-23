@@ -12,6 +12,15 @@ export function actionRows(bullets: { role: string; takeaway: string }[]) {
   }))
 }
 
+// Only original Dock templates can be upgraded or receive workspace activity.
+export const previousWeeklyTemplates = [
+  "2c460fef882486f48acb8d334af1f6cca6a973d6502b8e4bccdf96b0bf4e8c20",
+  "ee5e799f314ecde65ea8e4d900c59cec2e90eef5d5eec008863e81bf0b09360d",
+  "11a1d7466f2beb6cd60be5a6297d601a231c6e221fdd50395f0ae54545644b41",
+  "40c0dbc9ee29f6d92d0919a770d14dd316ee07de5b046ff384b22d97a1ac2d12",
+  "f92b47deae3ecb7f43ce8f7c163b663d4855f114af23ce58307ec222d27406ef",
+]
+
 export const actionDocument = String.raw`<!doctype html><html lang="en"><head><meta charset="utf-8">${trackerMeta}<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Weekly actions</title>
 <style>
@@ -141,6 +150,19 @@ details{margin-top:13px}summary{font-size:13px;color:var(--dim);padding:6px}
  .home .button{padding:8px}.home .eyebrow:before{display:none}
 }
 @media(prefers-reduced-motion:no-preference){.home .panel{animation:rise .32s ease-out both}.home #team{animation-delay:.08s}@keyframes rise{from{opacity:0;transform:translateY(5px)}}}
+
+@media(min-width:601px) and (max-width:769px){
+ .home aside .panel{max-height:none}
+ .home aside .title{margin-bottom:3px}
+ .home #attention .entry b{-webkit-line-clamp:1}
+ .home aside .entry{padding:5px 0;gap:7px}
+ .home aside .entry .copy{gap:1px}
+ .home aside .entry .avatar{width:25px;height:25px}
+ .home aside .subtle{margin-top:6px}
+ .home .hero{padding-block:14px}
+ .home h1{margin-block:9px 6px}
+ .home main{padding-top:13px;gap:13px}
+}
 </style></head><body>
 <header>
 <svg viewBox="0 0 700 170" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
@@ -405,7 +427,8 @@ window.addEventListener('message',e=>{
    if(e.data.unavailable)el('sync').textContent='Tracker unavailable. Reload to reconnect.'
  }
  if(e.data?.action==='home-saved'){homeRevision=e.data.revision;pendingSave=false;el('add').disabled=false;el('sync').textContent='Saved to Dock'}
- if(e.data?.action==='home-offline'){el('sync').textContent='Offline · Showing last saved actions'}
+ if(e.data?.action==='home-offline'&&!stale&&!pendingSave)el('sync').textContent='Refresh interrupted · Showing last saved actions'
+ if(e.data?.action==='home-connected'&&!stale&&!pendingSave)el('sync').textContent='Connected to Dock'
  if(e.data?.action==='home-conflict'){
    stale=true;pendingSave=false;el('sync').textContent='Not saved. Copy your edits before reloading.'
    const warning=node('div','This tracker changed or the connection failed. Your edits are not saved. Copy your actions before reloading. ','empty bad')
