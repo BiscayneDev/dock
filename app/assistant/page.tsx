@@ -227,16 +227,18 @@ function HomeView({
     setModelState(readStoredModel(catalog.defaultModel))
   }, [catalog.defaultModel])
 
+  const canvasDraft = useSearchParams().get("canvas") === "1"
   const consumed = useRef<string | null>(null)
   useEffect(() => {
     if (explore !== null) {
       // Wait for the authenticated workspace and its Chief, not the fallback roster.
-      if (!workspaceId || consumed.current === explore) return
+      if (!workspaceId || consumed.current === explore || (canvasDraft && !tinkerEnabled)) return
       consumed.current = explore
       const idea = consumeExploreDraft(workspaceId, explore)
       if (idea !== null) {
         setAgentId(null)
         setProjectId(null)
+        setSketch(canvasDraft)
         setText(idea)
       }
       router.replace("/assistant")
@@ -244,7 +246,7 @@ function HomeView({
       setText(prefill)
       router.replace("/assistant")
     }
-  }, [explore, workspaceId, prefill, router])
+  }, [explore, workspaceId, prefill, router, canvasDraft, tinkerEnabled])
 
   function setModel(ref: ModelRef) {
     setModelState(ref)

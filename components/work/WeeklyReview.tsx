@@ -10,6 +10,7 @@ import {
   weeklyTeam,
   type ReviewProject,
 } from "@/lib/weekly-review"
+import { Studio } from "./Studio"
 import styles from "./WeeklyReview.module.css"
 
 const usd = (cents: number) => "$" + (cents / 100).toFixed(2)
@@ -113,6 +114,7 @@ export function WeeklyReview({ id }: { id: string | null }) {
   const rows = brief && weeklyRows(brief.context)
   const result = brief?.synthesis
   return (
+    <Studio items={items} notice={notice} error={error} reviewId={id} ranking={result?.synthesizedBy !== "deterministic" ? result?.bullets : undefined}>
     <section aria-label="Hosted weekly review" className={styles.panel}>
       <header>
         <div>
@@ -299,5 +301,6 @@ export function WeeklyReview({ id }: { id: string | null }) {
         </footer>
       )}
     </section>
+    </Studio>
   )
 }

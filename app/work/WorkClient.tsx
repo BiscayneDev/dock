@@ -473,7 +473,7 @@ function WorkInner() {
             Work
           </h1>
           <p className="mt-1.5 text-[14px]" style={{ color: "var(--dock-ink-2)" }}>
-            Direct multi-agent swarms, manage active board work, and inspect repository health.
+            {activeTab === "projects" ? "Build a tool, work on a repository or review your week." : "Run a crew, manage tasks and review your projects."}
           </p>
         </div>
 

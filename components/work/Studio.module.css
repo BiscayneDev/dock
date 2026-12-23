@@ -1,0 +1,224 @@
+.studio {
+  background:
+    linear-gradient(90deg, #0a1625df, #0a17243d 80%),
+    linear-gradient(0deg, #0c1927 0%, transparent 70%),
+    url("/desktop/beacon.png") center 53% / cover;
+  color: #fffaf1;
+  border: 1px solid #ffffff25;
+  border-radius: 20px;
+  padding: clamp(16px, 3vw, 34px);
+  margin-bottom: 18px;
+}
+.top,
+.top nav,
+.top button,
+.top a,
+.bottom,
+.bottom button,
+.repo,
+.repo a,
+.examples,
+.history h3,
+.history a,
+.follow button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.top,
+.bottom {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.top nav {
+  flex-wrap: wrap;
+  gap: 2px;
+  background: #071523a8;
+  border: 1px solid #ffffff29;
+  border-radius: 14px;
+  padding: 4px;
+  backdrop-filter: blur(16px);
+}
+.top button,
+.examples button,
+.top a,
+.bottom button,
+.follow button {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 9px 13px;
+  border-radius: 10px;
+  transition:
+    background 0.18s,
+    color 0.18s;
+  cursor: pointer;
+}
+.top button:hover,
+.top a:hover,
+.examples button:hover {
+  background: #ffffff1f;
+}
+.top button[aria-pressed="true"] {
+  background: #fcf3e3;
+  color: #142235;
+}
+.top a,
+.examples button {
+  background: #081525aa;
+  border: 1px solid #ffffff32;
+}
+.body {
+  max-width: 760px;
+  margin: clamp(28px, 4vw, 54px) 0 0;
+}
+.body h2 {
+  font:
+    400 clamp(34px, 4vw, 52px) / 1.06 "Iowan Old Style",
+    Georgia,
+    serif;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+  text-shadow: 0 2px 14px #0006;
+}
+.body p {
+  font-size: 14px;
+  line-height: 1.6;
+  max-width: 490px;
+  color: #edf1f5;
+  margin: 12px 0 19px;
+  text-shadow: 0 1px 4px #03111f;
+}
+.paper {
+  padding: 14px;
+  background: #fbf9f4;
+  color: #182633;
+  border-radius: 16px;
+  box-shadow:
+    0 12px 35px #040e1b47,
+    inset 0 0 0 1px white;
+}
+.paper:focus-within {
+  outline: 2px solid #ffcc90;
+  outline-offset: 3px;
+}
+.paper textarea {
+  padding: 6px;
+  width: 100%;
+  font-size: 16px;
+  line-height: 1.5;
+  background: transparent;
+  outline: none;
+  resize: vertical;
+  min-height: 82px;
+}
+.paper textarea::placeholder {
+  color: #676e78;
+}
+.repo {
+  padding: 0 5px 10px;
+  border-bottom: 1px solid #162c421c;
+  margin-bottom: 8px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.repo select {
+  max-width: 80%;
+  color: inherit;
+  background: transparent;
+  font-weight: 600;
+}
+.repo a {
+  margin-left: auto;
+  gap: 3px;
+}
+.bottom {
+  padding-left: 6px;
+  font-size: 12px;
+  color: #576573;
+}
+.bottom button,
+.follow button {
+  background: #13283c;
+  color: #fff;
+}
+.bottom button:hover,
+.follow button:hover {
+  background: #254765;
+}
+.bottom button:disabled,
+.follow button:disabled {
+  background: #dee1e2;
+  color: #505c67;
+  cursor: default;
+}
+.examples {
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.examples button {
+  padding: 6px 12px;
+  border-radius: 24px;
+  font-size: 12px;
+}
+.history,
+.follow {
+  margin: 0 0 32px;
+  color: var(--dock-ink);
+}
+.history h3 {
+  font-size: 15px;
+  font-weight: 550;
+  margin: 24px 0 8px;
+}
+.history a {
+  font-size: 14px;
+  padding: 13px 8px;
+  border-bottom: 1px solid var(--dock-line);
+}
+.history a:hover {
+  background: var(--dock-panel);
+}
+.history span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.history small {
+  color: var(--dock-ink-2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .body {
+    animation: appear 0.32s ease-out;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+@media (max-width: 600px) {
+  .top button {
+    padding: 8px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .bottom button {
+    width: 100%;
+    justify-content: center;
+  }
+  .examples {
+    gap: 5px;
+  }
+  .top nav {
+    width: 100%;
+  }
+  .body {
+    margin-top: 22px;
+  }
+}
