@@ -23,3 +23,26 @@ test("standard launch goes Home while explicit project and brief links keep Work
   assert.match(s,/appendingPathComponent\("home"\)/)
   assert.equal(checkedDocument(actionDocument),actionDocument)
 })
+
+import {runInNewContext} from "node:vm"
+test("Home boots, loads tracker rows and opens a crew draft without submitting it",()=>{
+  const ids=new Map(),parent={postMessage:m=>messages.push(m)},messages=[]
+  const element=()=>({value:"",style:{setProperty(){}},classList:{add(){}},children:[],append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},setAttribute(){}})
+  for(const [,id] of actionDocument.matchAll(/id="([\w-]+)"/g))ids.set(id,element())
+  ids.get("filter").value="All actions"
+  ids.get("project").add=()=>{}
+  const document={body:element(),getElementById:id=>ids.get(id),createElement:element}
+  let receive
+  const script=actionDocument.split("<script>")[1].split("</script>")[0]
+  runInNewContext(script,{document,parent,window:{addEventListener:(name,handler)=>{if(name==="message")receive=handler}},Option:class{}})
+  const send=data=>receive({source:parent,data})
+  send({action:"home-ready",editable:true,revision:4})
+  send({action:"tracker-load",state:JSON.stringify([{project:"org/repo",action:"Check release",rank:1,status:"Open"}])})
+  send({action:"weekly-data",overview:{attention:[],crew:[]}})
+  assert.equal(ids.get("rows").children.length,1)
+  assert.equal(messages.length,0)
+  ids.get("project").value="org/repo"
+  ids.get("start").onclick()
+  assert.equal(messages[0].action,"home-crew")
+  assert.equal(messages[0].project,"org/repo")
+})

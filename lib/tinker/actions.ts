@@ -185,6 +185,7 @@ details{margin-top:13px}summary{font-size:13px;color:var(--dim);padding:6px}
 <textarea id="export" aria-label="CSV export" hidden readonly rows="5"></textarea>
 <dialog id="detail" aria-labelledby="heading"></dialog>
 <script>
+const el=id=>document.getElementById(id),statusList=['Open','In progress','Done']
 let homeRevision=0,home=false,editable=true,stale=false,pendingSave=false
 function send(action,fields={}){parent.postMessage({action,...fields},'*')}
 function brief(project='',goal='',id=''){send('home-crew',{project,goal,brief:id})}
@@ -192,7 +193,6 @@ el('start').onclick=()=>brief(el('project').value)
 el('tracker').onclick=()=>send('home-tracker')
 el('review').onclick=()=>send('home-work')
 let directory=[],notice="Loading projects…"
-const el=id=>document.getElementById(id),statusList=['Open','In progress','Done']
 let rows=[],loaded=false,overview=null,failed=false,more=false,moreCrew=false,at=null
 const node=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n}
 function button(text,fn,cls=''){const n=node('button',text,cls);n.onclick=fn;return n}
