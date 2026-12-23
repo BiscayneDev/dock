@@ -7,6 +7,7 @@ import { Copy, Check, RotateCcw, ChevronRight } from "lucide-react"
 import { getText, type AgentDef, type ProjectOption } from "./shared"
 import { TraceWaterfall } from "@/components/runs/TraceWaterfall"
 import type { ConversationEvent, ConversationRun } from "@/lib/conversations"
+import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
 import { BriefCard, LedgerPanel } from "./BriefCard"
@@ -220,6 +221,7 @@ function AnswerMessage({
 const sentInitialPrompts = new Set<string>()
 
 export function ChatThread({
+  tinkering = false, sketchDraft, onTinker,
   conversationId,
   agent,
   agents,
@@ -235,6 +237,9 @@ export function ChatThread({
   onProjectChange,
   projectEditable,
 }: {
+  tinkering?: boolean
+  sketchDraft?: string
+  onTinker?: () => void
   conversationId: string
   agent: AgentDef
   agents: AgentDef[]
@@ -250,7 +255,10 @@ export function ChatThread({
   onProjectChange?: (projectId: string | null) => void
   projectEditable?: boolean
 }) {
-  const [input, setInput] = useState("")
+  const [input, setInput] = useState(initialMessages.length ? "" : sketchDraft ?? "")
+  const [jump,setJump] = useState<{id:string}>()
+  const log = useRef<HTMLDivElement>(null)
+  const scrollThread = useCallback(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[])
   const composer = useRef<HTMLDivElement>(null)
   const refine = useCallback((draft: string) => {
     setInput(current => current ? `${current}\n\n${draft}` : draft)
@@ -372,8 +380,9 @@ export function ChatThread({
     : undefined
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
+    <Tinker model={model} open={tinkering} conversationId={conversationId} agent={agent} agents={agents} changeAgent={onAgentChange}
+      jump={jump} input={input} setInput={setInput} busy={busy} messages={messages} refresh={onRefresh} scroll={scrollThread}>
+      <div ref={log} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-[680px] flex-col gap-7 px-6 py-8">
           {messages.length === 0 && (
             <p className="pt-16 text-center text-[14px]" style={{ color: "var(--ink-3)" }}>
@@ -390,7 +399,7 @@ export function ChatThread({
                   >
                     <p className="whitespace-pre-wrap">{getText(message)}</p>
                   </div>
-                  {makeTask && (
+                  {makeTask && !tinkering && (
                     <button
                       type="button"
                       onClick={() => makeTask(getText(message))}
@@ -403,6 +412,11 @@ export function ChatThread({
                 </div>
               )
             }
+            const meta = message.metadata as {experiment?:string;kind?:string} | undefined
+            if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
+              <p className="whitespace-pre-wrap">{getText(message)}</p>
+              {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Show on canvas ↗</button>}
+            </div>
             return (
               <AnswerMessage
                 key={message.id}
@@ -418,8 +432,8 @@ export function ChatThread({
                 onSettled={() => {
                   onRefresh().catch(() => null)
                 }}
-                onMakeTask={makeTask}
-                onRefine={busy ? undefined : refine}
+                onMakeTask={tinkering ? undefined : makeTask}
+                onRefine={busy || tinkering ? undefined : refine}
               />
             )
           })}
@@ -438,7 +452,7 @@ export function ChatThread({
         </div>
       )}
 
-      <div ref={composer} className="mx-auto w-full max-w-[680px] px-6 pb-5 pt-2">
+      <div hidden={tinkering} ref={composer} className="mx-auto w-full max-w-[680px] px-6 pb-5 pt-2">
         {attachError && (
           <p className="mb-2 text-[12px]" style={{ color: "#f59e0b" }}>
             {attachError}
@@ -482,6 +496,6 @@ export function ChatThread({
           </p>
         )}
       </div>
-    </div>
+    </Tinker>
   )
 }

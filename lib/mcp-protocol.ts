@@ -1,7 +1,8 @@
+import { tinkerInput } from "./tinker/contract.ts"
 /**
  * MCP protocol surface (JSON-RPC 2.0 over HTTP POST).
  *
- * Pure module: no runtime imports, no I/O. The route in app/api/mcp/route.ts
+ * Pure module with no I/O. The route in app/api/mcp/route.ts
  * supplies the workspace, the scopes and the data access; this file defines what
  * a client may ask for and how a request is validated.
  */
@@ -162,6 +163,12 @@ export const MCP_TOOLS: ToolDefinition[] = [
       "Export portable workspace state as structured OKF markdown documents, recent briefs, and ledger entries ('own your swarm state').",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "read",
+  },
+  {
+    name: "dock_tinker_build",
+    description: "Queue a standalone HTML experiment with the workspace coding specialist. Use parentRunId for a revision. No publishing or repository tools. Read results with dock_get_run.",
+    inputSchema: tinkerInput,
+    scope: "file_run",
   },
   {
     name: "dock_file_run",

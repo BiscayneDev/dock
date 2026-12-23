@@ -1,0 +1,57 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { generateText } from 'ai'
+import { createOpenAI } from '@ai-sdk/openai'
+import { resolveModelRef, buildModel, collectRunTelemetry } from '../inference'
+import { createCapturingFetch, createShipyardCapture } from '../inference/shipyard-capture'
+import { inferenceOrigin, resolveRuntimeShipyardKey } from '../shipyard-connect-server'
+import { addEvent, addSpend, heartbeat, type TaskRun } from '../queue'
+import { canSpend, centsFromUsd, EVENT } from '../task-runs'
+import { orchestrateExperiment, readRef } from './contract'
+import { loadRoster } from '../briefs-store'
+import { codingAgent } from './delegate'
+import { readRevision } from './runs'
+
+// Executed only after the queue has claimed the run and checked its budget.
+// No general worker tools, repository context, deployment keys or side effects.
+export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:string,
+  estimate:number,deadline:number,signal?:AbortSignal){
+  if(process.env.DOCK_TINKER_WORKSPACE && process.env.DOCK_TINKER_WORKSPACE!==run.workspaceId)throw Error('Workspace not enabled')
+  const ref=readRef(run.payload)
+  if(!ref||!run.model)throw Error('Invalid experiment assignment')
+  const roster=await loadRoster(db,run.workspaceId)
+  const chief=roster.find(member=>member.isChief&&member.key===ref.chief)
+  if(!chief||codingAgent(roster,chief)?.key!==run.agentKey)throw Error('Assignment changed')
+  const previous=ref.parentRunId?await readRevision(db,run,ref.parentRunId):null
+  const builderModel=run.model
+  let spentCents=run.spentCents
+  const output=await orchestrateExperiment(String(run.payload.prompt),previous?.html,async step=>{
+    if(!canSpend(spentCents,estimate,run.budgetCents))throw Error('Budget exhausted')
+    const capture=createShipyardCapture()
+    const resolved=buildModel(step.role==='chief'?process.env.DOCK_TINKER_MODEL||resolveModelRef(ref.chief)||builderModel:builderModel,capture)
+    if(!resolved)throw Error('Unavailable model')
+    let model=resolved.model
+    if(resolved.provider==='shipyard'){
+      const credential=await resolveRuntimeShipyardKey(db,run)
+      if(!('key' in credential))throw Error('Connect Shipyard inference')
+      const baseURL=(process.env.SHIPYARD_INFERENCE_URL?.trim()||inferenceOrigin()+'/v1').replace(/\/+$/,'')
+      model=createOpenAI({apiKey:credential.key,baseURL,fetch:createCapturingFetch(baseURL,capture)}).chat(resolved.modelId)
+    }
+    const ms=Math.min(150000,deadline-Date.now()-3000)
+    if(ms<=0||signal?.aborted||!await heartbeat(db,run.id,workerId))throw Error('Lease unavailable')
+    await addEvent(db,run.id,'tinker_build',{stage:step.role,chief:ref.chief,coder:run.agentKey,parentRunId:ref.parentRunId})
+    const timeout=AbortSignal.timeout(ms)
+    const result=await generateText({
+      model,system:step.system,prompt:step.prompt,
+      maxRetries:0,maxOutputTokens:step.maxOutputTokens,abortSignal:signal?AbortSignal.any([signal,timeout]):timeout,
+    })
+    const telemetry=collectRunTelemetry(result.steps,capture)
+    const reported=centsFromUsd(telemetry?.costUsd)
+    const cost=Math.min(run.budgetCents-spentCents,reported??estimate)
+    spentCents=await addSpend(db,{...run,spentCents},workerId,cost)
+    await addEvent(db,run.id,EVENT.modelCall,{role:step.role,model:resolved.label,costCents:cost,
+      costUsd:telemetry?.costUsd??null,estimated:reported===null})
+    if(reported===null)await addEvent(db,run.id,EVENT.costUnknown,{chargedCents:cost})
+    return result.text
+  })
+  return {output,spentCents}
+}

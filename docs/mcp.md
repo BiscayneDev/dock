@@ -78,3 +78,7 @@ Every call is bound to the token's workspace; the client cannot name another wor
 - Notifications (`notifications/initialized`) return `202`.
 - No SSE stream, no session id — the endpoint is stateless by design.
 - Tool failures return a normal result with `isError: true` and a message; protocol failures use JSON-RPC error codes.
+
+## Tinker experiments
+
+With the [queued execution path](tinker.md) enabled, use `dock_tinker_build` with `file_run` to submit a standalone experiment. Pass a prompt and an explicit integer budget in cents. Include a completed Tinker run ID as `parentRunId` to revise it. Revisions also require `read`. Use `dock_get_run` with `read` to inspect progress and retrieve the generated HTML as data. The worker cannot publish to Agency.

@@ -69,6 +69,7 @@ export function toInitialMessages(detail: ConversationDetail | null): UIMessage[
     role: message.role === "agent" ? "assistant" : message.role,
     parts: [{ type: "text", text: message.text }],
     metadata: {
+      experiment: message.meta?.experiment,
       ...(message.runId ? { runId: message.runId } : {}),
       ...(Array.isArray(message.meta?.briefIds) ? { briefIds: message.meta.briefIds as string[] } : {}),
       ...(Array.isArray(message.meta?.toolsUsed) ? { toolsUsed: message.meta.toolsUsed as string[] } : {}),

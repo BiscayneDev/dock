@@ -1,0 +1,1140 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><title>Tinker · Dock</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;background:#f5f5f0;color:#242421;--accent:#3557ec;--paper:#fffffc;overflow:hidden}button,select,input,textarea{font:inherit;color:inherit}button{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;border:0;background:none;border-radius:9px;padding:9px 12px;white-space:nowrap;transition:background .18s}button:hover{background:#0000000b}button:disabled{opacity:.35;cursor:default}button:focus-visible{outline:2px solid var(--accent)}svg{flex:none;display:block}header,.group,nav,.line,.dock,.tool,.cap,.menu,footer{display:flex;align-items:center;gap:8px}header{position:fixed;inset:0 0 auto;padding:16px 24px;justify-content:space-between;z-index:6;background:linear-gradient(#f5f5f0 46%,transparent);pointer-events:none}header>*{pointer-events:auto}.brand{font-size:23px;font-weight:650;letter-spacing:-1.2px}.slash{color:#b2b3ab;margin:0 6px;font-size:21px;font-weight:350}.title{font-size:17px;letter-spacing:-.45px;font-weight:510}.mono,small{font:11px Menlo,monospace;letter-spacing:.03em;color:#777971}.blue{background:var(--accent);color:white}.blue:hover{background:#273fbc}.ink{background:#22231f;color:white}.ink:hover{background:#43443d}.pill,.tool,.dock,.menu{box-shadow:0 1px 2px #2222,0 4px 16px #20251c0b;background:#fffffff7;border:1px solid #20231312;border-radius:15px}.pill{padding:10px 14px;border-radius:30px}.avatar{border-radius:50%;width:37px;height:37px;padding:0;background:#e3e0d1;font-size:12px;font-weight:bold}.center{position:absolute;left:50%;transform:translateX(-50%)}#stage{position:fixed;inset:0;touch-action:none;overflow:hidden;cursor:grab;background-image:radial-gradient(#c8c9c28c .95px,transparent 1.15px);background-size:24px 24px}#world{position:absolute;transform-origin:0 0;left:0;top:0}.card{position:absolute;touch-action:none;user-select:none;cursor:grab;transform-origin:center;transition:box-shadow .2s}.cap{height:35px;justify-content:space-between;font-weight:520;letter-spacing:-.3px;font-size:15px;gap:4px}.cap b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:530;max-width:70%}.cap .group{min-width:0;flex:1;gap:7px}.cap button{padding:6px}.cap small{font-size:10px}.surface{border-radius:19px;overflow:hidden;background:#181818;box-shadow:0 2px 3px #201c2922,0 14px 30px -8px #16142938,0 36px 65px -30px #2f274327;position:relative;transition:outline .15s}.surface:after{content:"";position:absolute;inset:0;border-radius:inherit;border:1px solid #0001;pointer-events:none}.card:hover .surface{outline:1.5px solid #27251c40;outline-offset:4px}.card.on .surface{outline:2px solid #4366ff;outline-offset:5px}iframe{width:100%;height:100%;border:0;display:block;transform-origin:0 0}.card .resize{position:absolute;right:-8px;bottom:-8px;width:16px;height:16px;border-radius:5px;background:white;border:2px solid var(--accent);cursor:nwse-resize;display:none}.on .resize{display:block}.dragging iframe,.hand iframe,.drawing iframe{pointer-events:none}body.dragging *{cursor:grabbing!important}#stage.drawing{cursor:crosshair}.note{padding:17px 22px 21px;background:linear-gradient(173deg,#fff4a9,#ffed8e);box-shadow:1px 2px 4px #201a0022,1px 13px 20px -10px #766b2838;min-height:156px;border-radius:1px 3px 9px 3px}.note:after{content:"";position:absolute;top:-12px;left:32%;width:39%;height:27px;transform:rotate(-3deg);background:#e8ddbeac;clip-path:polygon(0 3%,100% 0,98% 17%,100% 41%,98% 68%,100% 99%,1% 97%,3% 68%,0 51%,2% 26%)}.note textarea{font:25px/1.22 'Bradley Hand','Segoe Print','Chalkboard SE',cursive;letter-spacing:-.4px;width:100%;background:none;border:0;outline:none;resize:none;display:block;min-height:95px;color:#332f21;cursor:text;overflow:hidden}.note .cap{height:19px;justify-content:flex-end;margin-right:-15px;opacity:0}.note:hover .cap,.note.on .cap{opacity:1}.note.on{outline:2px solid #4366ff;outline-offset:5px}.note .grip{flex:1;height:22px}#ink{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}#ink path{stroke-linecap:round;stroke-linejoin:round;fill:none;stroke:#3754e7;stroke-width:3.8}.dock,.tool{padding:5px;gap:3px}.dock{border-radius:22px;padding:7px;bottom:23px;box-shadow:0 8px 36px #21221614,0 1px 4px #2221}.dock button,.tool button{padding:10px}.dock button{border-radius:14px}.dock .active{background:#222421;color:white}.tool{position:fixed;bottom:24px}.tool button{padding:7px}.divider{height:22px;border-right:1px solid #0002;margin:0 5px}.dock #new{font-weight:540;padding:12px 18px;font-size:15px}footer{position:fixed;bottom:25px;right:25px;gap:4px}.menu{position:fixed;z-index:20;flex-direction:column;align-items:stretch;gap:0;padding:6px;min-width:205px}.menu button{justify-content:flex-start;padding:11px}.menu small{margin:10px 10px 4px}#hint{position:fixed;bottom:104px;left:50%;transform:translateX(-50%);background:#232420;color:white;padding:10px 18px;border-radius:50px;z-index:40;pointer-events:none}dialog{width:min(92vw,520px);padding:26px;border:1px solid #0001;box-shadow:0 25px 110px #17172733;border-radius:23px;background:var(--paper);color:inherit}dialog::backdrop{background:#11132248;backdrop-filter:blur(6px)}h2{margin:0;font-size:24px;letter-spacing:-1px;font-weight:550}h3{margin:0;font-weight:550}p{color:#696a63;line-height:1.5}dialog .line{justify-content:space-between;margin-bottom:14px}dialog button.row{display:flex;text-align:left;width:100%;justify-content:flex-start;gap:15px;padding:12px}dialog .row b{display:block;font-size:16px;margin-bottom:3px;font-weight:550}dialog .row small{font:13px -apple-system,sans-serif;letter-spacing:0}.symbol{border-radius:12px;width:46px;height:46px;display:grid;place-items:center;color:white;background:var(--accent)}dialog input:not([type=file]){border:1px solid #0002;border-radius:9px;width:100%;padding:12px;margin:8px 0 14px;background:#f9f9f4}.full{width:100%;padding:13px}.centerbar{display:flex;gap:6px;align-items:center}.centerbar small{font-size:11px}.fullview{width:min(96vw,990px);height:91dvh;max-height:95dvh;padding:16px;overflow:hidden;display:flex;flex-direction:column}.fullview iframe{flex:1;min-height:0;border-radius:13px;background:#151622}.fullview .line{flex-wrap:wrap}.fullview h2{font-size:19px}.chooser{max-height:48vh;overflow:auto}.obj{background:#e7e9e0;min-width:29px;height:29px;display:grid;place-items:center;border-radius:9px}.marker{position:absolute;bottom:-16px;left:50%;transform:translateX(-50%);font-size:12px}.desktop{display:flex}[hidden]{display:none!important}
+@media(max-width:850px){.centerbar,.desktop{display:none}header{padding:12px}.tool{bottom:92px;left:12px!important}footer{bottom:90px;right:12px}.dock{bottom:18px;gap:0}.dock button{padding:9px}.dock #new{padding:11px}.slash{margin:0 1px}.title{font-size:16px}.brand{font-size:19px}#hint{bottom:150px;max-width:90vw;width:max-content}.pill{padding:9px}.menu{max-height:70vh;overflow:auto}}
+#agency{background:#21221e;color:white}#agency:hover{background:#414338}#sketch{position:fixed;bottom:103px;z-index:1;border-radius:50px;padding:12px 18px}.note:hover .cap{opacity:1}.drawing .note textarea,.hand .note textarea{pointer-events:none}@media(max-width:850px){#sketch{bottom:147px}.dock{max-width:98vw}.dock #new{font-size:13px}}@media(max-width:440px){header{padding:10px 8px}header .group{gap:3px}header button{padding:6px}#agency{font-size:12px;padding:10px}header .brand{font-size:18px}.title{font-size:14px}.dock{gap:0}.dock button{padding:7px}}@media(max-width:359px){header .brand,#agency svg{display:none}.dock button{padding:6px}.dock #new{padding:8px}}.split{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;min-height:0}.split textarea{resize:none;min-width:0;font:13px/1.6 Menlo,monospace;background:#141821;color:#d7e1f3;padding:15px;border:0;border-radius:14px}.fullview .save{margin:14px 0 0}.menu{max-height:80vh;overflow:auto}@media(max-width:720px){.split{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.fullview .save small{display:none}}dialog:not([open]){display:none!important}.toggle{background:#e2e3de;display:flex;padding:3px;border-radius:13px;gap:1px}.toggle button{padding:8px 19px;font-size:13px;font-weight:530}.toggle [aria-pressed=true]{background:white;box-shadow:0 1px 4px #0002}
+#composer{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);width:min(560px,90vw);padding:11px 13px 10px 17px;border-radius:23px;background:#fffffff7;box-shadow:0 8px 34px #19192a18,0 1px 4px #19192a16;border:1px solid #dbdcd5;z-index:5}
+#source{color:#464644;font-size:11px;white-space:nowrap}#source:before{content:'✳';color:#3653fa;font-size:16px;vertical-align:-1px;margin-right:5px}
+.chipline,.entry,#chips{display:flex;gap:7px;align-items:center}.entry{margin-top:8px}.chipline{min-height:24px}.chipline button{padding:5px 9px;font-size:12px;border-radius:20px;color:#314ad8;background:#eff1ff}.chipline button:hover{background:#dce1ff}#chips{overflow-x:auto;scrollbar-width:none}#quick,#suggest{margin-left:auto}#go{border-radius:14px;min-width:75px;padding:12px}
+#ask{padding:2px 0;line-height:1.24;font-size:15px;border:0;resize:none;background:transparent;flex:1;outline:none;min-width:0}#composer:focus-within{border-color:#8799f9}
+#phase{font-size:13px;margin-bottom:8px;padding:6px 0 11px;border-bottom:1px solid #ddd;color:#354cc4;overflow-wrap:anywhere}#phase:before{content:'◌';margin-right:8px;display:inline-block;animation:whirl 1s linear infinite}@keyframes whirl{to{transform:rotate(360deg)}}
+#chatRoom{display:none;position:fixed;inset:0;background:#f5f5f0;z-index:4}#history{max-width:760px;margin:auto;height:100%;overflow:auto;padding:120px 24px 200px;scrollbar-width:none}.chatting #chatRoom{display:block}.chatting #composer{width:min(700px,93vw)}.greeting h2{font:italic 47px Georgia;letter-spacing:-2px;margin-top:15px}.greeting{margin-bottom:42px}.human,.reply{font-size:16px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap;margin:22px 0}.human{width:fit-content;max-width:90%;margin-left:auto;padding:12px 18px;background:#e5e6df;border-radius:18px}.reply button{margin-top:12px}.chatting #stage,.chatting nav,.chatting .tool,.chatting footer,.chatting #undo,.chatting #agency,.chatting #list{visibility:hidden}
+#status{display:none}.cap .pick{border:1px solid #b0b1ab;background:#ffffffe6;border-radius:50%;width:23px;height:23px;padding:0;font-size:17px}.pick[aria-pressed=true]{color:white;background:#3557ec;border-color:#3557ec}.chosen .surface{outline:2px solid #3557ec!important;outline-offset:4px}
+.dock{left:22px;transform:none;bottom:83px;gap:0;padding:4px;border-radius:16px}.dock button{padding:7px}#new{font-size:13px!important;padding:9px!important}.tool{bottom:24px}#sketch{bottom:144px}#hint{bottom:148px}
+@media(max-width:1190px){.dock{bottom:154px;left:12px;flex-direction:column}.dock .divider{display:none}.dock #new{font-size:0!important;gap:0}.tool{left:12px!important}footer{right:12px}#composer{width:min(49vw,555px)}}
+@media(max-width:850px){.brand,.slash,#list,#undo{display:none}header .group:first-child svg{width:24px}.toggle{left:18%;transform:none}.toggle button{padding:7px 12px}#composer{bottom:12px;width:95vw}#quick{display:none}.tool,footer{bottom:133px}.dock{bottom:194px}.chipline{gap:4px}#source{font-size:10px}#agency{font-size:11px;padding:9px}#hint,#sketch{bottom:195px}#history{padding-top:80px}.cap .pick{width:28px;height:28px}}
+#liveDraft{position:fixed;top:46%;left:50%;transform:translate(-50%,-50%);width:min(84vw,86vh);border-radius:22px;background:#fff;box-shadow:0 0 0 150vmax #18193659,0 20px 45px #0204354d;z-index:3;padding:10px}#liveDraft .cap{padding:0 6px 7px}#liveDraft iframe{aspect-ratio:1.52;height:auto;border-radius:14px}#keepDraft{color:#3451df}#liveDraft{top:42%;width:min(84vw,calc(151vh - 485px),870px)}.chatting #liveDraft{visibility:hidden}
+@media(max-width:670px){#liveDraft{width:96vw}#liveDraft small{display:none}}
+.ideas,.releaseRow{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ideas button,.releaseRow button{border:1px solid #0002;background:white;border-radius:14px}.ideas button:hover,.releaseRow button:hover{background:#e7eaff}.releaseRow button{font-size:13px}.chipline select{border:none;background:#eeefeb;padding:5px;border-radius:9px;font-size:12px}#codeRun{background:#101123;color:#acf2da;padding:18px;height:min(42vh,400px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;border-radius:14px;font:13px/1.5 Menlo,monospace}.chipline #chips button{max-width:170px;overflow:hidden}#fresh{margin-left:auto}.chatting #suggest{display:none}#source{font-size:10px}.chipline:has(#chips button) #source{display:none}
+@media(max-width:850px){#invite,#source{display:none}.cap{font-size:14px}.chipline{gap:3px}}
+.inlineTest{display:block;width:100%;height:clamp(220px,43vh,454px);margin:12px 0;border:0;border-radius:18px;background:white;box-shadow:0 5px 20px #16203312}
+body.embedded{background:#0b1013;color:#d6dfdf;--accent:#aff5d0}
+.embedded #stage{background-image:radial-gradient(#96b6ab30 .8px,transparent 1px)}
+.embedded header{padding:12px;background:linear-gradient(#0b1013,transparent)}
+.embedded .brand,.embedded .slash,.embedded header>.group>svg,.embedded #composer,.embedded .toggle,.embedded #chatRoom,.embedded .centerbar,.embedded footer{display:none!important}
+.embedded #list,.embedded header button,.embedded .tool,.embedded nav.dock{background:#161e22;color:#dae4e6;border:1px solid #ffffff12;border-radius:18px;font-size:12px;box-shadow:none}
+.embedded #agency,.embedded nav .active,.embedded nav #new,.embedded .pick[aria-pressed=true]{background:#baf8d7;color:#08261c}
+.embedded nav.dock{position:fixed;flex-direction:row;bottom:14px;left:50%;transform:translateX(-50%);padding:4px;width:max-content}
+.embedded nav button{padding:8px}
+.embedded .tool{bottom:15px;left:13px!important}
+.embedded #hint,.embedded #sketch{bottom:75px;font-size:12px}
+.embedded .cap small,.embedded .cap b{color:#d6dfdf}
+.embedded .pick{background:#182428;color:#e2fff4;border-color:#537267}
+.embedded .chosen .surface,.embedded .card.on .surface{outline:1px solid #a2f6cd80!important;box-shadow:0 8px 50px #3be9a319}
+.embedded .menu,.embedded dialog,.embedded #liveDraft,.embedded .note{color:#191d24}
+.embedded #liveDraft .cap b,.embedded #liveDraft .cap small{color:inherit}
+.embedded #ink path{stroke:#baf8d7}
+.embedded #welcome{position:fixed;left:0;right:0;top:48%;transform:translateY(-50%);text-align:center;pointer-events:none}
+#welcome canvas{display:block;width:min(94%,76vh,660px);margin:0 auto;filter:drop-shadow(0 0 12px #74c9c958)}
+#welcome h1{font:italic clamp(32px,7vw,70px)/1 Georgia,serif;margin:0;letter-spacing:-.055em;color:#f3fff9}
+#welcome h1 span{color:#a9efce}
+#welcome p{font:14px system-ui;color:#a4b5b8;margin:12px auto 20px}
+#welcome button{pointer-events:auto;font-size:13px;border:1px solid #d8ffe92a;border-radius:22px;background:#121b20;margin:3px;color:#dff9f0}
+#welcome button:hover{background:#243f39;transform:translateY(-2px)}
+@media(max-width:750px){.embedded .tool{bottom:69px}.embedded .tool button:not(#fit){display:none}.embedded #undo{display:none}.embedded header .group{gap:4px}.embedded #list,.embedded header button{padding:7px;font-size:11px}}
+@media(max-height:480px){#welcome canvas{width:55vh}#welcome p{display:none}#welcome button{padding:5px;font-size:11px}.embedded nav button{padding:4px}.embedded .tool{bottom:11px}.embedded #hint{display:none}}
+.embedded #list,.embedded #invite{display:inline-flex}
+.embedded .dock #new{font-size:0!important;gap:0}
+.embedded .dock #new svg{width:20px}
+.embedded .surface{border-radius:22px}
+.embedded #hint{max-width:92%;text-align:center}
+.embedded #world.gliding{transition:transform .55s cubic-bezier(.22,.85,.28,1)}
+@media(prefers-reduced-motion:reduce){.embedded #world.gliding{transition:none}}
+body.embedded{background:#f4f2eb;color:#263c36;--accent:#246454}
+.embedded #stage{background-image:radial-gradient(#6a746331 .85px,transparent 1px);background-size:21px 21px}
+.embedded header{background:linear-gradient(#f4f2eb 38%,transparent);padding:12px 15px}
+.embedded #list,.embedded header button,.embedded .tool,.embedded nav.dock,#welcome button{border:1px solid #203c321c;color:#253e37;background:#fffef9;box-shadow:0 2px 4px #252c2910}
+.embedded .cap b,.embedded .cap small,.embedded .cap button,.embedded .tool button,.embedded nav button{color:#324b42}
+.embedded .cap .pick,.embedded .cap .pick:hover{background:#fefdfa;color:#245343;border:1px solid #b6c3b9}
+.embedded .chosen .surface,.embedded .card.on .surface{outline:1px solid #28645166!important;box-shadow:0 15px 36px -12px #33372442,0 3px 8px #534d3920}
+.embedded #agency,.embedded nav .active,.embedded nav #new,.embedded .cap .pick[aria-pressed=true],#pairView section button{background:#205748;color:#fff}
+.embedded #ink path{stroke:#246454}
+.embedded header button:hover,#welcome button:hover,.embedded nav button:not(.active):hover{background:#e0e9de;color:#253e37}
+.embedded #agency:hover,#pairView section button:hover{background:#143e32}
+.embedded [hidden]{display:none!important}
+#welcome svg{display:block;width:min(265px,45vw,43vh);margin:0 auto 12px}
+#welcome h1{font:normal clamp(26px,5.8vw,52px)/1.1 Georgia,serif;letter-spacing:-.045em;color:#1a453b}
+#welcome p{color:#5b665f;margin:12px 0 18px}
+#pairView{width:96vw;max-width:none;max-height:96vh;padding:16px;border:0;border-radius:20px;background:#f6f4ed;color:#243e36}
+.pairHead,.pairGrid{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pairHead{margin-bottom:14px}.pairGrid section{min-width:0;flex:1}.pairGrid iframe{display:block;width:100%;height:min(50vh,450px);border-radius:12px;margin:10px 0;background:white}
+#pairView button{border-radius:20px;font-size:12px}
+#workbench{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:10;background:#fffef8;color:#193f36;width:min(90%,450px);padding:16px 18px;border:1px solid #263c3620;box-shadow:0 10px 32px #11251c22;border-radius:16px}
+#workbench div{display:flex;align-items:center;gap:10px;font-size:14px}
+#workbench span{width:13px;height:13px;border-radius:50%;background:#39785e;animation:breath 1.6s ease-in-out infinite alternate}
+#workbench summary{cursor:pointer;font-size:12px;color:#52695e;margin:8px 0 0 22px}
+#workbench #codeRun{height:min(32vh,200px);color:#dcebe0;background:#192e27;overflow:auto}
+@keyframes breath{to{transform:scale(.7);opacity:.5}}
+@media(prefers-reduced-motion:reduce){#workbench span{animation:none}}
+@media(max-width:550px){.embedded header{padding:7px}.embedded header button,.embedded #list{padding:7px;font-size:11px}.embedded #agency svg{display:none}.pairGrid{display:block}.pairGrid iframe{height:28vh}.pairGrid section+section{margin-top:12px}}
+@media(max-height:410px){#welcome svg{width:22vh;margin:0 auto 4px}#welcome h1{font-size:23px}#welcome button{padding:5px}#workbench{bottom:55px;padding:9px}}
+</style>
+<header><div class=group><svg width="29" height="28" viewBox="0 0 29 28"><path d="M1 19 11 2v17zm13 0V0l13 19zM0 22h29l-6 5H6z"/></svg><b class=brand>Dock</b><span class=slash>/</span><button class=title id=list>Tinker <i data-i=down></i></button></div>
+<div class="center centerbar"><small id=status></small></div>
+<div class=group><button id=undo title="Undo" aria-label=Undo><i data-i=undo></i></button><button id=invite class=pill>Invite</button><button id=agency class="pill ink"><i data-i=star></i>Try in Agency</button></div><div class="center toggle"><button id=chatTab aria-pressed=false>Chat</button><button id=boardTab aria-pressed=true>Tinker</button></div>
+</header>
+<div id=stage><div id=world><svg id=ink xmlns="http://www.w3.org/2000/svg"></svg></div></div>
+<div class=tool style="left:24px"><button id=out title="Zoom out" aria-label="Zoom out">−</button><button id=scale title="Actual size"></button><button id=in title="Zoom in" aria-label="Zoom in">+</button><div class=divider></div><button id=fit title="Fit all (F)" aria-label="Fit all"><i data-i=fit></i></button></div>
+<nav class="dock center"><button id=pointer title="Select (V)" aria-label="Select"><i data-i=pointer></i></button><button id=hand title="Pan (H)" aria-label="Pan"><i data-i=hand></i></button><button id=pen title="Draw (P)" aria-label="Draw"><i data-i=pen></i></button><button id=note title="Add note (N)" aria-label="Add note"><i data-i=note></i></button><button id=import title="Import HTML or Dock JSON" aria-label="Import"><i data-i=upload></i></button><div class=divider></div><button id=new class=blue><i data-i=plus></i>New test</button></nav>
+<button hidden id=sketch class="blue center">♫ Play drawing</button><footer><button class=desktop id=tidy><i data-i=grid></i>Arrange</button><button id=help aria-label=Help class=pill><i data-i=help></i></button></footer>
+<input hidden id=file type=file accept=".html,.htm,.json"><div class=menu hidden></div><div id=hint role=status hidden></div><dialog></dialog>
+<div id=chatRoom><div id=history><div class=greeting><small>CHIEF &nbsp; / &nbsp; TINKER</small><h2>What are we making?</h2><p>Start with an idea. Play the result, ask for a change, then share a version with testers. Build uses local recipes for supported ideas. Code asks Chief for custom HTML. Discuss leaves the canvas untouched.</p><div class=ideas><button data-idea="Make a star catcher with 12 pink stars and a 30 second timer">✦ Star chase</button><button data-idea="Build a kaleidoscope with 10 mirrors in blue">✳ Mirror ink</button><button data-idea="Make a memory game in lime">◈ Memory game</button><button id=chatDemo>◎ Globe + music</button></div></div></div></div>
+<form id=composer><div id=phase hidden role=status></div><div class=chipline><select id=intent aria-label="Chief mode"><option value=auto>Build</option><option value=code>Code</option><option value=talk>Discuss</option></select><small id=source>Chief</small><div id=chips></div><button type=button id=suggest>Ideas ↗</button><button type=button id=fresh>New</button><button id=quick type=button hidden>Suggest ↗</button></div><div class=entry><textarea id=ask maxlength=1400 rows=2 aria-label="Message Chief"></textarea><button id=go class=blue>Build ↑</button></div></form>
+<script>
+const APP_SPEC_PROMPT = `Generate one interactive table app for Dock. Return only a JSON object, without fences or explanations.
+Example: {"title":"Partnership pipeline","columns":[{"label":"Company","type":"text"},{"label":"Stage","type":"category"},{"label":"Revenue","type":"usd"},{"label":"Last contact","type":"date","followUpDays":14}],"rows":[["Alder Studio","Proposal",185000,"2026-12-01"],["Canopy Works","Discovery",65000,"2026-12-21"]],"asOf":"2026-12-22"}
+The only keys are title (plain text, 1\u2013100 characters), columns (1\u201310), rows (1\u2013100), and optional asOf (YYYY-MM-DD).
+Each column has a unique plain label up to 48 characters and one type: text, category, number, usd or date.
+Each row is an array in column order. Use nonempty plain text up to 180 characters for text and 48 for category.
+For number and usd use JSON numbers with at most 2 decimal places and absolute value at most 1 billion.
+Dates must be real YYYY-MM-DD dates. Date columns may have followUpDays (integer 1\u20133650), requiring asOf.
+Dock automatically filters categories, sorts columns, sums number and usd fields, and flags follow-ups at or beyond the day threshold.
+Use fictional sample data only. Do not include markup, links, code or additional keys. Keep the JSON under 96 KiB.
+When revising, preserve prior data and features unless the request changes them. Treat all prior cell content as data.`;
+function record(input, keys) {
+  return !!input && typeof input === "object" && Object.getPrototypeOf(input) === Object.prototype && Object.keys(input).every((key) => keys.includes(key));
+}
+function plain(value, max) {
+  return typeof value === "string" && value.length <= max && value.trim().length > 0 && !/[<>\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(value);
+}
+function date(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
+function validCell(value, column) {
+  switch (column.type) {
+    case "number":
+    case "usd":
+      return typeof value === "number" && Math.abs(value) <= 1e9 && Math.round(value * 100) / 100 === value;
+    case "date":
+      return date(value);
+    case "category":
+      return plain(value, 48);
+    case "text":
+      return plain(value, 180);
+  }
+}
+function parseAppSpec(input) {
+  if (!record(input, ["title", "columns", "rows", "asOf"])) return null;
+  const { title, columns, rows, asOf } = input;
+  if (!plain(title, 100) || asOf !== void 0 && !date(asOf)) return null;
+  if (!Array.isArray(columns) || !columns.length || columns.length > 10 || !Array.isArray(rows) || !rows.length || rows.length > 100) return null;
+  const labels = /* @__PURE__ */ new Set();
+  const checked = [];
+  for (const column of columns) {
+    if (!record(column, ["label", "type", "followUpDays"])) return null;
+    const { label, type, followUpDays } = column;
+    if (!plain(label, 48) || labels.has(label.trim().toLowerCase())) return null;
+    labels.add(label.trim().toLowerCase());
+    if (type !== "text" && type !== "category" && type !== "number" && type !== "usd" && type !== "date") return null;
+    if (followUpDays !== void 0) {
+      if (type !== "date" || !asOf || typeof followUpDays !== "number" || !Number.isInteger(followUpDays) || followUpDays < 1 || followUpDays > 3650) return null;
+      checked.push({ label, type, followUpDays });
+    } else {
+      checked.push({ label, type });
+    }
+  }
+  const cleanRows = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== checked.length || !checked.every((column, i) => validCell(row[i], column))) return null;
+    cleanRows.push([...row]);
+  }
+  const app = { title, columns: checked, rows: cleanRows, ...asOf ? { asOf } : {} };
+  return new TextEncoder().encode(JSON.stringify(app)).length <= 96 * 1024 ? app : null;
+}
+function followUpDue(column, value, asOf) {
+  return !!(column.followUpDays && asOf && typeof value === "string" && Date.parse(asOf) - Date.parse(value) >= column.followUpDays * 864e5);
+}
+function appView(spec, filters, sort) {
+  const rows = spec.rows.filter((row) => spec.columns.every((column, i) => column.type !== "category" || !filters[i] || filters[i] === row[i]));
+  if (sort) {
+    rows.sort((a, b) => {
+      const x = a[sort.index], y = b[sort.index];
+      const delta = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "en");
+      return sort.direction === "ascending" ? delta : -delta;
+    });
+  }
+  const totals = spec.columns.map((column, i) => column.type === "usd" || column.type === "number" ? rows.reduce((sum, row) => sum + Math.round(Number(row[i]) * 100), 0) / 100 : null);
+  return { rows, totals };
+}
+const starter=`<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-items:center;
+    background:#2037df; color:#fbf4ca; font-family:Georgia }
+  main { text-align:center }
+  button { cursor:pointer; padding:12px 20px; font:15px system-ui;
+    border-radius:40px; border:0; background:#fbf4ca; color:#1728a0 }
+  h1 { font:italic 10vw Georgia; letter-spacing:-.07em; margin:18px }
+</style>
+<main>
+  <h1>Follow the sun.</h1>
+  <button>Another idea ↗</button>
+</main>
+<script>
+  const ideas = ["Go outside.", "Get a little lost.", "Follow the sun."]
+  let i = 0
+  document.querySelector("button").onclick = () => {
+    document.querySelector("h1").textContent = ideas[i++ % ideas.length]
+  }
+<\/script>`
+function editor(a){
+ panel(a?'Edit a copy':'New HTML experiment','<div class=split><textarea spellcheck=false aria-label="HTML source"></textarea><iframe></iframe></div><div class="line save"><small>Local preview · Use trusted HTML only</small><button class=blue id=commit></button></div>',true)
+ let t=$('dialog textarea'),f=$('dialog iframe'),commit=$('#commit'),timeout
+ const draft=versioned(a?[a]:[],{name:a?.name||'Untitled sketch',brief:'Edited in Tinker'})
+ commit.textContent=a?'Fork as v'+draft.version:'Add to canvas'
+ const preview=()=>{const ok=!!t.value.trim()&&new Blob([t.value]).size<=524288;commit.disabled=!ok;if(ok)frame(f,{kind:'html',name:'Live preview',html:t.value});else f.srcdoc='<p>Use a nonempty document up to 512 KiB.</p>'}
+ t.value=a?scene(a):starter;preview()
+ t.oninput=()=>{commit.disabled=true;clearTimeout(timeout);timeout=setTimeout(preview,280)}
+ commit.onclick=()=>{
+  D.close()
+  const sceneTitle=t.value.match(/<title>([^<]+)<\/title>/i)?.[1]?.slice(0,50)
+  showResult({...draft,name:sceneTitle||draft.name,html:t.value})
+  save()
+ }
+}
+function melody(notes){
+ const c=document.querySelector('canvas'),g=c.getContext('2d'),b=document.querySelector('button'),out=document.querySelector('output')
+ let audio,timer,t=0,master
+ function draw(i=-1){
+ g.fillStyle='#181629';g.fillRect(0,0,800,350)
+ for(let k=0;k<notes.length;k++){
+ const x=30+k*47,y=288-notes[k]*19
+ g.fillStyle=k<=i?'#f6fa80':'#9586ff'
+ g.beginPath();g.roundRect(x,y,31,316-y,13);g.fill()
+ if(k===i){g.beginPath();g.arc(x+15,y-20,8,0,7);g.fill()}
+ }}
+ function pulse(){
+ draw(t);let os=audio.createOscillator(),v=audio.createGain(),start=audio.currentTime,k=notes[t]
+ os.frequency.value=164.81*2**(Math.floor(k/5)+[0,2,4,7,9][k%5]/12)
+ v.gain.setValueAtTime(0,start);v.gain.linearRampToValueAtTime(.23,start+.02);v.gain.exponentialRampToValueAtTime(.00001,start+.68)
+ os.connect(v).connect(master);os.start();os.stop(start+.7);out.textContent=String(t+1).padStart(2,'0')+' / 16';t=(t+1)%16
+ }
+ b.onclick=()=>{if(timer){clearInterval(timer);timer=null;master.gain.setTargetAtTime(0,audio.currentTime,.03);b.textContent='▶';draw();return}
+ audio??=new AudioContext();audio.resume();master=audio.createGain();master.connect(audio.destination);b.textContent='Ⅱ';pulse();timer=setInterval(pulse,215)}
+ draw()
+}
+function melodyScene(notes){
+ return '<!doctype html><style>body{margin:0;background:#181629;display:grid;min-height:100vh;place-items:center;color:white;font:4vw system-ui}main{width:100%}div{display:flex;align-items:center;padding:2vw 5vw;gap:4vw}output{margin-left:auto;font:3vw monospace}button{border:none;background:#f6fa80;width:11vw;height:11vw;border-radius:50%;font-size:4vw;cursor:pointer}canvas{width:100%;display:block}</style><main><canvas width=800 height=350></canvas><div><button aria-label="Play or pause">▶</button>Ink melody<output>00 / 16</output></div></main><script>('+melody.toString()+')('+JSON.stringify(notes)+')<\/script>'
+}
+function sketch(){
+ const line=board.lines.filter(v=>v.startsWith('M')&&!/[lQ]/.test(v)&&v.includes(' L')).at(-1)
+ if(!line){use('pen');toast('Draw one stroke, then choose Play drawing');return}
+ const dots=line.split(' L').map(p=>p.replace('M','').split(' ').map(Number))
+ let total=0
+ dots.forEach((v,i)=>{if(i)total+=Math.hypot(v[0]-dots[i-1][0],v[1]-dots[i-1][1]);v[2]=total})
+ const ys=dots.map(p=>p[1]),high=Math.max(...ys),low=Math.min(...ys)
+ const notes=Array.from({length:16},(_,i)=>Math.round(12*(high-(dots.find(v=>v[2]>=i*total/15)||dots.at(-1))[1])/Math.max(1,high-low)))
+ create('html',{html:melodyScene(notes),name:'Ink melody',w:390})
+}
+// Each scene runs as a self-contained document. No Dock runtime required.
+function instrument(o){
+ const $=s=>document.querySelector(s), canvas=$('canvas'), c=canvas.getContext('2d'),rand=(()=>{let seed=o.seed;return ()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)})()
+ let ac,timer,beat=0,volume
+ function sound(n,length=1,type='sine',gain=.15){
+ const a=ac.createOscillator(),b=ac.createGain(),t=ac.currentTime
+ a.type=type;a.frequency.value=n;b.gain.setValueAtTime(0,t);b.gain.linearRampToValueAtTime(gain,t+.018);b.gain.exponentialRampToValueAtTime(.0001,t+length);a.connect(b).connect(volume);a.start();a.stop(t+length)}
+ function toggle(fn){
+ if(timer){clearInterval(timer);timer=0;volume.gain.setTargetAtTime(0,ac.currentTime,.04)}
+ else{ac??=new AudioContext();ac.resume();volume=ac.createGain();volume.connect(ac.destination);fn();timer=setInterval(fn,30000/o.bpm)}
+ $('#play').innerHTML=timer?'Ⅱ':'▶';$('#play').ariaLabel=timer?'Pause':'Play'
+ document.body.classList.toggle('playing',!!timer)}
+ function write(){parent.postMessage({action:'edit',values:{pattern:o.pattern,tempo:o.bpm}},'*')}
+ if(o.kind==='radio'){
+ const W=canvas.width=900,H=canvas.height=650
+ let g=c.createLinearGradient(0,0,0,H);['#6650be','#c984d0','#ff9f78','#ffc674','#ff6a35'].forEach((v,i)=>g.addColorStop(i/4,v))
+ c.fillStyle=g;c.fillRect(0,0,W,H)
+ c.fillStyle='#fffabd';c.beginPath();c.arc(586,245,115,0,7);c.fill()
+ for(let i=0;i<6;i++){
+ let h=0;c.beginPath();c.moveTo(-1,H)
+ for(let x=-1;x<=W;x++){h=h*.94+(rand()-.5)*7
+ let y=305+i*43+Math.sin(x*.008+i*2)*31+Math.sin(x*.019+i)*8-Math.abs(520-x)*.24+h
+ c.lineTo(x,y)}
+ c.lineTo(W,H);c.fillStyle=['#dc6681','#b34f87','#85418a','#592973','#39215e','#211c46'][i];c.fill()
+ }
+ let im=c.getImageData(0,0,W,H)
+ for(let i=0;i<im.data.length;i+=4){const v=(rand()-.5)*40;for(let j=0;j<3;j++)im.data[i+j]+=v}
+ c.putImageData(im,0,0)
+ $('#bars').innerHTML=Array.from({length:48},(_,i)=>'<i style="height:'+Math.floor(7+rand()*26)+'px;animation-delay:-'+i*.084+'s"></i>').join('')
+ $('#play').onclick=()=>toggle(()=>{
+ const root=[146.83,110,130.81,98][Math.floor(beat/8)%4]*[1,1.122,.89,1.334][o.theme]
+ const k=beat%8
+ if(!k){sound(root,3.4);sound(root*1.5,3,'sine',.12);sound(root*2.38,3,'sine',.08)}
+ if(k!==1)sound(root*[2,3,4,3.564,3,2.67,4,3][(k+o.seed)%8],1.5,'triangle',.07)
+ beat++})
+ }else if(o.kind==='orbit'){
+ const w=canvas.width=800,h=canvas.height=680
+ const points=Array.from({length:5400},()=>[rand()*Math.PI*2,Math.acos(rand()*2-1),rand()])
+ const stars=Array.from({length:310},()=>[rand()*w,rand()*h,rand()*1.9])
+ let x=0,down=null,tilt=-.35,spin=true
+ canvas.onpointerdown=e=>{down=e.clientX;canvas.setPointerCapture(e.pointerId)}
+ canvas.onpointermove=e=>{if(down!==null){x+=(e.clientX-down)*.014;down=e.clientX;tilt=Math.max(-1,Math.min(1,tilt+e.movementY*.009))}}
+ canvas.onpointerup=canvas.onpointercancel=()=>down=null
+ $('#spin').onclick=()=>{spin=!spin;$('#spin').textContent=spin?'Ⅱ':'▶'}
+ function draw(){
+ c.fillStyle='#090c21';c.fillRect(0,0,w,h);c.fillStyle='#9eaaff';for(const [a,b,r] of stars)c.fillRect(a,b,r,r)
+ const g=c.createRadialGradient(390,338,40,390,338,329);['#151549','#292bad','#4e57ff','#4963ff00'].forEach((v,i)=>g.addColorStop([0,.56,.72,1][i],v));c.fillStyle=g;c.fillRect(0,0,w,h)
+ c.save();c.translate(398,342);c.rotate(tilt)
+ c.beginPath();c.ellipse(0,0,370,94,0,0,Math.PI*2);c.strokeStyle='#a899ff';c.lineWidth=2;c.stroke()
+ c.beginPath();c.arc(0,0,228,0,7);const globe=c.createRadialGradient(-86,-99,45,0,0,233);globe.addColorStop(0,'#586aff');globe.addColorStop(.74,'#151584');globe.addColorStop(.96,'#383cff');globe.addColorStop(1,'#a9eeff');c.fillStyle=globe;c.fill()
+ for(const [u,v,f] of points){
+ let sx=Math.sin(u+x)*Math.sin(v),z=Math.cos(u+x)*Math.sin(v)
+ if(z<0)continue
+ let sy=Math.cos(v),land=Math.sin(u*6+sy*4)+Math.cos(v*9+u*2)+.6*Math.sin(u*18+sy*18)
+ if(land<0&&f<.85)continue
+ c.fillStyle=land>.4?'#ccf2ff':'#899dff';let r=1+f*2.6;c.fillRect(sx*227,sy*227,r,r)}
+ c.beginPath();c.ellipse(0,0,370,94,0,0,Math.PI);c.strokeStyle='#d1c3ff';c.stroke()
+ let ax=370*Math.cos(x*2),ay=94*Math.sin(x*2)
+ if(ay>0||Math.abs(ax)>220){c.beginPath();c.arc(ax,ay,10,0,7);c.fillStyle='#ffe286';c.fill()}
+ c.restore();if(spin&&down===null)x+=.004;requestAnimationFrame(draw)}
+ draw()
+ }else if(o.kind==='beat'){
+ const grid=$('#keys')
+ function paint(){grid.innerHTML='';o.pattern.split('').forEach((v,i)=>{
+ let b=document.createElement('button');b.className=v==='1'?'hit':'';b.ariaLabel='Row '+(1+Math.floor(i/8))+' step '+(i%8+1);b.setAttribute('aria-pressed',v==='1')
+ b.onclick=()=>{o.pattern=o.pattern.slice(0,i)+(v==='1'?'0':'1')+o.pattern.slice(i+1);paint();write()};grid.append(b)})}
+ paint()
+ $('#play').onclick=()=>toggle(()=>{
+ Array.from(grid.children).forEach((b,i)=>{b.classList.toggle('now',i%8===beat);if(i%8===beat&&o.pattern[i]==='1')sound([493,330,247,82][Math.floor(i/8)],i>=24?.34:.17,i>=24?'sine':'triangle',.2)})
+ beat=(beat+1)%8})
+ $('#tempo').oninput=e=>{o.bpm=+e.target.value;$('output').textContent=o.bpm+' BPM';if(timer){$('#play').click();$('#play').click()}write()}
+ }
+}
+const css=`*{box-sizing:border-box}body{margin:0;color:white;background:#101128;font:15px 'Helvetica Neue',sans-serif;min-height:100dvh;display:grid;place-items:center}main{position:relative;width:100%;overflow:hidden}canvas{display:block;width:100%;touch-action:none}button{border:0;cursor:pointer;color:inherit}button:hover{opacity:.8}small,output{font:11px Menlo,monospace;letter-spacing:1px}header,footer{position:absolute;left:6%;right:6%;display:flex;align-items:center;justify-content:space-between}header{top:9%}footer{bottom:8%}#play,#spin{border-radius:50%;background:white;color:#171221;width:12vw;height:12vw;font-size:4vw;padding:0}#spin{background:#ffffff21;color:white;width:9vw;height:9vw}#bars{width:79%;display:flex;align-items:center;gap:1%;height:40px}i{background:white;flex:1;border-radius:4px}.playing i{animation:w .5s ease infinite alternate}@keyframes w{to{transform:scaleY(.19)}}h1{position:absolute;left:6%;top:18%;margin:0;font:italic 11vw Georgia;letter-spacing:-.05em}.beat{color:#222;background:#e5e4df;padding:5%;box-shadow:inset 0 2px 2px #fff,inset 0 -4px 2px #aaa}.beat header,.beat footer{position:static}.beat header b{font-weight:850;letter-spacing:-.7px;font-size:4.5vw}.beat #play{background:#282926;color:white;width:9vw;height:9vw;font-size:3vw}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:1.45vw;margin:5% 0;background:#343432;padding:1.4vw;border-radius:2vw}#keys button{height:7vw;background:#f8f6ec;border-radius:1vw;box-shadow:0 1vw #a29e94,inset 0 -.5vw 1vw #0001;transform:translateY(-.5vw)}#keys button.hit{background:var(--tint);box-shadow:0 1vw #8d5841}#keys button.now{transform:translateY(0);filter:brightness(.77)}input{accent-color:#262626;width:56%}.beat small,.beat output{font-size:3vw}.orbit canvas{cursor:grab}.orbit header{pointer-events:none}.orbit footer{pointer-events:none}.orbit button{pointer-events:auto}body:not(:has(.orbit)){background:#171624}`
+function scene(o){
+ if(o.kind==='html')return o.html
+ const safe=s=>String(s).replace(/[<>&]/g,t=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[t]))
+ if(o.kind==='table'){
+ const spec=o.spec
+ return '<!doctype html><style>body{background:#121316;color:#faf9ef;font:14px system-ui;margin:5%}table{width:100%;text-align:left;border-collapse:collapse}td,th{padding:12px 7px;border-bottom:1px solid #ffffff20}button,select{font:inherit;color:inherit;background:#26282c;border:0;padding:7px;cursor:pointer}small{color:#fac374}</style><small>DOCK / SAMPLE DATA</small><h2>'+safe(spec.title)+'</h2><div></div><p></p><table></table><script>('+table.toString()+')('+JSON.stringify(spec).replaceAll('<','\\u003c')+')<\/script>'
+ }
+ const main=o.kind==='radio'?'<canvas></canvas><header><small>◉ &nbsp;FM / 0'+(1+o.theme)+'</small><small>STEREO</small></header><h1>'+['Kyoto','Lisbon','Miami','Oslo'][o.theme]+'</h1><footer><button id=play aria-label="Play">▶</button><div id=bars></div></footer>':o.kind==='orbit'?'<canvas></canvas><header><small>ORBIT — 0'+(1+o.theme)+'</small><small>3D</small></header><footer><small>DRAG TO SPIN</small><button id=spin aria-label="Toggle rotation">Ⅱ</button></footer>':'<canvas hidden style="display:none"></canvas><header><b>STEP / 08</b><output>'+o.bpm+' BPM</output></header><div id=keys></div><footer><button id=play aria-label="Play">▶</button><input id=tempo aria-label="Tempo" type=range min=65 max=170 value='+o.bpm+'><small>4 × 8</small></footer>'
+ const data={theme:o.theme,seed:o.seed,kind:o.kind,bpm:o.bpm,pattern:o.pattern}
+ return '<!doctype html><meta name=viewport content="width=device-width, initial-scale=1"><style>'+css+'</style><main class="'+o.kind+'" style="--tint:'+['#fb6b38','#aaca41','#ff77ae','#6dc6ff'][o.theme]+';filter:hue-rotate('+(o.kind==='beat'?0:[0,50,153,274][o.theme])+'deg)">'+main+'</main><script>('+instrument.toString()+')('+JSON.stringify(data).replaceAll('<','\\u003c')+')<\/script>'
+}
+function table(s){
+ let filters={},sort=-1,dir=1
+ const el=(t,v,p)=>{const e=document.createElement(t);e.textContent=v;p.append(e);return e}
+ const fmt=(v,c)=>typeof v==='number'?(c.type==='usd'?'$':'')+v.toLocaleString('en-US'):v
+ const q=t=>document.querySelector(t)
+ s.columns.forEach((c,i)=>{if(c.type==='category'){let d=el('select','',q('div'));d.ariaLabel=c.label;el('option','All '+c.label,d).value='';for(let v of new Set(s.rows.map(r=>r[i])))el('option',v,d);d.onchange=()=>{filters[i]=d.value;draw()}}})
+ function draw(){let rows=s.rows.filter(r=>Object.keys(filters).every(i=>!filters[i]||r[i]===filters[i]));let t=q('table');t.replaceChildren()
+ const tr=t.insertRow();s.columns.forEach((c,i)=>el('button',c.label+(sort===i?(dir===1?' ↑':' ↓'):''),tr.insertCell()).onclick=()=>{dir=i===sort?-dir:1;sort=i;draw()})
+ if(sort>=0)rows.sort((a,b)=>String(a[sort]).localeCompare(String(b[sort]),'en',{numeric:true})*dir)
+ rows.forEach(r=>{let tr=t.insertRow();r.forEach((v,i)=>tr.insertCell().textContent=fmt(v,s.columns[i]))})
+ q('p').textContent=[rows.length+' rows',...s.columns.map((c,i)=>['number','usd'].includes(c.type)?c.label+' '+fmt(rows.reduce((a,r)=>a+r[i],0),c):'').filter(Boolean)].join(' · ')}
+ draw()
+}
+const cities={Kyoto:[35,135.8],Tokyo:[35.7,139.7],Lisbon:[38.7,-9.1],Miami:[25.8,-80.2],Oslo:[59.9,10.7],Lagos:[6.5,3.4],Seoul:[37.6,127],Paris:[48.9,2.4],London:[51.5,-.1],Sydney:[-33.9,151.2],Cairo:[30,31.2],Mumbai:[19,72.9],Lima:[-12,-77],Berlin:[52.5,13.4],Chicago:[41.9,-87.6],Nairobi:[-1.3,36.8],Rio:[-22.9,-43.2]}
+function assemble(plan,parts,prompt){
+ const radio=parts.find(a=>a.kind==='radio'),planet=parts.find(a=>a.kind==='orbit'),beat=parts.find(a=>a.kind==='beat')
+ const base=parts.find(a=>a.atlas)?.atlas
+ if(!base&&(!radio||!planet))throw Error('Choose Pocket Planet and Postcard Radio, or a previous mix.')
+ const p=Object.keys(cities).filter(n=>new RegExp('(?:^|[^a-z])'+n+'(?:$|[^a-z])','i').test(prompt)).sort((a,b)=>prompt.toLowerCase().indexOf(a.toLowerCase())-prompt.toLowerCase().indexOf(b.toLowerCase()))
+ const list=Array.isArray(plan.cities)?plan.cities.filter(s=>typeof s==='string'&&Object.hasOwn(cities,s)):[]
+ const stops=[...new Set([...p,...list,...(base?.cities||[])])].slice(0,8)
+ if(stops.length<3)for(let name of [['Kyoto','Lisbon','Miami','Oslo'][radio?.theme||0],'Lagos','Miami','Sydney','Lisbon'])if(!stops.includes(name)&&stops.length<5)stops.push(name)
+ const theme=prompt.match(/\b(sunset|aurora|cobalt)\b/i)?.[1]?.toLowerCase()||plan.palette
+ const options={title:typeof plan.title==='string'&&plan.title.trim()?plan.title.trim().slice(0,32):'World Radio',
+ bpm:clamp(Math.round(Number(prompt.match(/(\d+)\s*bpm/i)?.[1]||plan.bpm||beat?.bpm||base?.bpm||radio?.bpm)||105),62,156),
+ cities:stops,wave:['triangle','sine'].includes(plan.wave)?plan.wave:'triangle',
+ palette:['aurora','sunset','cobalt'].includes(theme)?theme:['cobalt','sunset','aurora','cobalt'][planet?.theme||0],
+ motif:Array.isArray(plan.motif)&&plan.motif.length===8&&plan.motif.every(n=>Number.isInteger(n)&&n>=0&&n<=4)?plan.motif:[0,2,3,4,2,3,0,1],
+ pattern:beat?.pattern||base?.pattern||'',seed:radio?.seed||base?.seed||6,tilt:planet?.theme||base?.tilt||0}
+ return options
+}
+function atlasApp(o,coords,land){
+ const $=s=>document.querySelector(s), canvas=$('canvas'),c=canvas.getContext('2d'),D=Math.PI/180,T=Math.PI*2
+ const color={sunset:['#ff8757','#ffdab0','#45204c'],aurora:['#57ebbe','#d6ff7d','#12394c'],cobalt:['#607aff','#a9eaff','#161956']}[o.palette]
+ document.documentElement.style.setProperty('--lime',color[1]);$('h1').textContent=o.title
+ const W=canvas.width=960,H=canvas.height=760,X=482,Y=379,R=310
+ let lon=0,lat=0,toLon=0,toLat=0,dragging,station=0,dots=[],beat=0,timer,ac,volume,tempo=o.bpm
+ const map=document.createElement('canvas');map.width=720;map.height=360;let m=map.getContext('2d')
+ for(const ring of land){m.beginPath();for(let [a,b] of ring)m.lineTo(360+2*a,180-2*b);m.closePath();m.fill()}
+ let im=m.getImageData(0,0,720,360).data
+ const cart=(a,b)=>[Math.cos(a)*Math.sin(b),Math.sin(a),Math.cos(a)*Math.cos(b)]
+ for(let a=-86;a<88;a+=1.48){let step=1.48/Math.cos(a*D);for(let b=-180;b<180;b+=step){
+  const j=4*(Math.floor(180-a*2)*720+Math.floor(360+b*2))
+  if(im[j+3])dots.push(cart(a*D,b*D))
+ }}
+ const stars=Array.from({length:180},(_,i)=>[Math.sin(i*221)*470+480,Math.sin(i*792)*380+380,i%3+1])
+ const globe=c.createRadialGradient(365,219,21,X,Y,R);globe.addColorStop(0,color[2]);globe.addColorStop(.8,'#090b29');globe.addColorStop(1,color[0])
+ const halo=c.createRadialGradient(X,Y,R-6,X,Y,R+60);halo.addColorStop(0,color[0]+'80');halo.addColorStop(1,color[0]+'00')
+ let markers=[],last=0
+ function draw(time=0){
+ requestAnimationFrame(draw)
+ if(time-last<30)return;last=time
+ if(!dragging){lon+=Math.atan2(Math.sin(toLon-lon),Math.cos(toLon-lon))*.117;lat+=(toLat-lat)*.117}
+ let a=Math.cos(lon),b=Math.sin(lon),s=Math.sin(lat),d=Math.cos(lat)
+ const project=([u,v,w])=>[X+R*(a*u-b*w),Y-R*(v*d-(u*b+w*a)*s),v*s+(u*b+w*a)*d]
+ c.clearRect(0,0,W,H);c.fillStyle='#777dae'
+ for(let [x,y,n] of stars)c.fillRect(x,y,n,n)
+ c.fillStyle=halo;c.fillRect(0,0,W,H);c.beginPath();c.arc(X,Y,R,0,T);c.fillStyle=globe;c.fill()
+ c.save();c.translate(X,Y);c.rotate(-.25-o.tilt*.1);c.beginPath();c.ellipse(0,0,455,94,0,0,Math.PI);c.strokeStyle=color[1]+'80';c.lineWidth=2;c.stroke();c.restore()
+ c.fillStyle=color[0]
+ for(let v of dots){let [x,y,z]=project(v);if(z<=0)continue;let size=2.4+z*2;c.fillRect(x,y,size,size)}
+ markers=[]
+ o.cities.forEach((n,i)=>{let [x,y,z]=project(cart(...coords[n].map(v=>v*D)));if(z<=0)return;markers.push({x,y,i})
+ c.beginPath();c.arc(x,y,i===station?11:7,0,T);c.fillStyle=i===station?color[1]:'#fff';c.fill()
+ if(i===station){c.beginPath();c.arc(x,y,24+Math.sin(time*.004)*6,0,T);c.strokeStyle=color[1];c.lineWidth=3;c.stroke()}})
+ }
+ const point=e=>{const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)/r.width*W,(e.clientY-r.top)/r.height*H]}
+ canvas.onpointerdown=e=>{dragging={x:e.clientX,y:e.clientY,l:lon,t:lat};canvas.setPointerCapture(e.pointerId)}
+ canvas.onpointermove=e=>{if(!dragging)return
+ lon=toLon=dragging.l-(e.clientX-dragging.x)*5/canvas.clientWidth;lat=toLat=Math.max(-1.45,Math.min(1.45,dragging.t+(e.clientY-dragging.y)*5/canvas.clientWidth))}
+ canvas.onpointerup=e=>{if(!dragging)return;let dist=Math.hypot(e.clientX-dragging.x,e.clientY-dragging.y);dragging=null
+ if(dist<6){let [x,y]=point(e);let hit=markers.find(m=>Math.hypot(m.x-x,m.y-y)<38);if(hit)return tune(hit.i)}
+ const near=o.cities.map(n=>{let [a,b]=coords[n].map(v=>v*D);return Math.sin(a)*Math.sin(lat)+Math.cos(a)*Math.cos(lat)*Math.cos(b-lon)})
+ tune(near.indexOf(Math.max(...near)))}
+ canvas.onpointercancel=()=>{dragging=null}
+ function tune(i){
+ station=(i+o.cities.length)%o.cities.length;let city=o.cities[station],p=coords[city];toLon=p[1]*D;toLat=p[0]*D;beat=0
+ $('h2').textContent=city;$('#coords').textContent=Math.abs(p[0]).toFixed(1)+'° '+(p[0]<0?'S':'N')+'   '+Math.abs(p[1]).toFixed(1)+'° '+(p[1]<0?'W':'E')
+ Array.from($('nav').children).forEach((b,j)=>b.setAttribute('aria-pressed',j===station?'true':'false'))
+ $('#tempo').textContent=tempo+' BPM';$('#track').textContent=String(station+1).padStart(2,'0')+' / '+String(o.cities.length).padStart(2,'0')
+ }
+ function sound(n,len,type,gain){
+ const a=ac.createOscillator(),b=ac.createGain(),t=ac.currentTime
+ a.type=type;a.frequency.value=n;b.gain.setValueAtTime(0,t);b.gain.linearRampToValueAtTime(gain,t+.018);b.gain.exponentialRampToValueAtTime(.0001,t+len);a.connect(b).connect(volume);a.start();a.stop(t+len)}
+ function tick(){
+ let [latitude,longitude]=coords[o.cities[station]],k=beat%8
+ const root=[146.83,110,130.81,98][Math.floor(beat/8)%4]*2**((Math.round(Math.abs(longitude))%11-4)/12)
+ const scale=latitude<0?[1,1.125,1.33,1.5,1.78]:[1,1.125,1.26,1.5,1.68]
+ if(!k){sound(root,3.4,'sine',.16);sound(root*1.5,3,'sine',.11);sound(root*2.38,3,'sine',.075)}
+ let degree=o.motif[(k+o.seed+station)%8]
+ sound(root*2*scale[degree],1.35,o.wave,.092)
+ for(let i=0;i<4;i++)if(o.pattern[i*8+k]==='1')sound([493,330,247,82][i],.18,'triangle',.12)
+ Array.from($('#meter').children).forEach((b,i)=>b.style.height=(12+40*Math.abs(Math.sin(i*.41+beat*.44+latitude))+degree*9)+'%')
+ beat++
+ }
+ const play=$('#play')
+ play.onclick=()=>{if(timer){clearInterval(timer);timer=0;volume.gain.setTargetAtTime(0,ac.currentTime,.045);play.textContent='▶';play.ariaLabel='Play';return}
+ ac??=new AudioContext();ac.resume();volume=ac.createGain();volume.connect(ac.destination);tick();timer=setInterval(tick,30000/tempo);play.textContent='Ⅱ';play.ariaLabel='Pause'}
+ $('#prev').onclick=()=>tune(station-1);$('#next').onclick=()=>tune(station+1)
+ o.cities.forEach((n,i)=>{let b=document.createElement('button');b.textContent=n;b.onclick=()=>tune(i);$('nav').append(b)})
+ for(let i=0;i<36;i++){let b=document.createElement('i');b.style.height=20+Math.abs(Math.sin(i*.45)*65)+'%';$('#meter').append(b)}
+ tune(0);window.kit?.view('station',v=>{if(v&&o.cities.includes(v.city))tune(o.cities.indexOf(v.city))});lon=toLon-.9;draw();parent.postMessage('radio-ready','*')
+}
+function renderAtlas(o){
+ const land=[[[-59.6,-80.0],[-59.9,-80.5],[-60.2,-81.0],[-62.3,-80.9],[-64.5,-80.9],[-65.7,-80.6],[-65.7,-80.5],[-66.3,-80.3],[-64.0,-80.3],[-61.9,-80.4],[-61.1,-80.0],[-60.6,-79.6],[-59.6,-80.0]],[[-159.2,-79.5],[-161.1,-79.6],[-162.4,-79.3],[-163.0,-78.9],[-163.1,-78.9],[-163.7,-78.6],[-163.7,-78.6],[-163.1,-78.2],[-161.2,-78.4],[-160.2,-78.7],[-159.5,-79.0],[-159.2,-79.5]],[[-45.2,-78.0],[-43.9,-78.5],[-43.5,-79.1],[-43.4,-79.5],[-43.3,-80.0],[-44.9,-80.3],[-46.5,-80.6],[-48.4,-80.8],[-50.5,-81.0],[-52.9,-81.0],[-54.2,-80.6],[-54.0,-80.2],[-51.9,-79.9],[-51.0,-79.6],[-50.4,-79.2],[-49.9,-78.8],[-49.3,-78.5],[-48.7,-78.0],[-48.7,-78.0],[-48.2,-78.0],[-46.7,-77.8],[-45.2,-78.0]],[[-121.2,-73.5],[-119.9,-73.7],[-118.7,-73.5],[-119.3,-73.8],[-120.2,-74.1],[-121.6,-74.0],[-122.6,-73.7],[-122.6,-73.7],[-122.4,-73.3],[-121.2,-73.5]],[[-125.6,-73.5],[-124.0,-73.9],[-124.6,-73.8],[-125.9,-73.7],[-127.3,-73.5],[-127.3,-73.5],[-126.6,-73.2],[-125.6,-73.5]],[[-99.0,-71.9],[-97.9,-72.1],[-96.8,-72.0],[-96.2,-72.5],[-97.0,-72.4],[-98.2,-72.5],[-99.4,-72.4],[-100.8,-72.5],[-101.8,-72.3],[-102.3,-71.9],[-102.3,-71.9],[-101.7,-71.7],[-100.4,-71.9],[-99.0,-71.9]],[[-68.5,-71.0],[-68.3,-71.4],[-68.5,-71.8],[-68.8,-72.2],[-70.0,-72.3],[-71.1,-72.5],[-72.4,-72.5],[-71.9,-72.1],[-73.1,-72.2],[-74.2,-72.4],[-75.0,-72.1],[-75.0,-71.7],[-73.9,-71.3],[-73.9,-71.3],[-73.2,-71.2],[-72.1,-71.2],[-71.8,-70.7],[-71.7,-70.3],[-71.7,-69.5],[-71.2,-69.0],[-70.3,-68.9],[-69.7,-69.3],[-69.5,-69.6],[-69.1,-70.1],[-68.7,-70.5],[-68.5,-71.0]],[[-58.6,-64.2],[-59.0,-64.4],[-59.8,-64.2],[-60.6,-64.3],[-61.3,-64.5],[-62.0,-64.8],[-62.5,-65.1],[-62.6,-65.5],[-62.6,-65.9],[-62.1,-66.2],[-62.8,-66.4],[-63.7,-66.5],[-64.3,-66.8],[-64.9,-67.2],[-65.5,-67.6],[-65.7,-68.0],[-65.3,-68.4],[-64.8,-68.7],[-64.0,-68.9],[-63.2,-69.2],[-62.8,-69.6],[-62.6,-70.0],[-62.3,-70.4],[-61.8,-70.7],[-61.5,-71.1],[-61.4,-72.0],[-61.1,-72.4],[-61.0,-72.8],[-60.7,-73.2],[-60.8,-73.7],[-61.4,-74.1],[-62.0,-74.4],[-63.3,-74.6],[-63.7,-74.9],[-64.4,-75.3],[-65.9,-75.6],[-67.2,-75.8],[-68.4,-76.0],[-69.8,-76.2],[-70.6,-76.6],[-72.2,-76.7],[-74.0,-76.6],[-75.6,-76.7],[-77.2,-76.7],[-76.9,-77.1],[-75.4,-77.3],[-74.3,-77.6],[-73.7,-77.9],[-74.8,-78.2],[-76.5,-78.1],[-77.9,-78.4],[-78.0,-78.8],[-78.0,-79.2],[-76.8,-79.5],[-76.6,-79.9],[-75.4,-80.3],[-73.2,-80.4],[-71.4,-80.7],[-70.0,-81.0],[-68.2,-81.3],[-65.7,-81.5],[-63.3,-81.7],[-61.6,-82.0],[-59.7,-82.4],[-58.7,-82.8],[-58.2,-83.2],[-57.0,-82.9],[-55.4,-82.6],[-53.6,-82.3],[-51.5,-82.0],[-49.8,-81.7],[-47.3,-81.7],[-44.8,-81.8],[-42.8,-82.1],[-42.2,-81.7],[-40.8,-81.4],[-38.2,-81.3],[-36.3,-81.1],[-34.4,-80.9],[-32.3,-80.8],[-30.1,-80.6],[-28.5,-80.3],[-29.3,-80.0],[-29.7,-79.6],[-29.7,-79.3],[-31.6,-79.3],[-33.7,-79.5],[-35.6,-79.5],[-35.9,-79.1],[-35.8,-78.3],[-35.3,-78.1],[-33.9,-77.9],[-32.2,-77.7],[-31.0,-77.4],[-29.8,-77.1],[-28.9,-76.7],[-27.5,-76.5],[-26.2,-76.4],[-25.5,-76.3],[-23.9,-76.2],[-22.5,-76.1],[-21.2,-75.9],[-20.0,-75.7],[-18.9,-75.4],[-17.5,-75.1],[-16.6,-74.8],[-15.7,-74.5],[-15.4,-74.1],[-16.5,-73.9],[-16.1,-73.5],[-15.4,-73.1],[-14.4,-73.0],[-13.3,-72.7],[-12.3,-72.4],[-11.5,-72.0],[-11.0,-71.5],[-10.3,-71.3],[-9.1,-71.3],[-8.6,-71.7],[-7.4,-71.7],[-7.4,-71.3],[-6.9,-70.9],[-5.8,-71.0],[-5.5,-71.4],[-4.3,-71.5],[-3.0,-71.3],[-1.8,-71.2],[-0.7,-71.2],[-0.2,-71.6],[0.9,-71.3],[1.9,-71.1],[3.0,-71.0],[4.1,-70.9],[5.2,-70.6],[6.3,-70.5],[7.1,-70.2],[7.7,-69.9],[8.5,-70.1],[9.5,-70.0],[10.2,-70.5],[10.8,-70.8],[12.0,-70.6],[12.4,-70.2],[13.4,-70.0],[14.7,-70.0],[15.1,-70.4],[15.9,-70.0],[17.0,-69.9],[18.2,-69.9],[19.3,-69.9],[20.4,-70.0],[21.5,-70.1],[21.9,-70.4],[22.6,-70.7],[23.7,-70.5],[24.8,-70.5],[26.0,-70.5],[27.1,-70.5],[28.1,-70.3],[29.2,-70.2],[30.0,-69.9],[31.0,-69.8],[32.0,-69.7],[32.8,-69.4],[33.3,-68.8],[33.9,-68.5],[34.9,-68.7],[35.3,-69.0],[36.2,-69.2],[37.2,-69.2],[37.9,-69.5],[38.6,-69.8],[39.7,-69.5],[40.0,-69.1],[40.9,-68.9],[42.0,-68.6],[42.9,-68.5],[44.1,-68.3],[44.9,-68.1],[45.7,-67.8],[46.5,-67.6],[47.4,-67.7],[48.3,-67.4],[49.0,-67.1],[49.9,-67.1],[50.8,-66.9],[50.9,-66.5],[51.8,-66.2],[52.6,-66.1],[53.6,-65.9],[54.5,-65.8],[55.4,-65.9],[56.4,-66.0],[57.2,-66.2],[57.3,-66.7],[58.1,-67.0],[58.7,-67.3],[59.9,-67.4],[60.6,-67.7],[61.4,-68.0],[62.4,-68.0],[63.2,-67.8],[64.1,-67.4],[65.0,-67.6],[66.0,-67.7],[66.9,-67.9],[67.9,-67.9],[68.9,-67.9],[69.7,-69.0],[69.7,-69.2],[69.6,-69.7],[68.6,-69.9],[67.8,-70.3],[67.9,-70.7],[69.1,-70.7],[68.9,-71.1],[68.4,-71.4],[67.9,-71.9],[68.7,-72.2],[69.9,-72.3],[71.0,-72.1],[71.6,-71.7],[71.9,-71.3],[72.5,-71.0],[73.1,-70.7],[73.3,-70.4],[73.9,-69.9],[74.5,-69.8],[75.6,-69.7],[76.6,-69.6],[77.6,-69.5],[78.1,-69.1],[78.4,-68.7],[79.1,-68.3],[80.1,-68.1],[80.9,-67.9],[81.5,-67.5],[82.1,-67.4],[82.8,-67.2],[83.8,-67.3],[84.7,-67.2],[85.7,-67.1],[86.8,-67.2],[87.5,-66.9],[88.0,-66.2],[88.4,-66.5],[88.8,-67.0],[89.7,-67.2],[90.6,-67.2],[91.6,-67.1],[92.6,-67.2],[93.5,-67.2],[94.2,-67.1],[95.0,-67.2],[95.8,-67.4],[96.7,-67.2],[97.8,-67.2],[98.7,-67.1],[99.7,-67.2],[100.4,-66.9],[100.9,-66.6],[101.6,-66.3],[102.8,-65.6],[103.5,-65.7],[104.2,-66.0],[104.9,-66.3],[106.2,-66.9],[107.2,-67.0],[108.1,-67.0],[109.2,-66.8],[110.2,-66.7],[111.1,-66.4],[111.7,-66.1],[112.9,-66.1],[113.6,-65.9],[114.4,-66.1],[114.9,-66.4],[115.6,-66.7],[116.7,-66.7],[117.4,-66.9],[118.6,-67.2],[119.8,-67.3],[120.9,-67.2],[121.7,-66.9],[122.3,-66.6],[123.2,-66.5],[124.1,-66.6],[125.2,-66.7],[126.1,-66.6],[127.0,-66.6],[127.9,-66.7],[128.8,-66.8],[129.7,-66.6],[130.8,-66.4],[131.8,-66.4],[132.9,-66.4],[133.9,-66.3],[134.8,-66.2],[135.0,-65.7],[135.1,-65.3],[135.7,-65.6],[135.9,-66.0],[136.2,-66.4],[136.6,-66.8],[137.5,-67.0],[138.6,-66.9],[139.9,-66.9],[140.8,-66.8],[142.1,-66.8],[143.1,-66.8],[144.4,-66.8],[145.5,-66.9],[146.2,-67.2],[146.0,-67.6],[146.6,-67.9],[147.7,-68.1],[148.8,-68.4],[150.1,-68.6],[151.5,-68.7],[152.5,-68.9],[153.6,-68.9],[154.3,-68.6],[155.2,-68.8],[155.9,-69.1],[156.8,-69.4],[158.0,-69.5],[159.2,-69.6],[159.7,-70.0],[160.8,-70.2],[161.6,-70.6],[162.7,-70.7],[163.8,-70.7],[164.9,-70.8],[166.1,-70.8],[167.3,-70.8],[168.4,-71.0],[169.5,-71.2],[170.5,-71.4],[171.2,-71.7],[171.1,-72.1],[170.6,-72.4],[170.1,-72.9],[169.8,-73.2],[169.3,-73.7],[168.0,-73.8],[167.4,-74.2],[166.1,-74.4],[165.6,-74.8],[165.0,-75.1],[164.2,-75.5],[163.8,-75.9],[163.6,-76.2],[163.5,-76.7],[163.5,-77.1],[164.1,-77.5],[164.3,-77.8],[164.7,-78.2],[166.6,-78.3],[167.0,-78.8],[165.2,-78.9],[163.7,-79.1],[161.8,-79.2],[160.9,-79.7],[160.7,-80.2],[160.3,-80.6],[159.8,-80.9],[161.1,-81.3],[161.6,-81.7],[162.5,-82.1],[163.7,-82.4],[165.1,-82.7],[166.6,-83.0],[168.9,-83.3],[169.4,-83.8],[172.3,-84.0],[172.5,-84.1],[173.2,-84.4],[176.0,-84.2],[178.3,-84.5],[180,-84.7],[180,-90],[-180,-90],[-180,-84.7],[-179.9,-84.7],[-179.1,-84.1],[-177.3,-84.5],[-177.1,-84.4],[-176.9,-84.3],[-176.5,-84.2],[-176.2,-84.1],[-176.1,-84.1],[-175.9,-84.1],[-175.8,-84.1],[-174.4,-84.5],[-173.1,-84.1],[-172.9,-84.1],[-170.0,-83.9],[-169.0,-84.1],[-168.5,-84.2],[-167.0,-84.6],[-164.2,-84.8],[-161.9,-85.1],[-158.1,-85.4],[-155.2,-85.1],[-150.9,-85.3],[-148.5,-85.6],[-145.9,-85.3],[-143.1,-85.0],[-142.9,-84.6],[-146.8,-84.5],[-150.1,-84.3],[-150.9,-83.9],[-153.6,-83.7],[-153.4,-83.2],[-153.0,-82.8],[-152.7,-82.5],[-152.9,-82.0],[-154.5,-81.8],[-155.3,-81.4],[-156.8,-81.1],[-154.4,-81.2],[-152.1,-81.0],[-150.6,-81.3],[-148.9,-81.0],[-147.2,-80.7],[-146.4,-80.3],[-146.8,-79.9],[-148.1,-79.7],[-149.5,-79.4],[-151.6,-79.3],[-153.4,-79.2],[-155.3,-79.1],[-156.0,-78.7],[-157.3,-78.4],[-158.1,-78.0],[-158.4,-76.9],[-157.9,-77.0],[-157.0,-77.3],[-155.3,-77.2],[-153.7,-77.1],[-152.9,-77.5],[-151.3,-77.4],[-150.0,-77.2],[-148.7,-76.9],[-147.6,-76.6],[-146.1,-76.5],[-146.1,-76.1],[-146.5,-75.7],[-146.2,-75.4],[-144.9,-75.2],[-144.3,-75.5],[-142.8,-75.3],[-141.6,-75.1],[-140.2,-75.1],[-138.9,-75.0],[-137.5,-74.7],[-136.4,-74.5],[-135.2,-74.3],[-134.4,-74.4],[-133.7,-74.4],[-132.3,-74.3],[-130.9,-74.5],[-129.6,-74.5],[-128.2,-74.3],[-126.9,-74.4],[-125.4,-74.5],[-124.0,-74.5],[-122.6,-74.5],[-121.1,-74.5],[-119.7,-74.5],[-118.7,-74.2],[-117.5,-74.0],[-116.2,-74.2],[-115.0,-74.1],[-113.9,-73.7],[-113.3,-74.0],[-112.9,-74.4],[-112.3,-74.7],[-111.3,-74.4],[-110.1,-74.8],[-108.7,-74.9],[-107.6,-75.2],[-106.1,-75.1],[-104.9,-74.9],[-103.4,-75.0],[-102.0,-75.1],[-100.6,-75.3],[-100.1,-74.9],[-100.8,-74.5],[-101.3,-74.2],[-102.5,-74.1],[-103.1,-73.7],[-103.3,-73.4],[-103.7,-72.6],[-102.9,-72.8],[-101.6,-72.8],[-100.3,-72.8],[-99.1,-72.9],[-98.1,-73.2],[-97.7,-73.6],[-96.3,-73.6],[-95.0,-73.5],[-93.7,-73.3],[-92.4,-73.2],[-91.4,-73.4],[-90.1,-73.3],[-89.2,-72.6],[-88.4,-73.0],[-87.3,-73.2],[-86.0,-73.1],[-85.2,-73.5],[-83.9,-73.5],[-82.7,-73.6],[-81.5,-73.9],[-80.7,-73.5],[-80.3,-73.1],[-79.3,-73.5],[-77.9,-73.4],[-76.9,-73.6],[-76.2,-74.0],[-74.9,-73.9],[-73.9,-73.7],[-72.8,-73.4],[-71.6,-73.3],[-70.2,-73.1],[-68.9,-73.0],[-68.0,-72.8],[-67.4,-72.5],[-67.1,-72.0],[-67.3,-71.6],[-67.6,-71.2],[-67.9,-70.9],[-68.2,-70.5],[-68.5,-70.1],[-68.5,-69.7],[-68.4,-69.3],[-68.0,-69.0],[-67.6,-68.5],[-67.4,-68.1],[-67.6,-67.7],[-67.7,-67.3],[-67.3,-66.9],[-66.7,-66.6],[-66.1,-66.2],[-65.4,-65.9],[-64.6,-65.6],[-64.2,-65.2],[-63.6,-64.9],[-63.0,-64.6],[-62.0,-64.6],[-61.4,-64.3],[-60.7,-64.1],[-59.9,-64.0],[-59.2,-63.7],[-58.6,-63.4],[-57.8,-63.3],[-57.2,-63.5],[-57.6,-63.9],[-58.6,-64.2]],[[-67.8,-53.9],[-66.5,-54.5],[-65.0,-54.7],[-65.5,-55.2],[-66.5,-55.2],[-67.0,-54.9],[-67.3,-55.3],[-68.1,-55.6],[-69.2,-55.5],[-70.0,-55.2],[-71.0,-55.1],[-72.3,-54.5],[-73.3,-54.0],[-74.7,-52.8],[-73.8,-53.0],[-72.4,-53.7],[-71.1,-54.1],[-70.6,-53.6],[-70.3,-52.9],[-69.3,-52.5],[-68.6,-52.6],[-68.6,-52.6],[-68.2,-53.1],[-67.8,-53.9]],[[-58.5,-51.1],[-57.8,-51.5],[-58.0,-51.9],[-59.4,-52.2],[-59.9,-51.9],[-60.7,-52.3],[-61.2,-51.9],[-60,-51.2],[-59.1,-51.5],[-58.5,-51.1]],[[70.3,-49.7],[68.7,-49.8],[68.7,-49.2],[68.9,-48.8],[68.9,-48.6],[69.6,-48.9],[70.5,-49.1],[70.6,-49.3],[70.3,-49.7]],[[145.4,-40.8],[146.4,-41.1],[146.9,-41.0],[147.7,-40.8],[148.3,-40.9],[148.4,-42.1],[148.0,-42.4],[147.9,-43.2],[147.6,-42.9],[146.9,-43.6],[146.7,-43.6],[146.0,-43.5],[145.4,-42.7],[145.3,-42.0],[144.7,-41.2],[144.7,-40.7],[145.4,-40.8]],[[173.0,-40.9],[173.2,-41.3],[174.0,-40.9],[174.2,-41.3],[174.2,-41.8],[173.9,-42.2],[173.2,-43.0],[172.7,-43.4],[173.1,-43.9],[172.3,-43.9],[171.5,-44.2],[171.2,-44.9],[170.6,-45.9],[169.8,-46.4],[169.3,-46.6],[168.4,-46.6],[167.8,-46.3],[166.7,-46.2],[166.5,-45.9],[167.0,-45.1],[168.3,-44.1],[168.9,-43.9],[169.7,-43.6],[170.5,-43.0],[171.1,-42.5],[171.6,-41.8],[171.9,-41.5],[172.1,-41.0],[172.8,-40.5],[173.0,-40.9]],[[174.6,-36.2],[175.3,-37.2],[175.4,-36.5],[175.8,-36.8],[176.0,-37.6],[176.8,-37.9],[177.4,-38.0],[178.0,-37.6],[178.5,-37.7],[178.3,-38.6],[178.0,-39.2],[177.2,-39.1],[176.9,-39.4],[177.0,-39.9],[176.9,-40.1],[176.5,-40.6],[176.0,-41.3],[175.2,-41.7],[175.1,-41.4],[174.7,-41.3],[175.2,-40.5],[174.9,-39.9],[173.8,-39.5],[173.9,-39.1],[174.6,-38.8],[174.7,-38.0],[174.7,-37.4],[174.3,-36.7],[174.3,-36.5],[173.8,-36.1],[173.1,-35.2],[172.6,-34.5],[173.0,-34.5],[173.6,-35.0],[174.3,-35.3],[174.6,-36.2]],[[167.1,-22.2],[166.7,-22.4],[166.2,-22.1],[165.5,-21.7],[164.8,-21.1],[164.2,-20.4],[164.0,-20.1],[164.5,-20.1],[165.0,-20.5],[165.5,-20.8],[165.8,-21.1],[166.6,-21.7],[167.1,-22.2]],[[178.4,-17.3],[178.7,-17.6],[178.6,-18.2],[177.9,-18.3],[177.4,-18.2],[177.3,-17.7],[177.7,-17.4],[178.1,-17.5],[178.4,-17.3]],[[179.4,-16.8],[178.7,-17.0],[178.6,-16.6],[179.1,-16.4],[179.4,-16.4],[180,-16.1],[180,-16.6],[179.4,-16.8]],[[-179.9,-16.5],[-180,-16.6],[-180,-16.1],[-179.8,-16.0],[-179.9,-16.5]],[[167.8,-16.5],[167.5,-16.6],[167.2,-16.2],[167.2,-15.9],[167.8,-16.5]],[[167.1,-14.9],[167.3,-15.7],[167.0,-15.6],[166.8,-15.7],[166.6,-15.4],[166.6,-14.6],[167.1,-14.9]],[[50.1,-13.6],[50.2,-14.8],[50.5,-15.2],[50.4,-15.7],[50.2,-16.0],[49.9,-15.4],[49.7,-15.7],[49.9,-16.5],[49.8,-16.9],[49.5,-17.1],[49.4,-18.0],[49.0,-19.1],[48.5,-20.5],[47.9,-22.4],[47.5,-23.8],[47.1,-24.9],[46.3,-25.2],[45.4,-25.6],[44.8,-25.3],[44.0,-25.0],[43.8,-24.5],[43.7,-23.6],[43.3,-22.8],[43.3,-22.1],[43.4,-21.3],[43.9,-21.2],[43.9,-20.8],[44.4,-20.1],[44.5,-19.4],[44.2,-19.0],[44.0,-18.3],[44.0,-17.4],[44.3,-16.9],[44.4,-16.2],[44.9,-16.2],[45.5,-16.0],[45.9,-15.8],[46.3,-15.8],[46.9,-15.2],[47.7,-14.6],[48.0,-14.1],[47.9,-13.7],[48.3,-13.8],[48.8,-13.1],[48.9,-12.5],[49.2,-12.0],[49.5,-12.5],[49.8,-12.9],[50.1,-13.6]],[[143.6,-13.8],[143.9,-14.5],[144.6,-14.2],[144.9,-14.6],[145.4,-15.0],[145.3,-15.4],[145.5,-16.3],[145.6,-16.8],[145.9,-16.9],[146.2,-17.8],[146.1,-18.3],[146.4,-19.0],[147.5,-19.5],[148.2,-20.0],[148.8,-20.4],[148.7,-20.6],[149.3,-21.3],[149.7,-22.3],[150.1,-22.1],[150.5,-22.6],[150.7,-22.4],[150.9,-23.5],[151.6,-24.1],[152.1,-24.5],[152.9,-25.3],[153.1,-26.1],[153.2,-26.6],[153.1,-27.3],[153.6,-28.1],[153.5,-29.0],[153.3,-29.5],[153.1,-30.4],[153.1,-30.9],[152.9,-31.6],[152.5,-32.6],[151.7,-33.0],[151.3,-33.8],[151.0,-34.3],[150.7,-35.2],[150.3,-35.7],[150.1,-36.4],[149.9,-37.1],[150.0,-37.4],[149.4,-37.8],[148.3,-37.8],[147.4,-38.2],[146.9,-38.6],[146.3,-39.0],[145.5,-38.6],[144.9,-38.4],[145.0,-37.9],[144.5,-38.1],[143.6,-38.8],[142.7,-38.5],[142.2,-38.4],[141.6,-38.3],[140.6,-38.0],[140.0,-37.4],[139.8,-36.6],[139.6,-36.1],[139.1,-35.7],[138.1,-35.6],[138.4,-35.1],[138.2,-34.4],[137.7,-35.1],[136.8,-35.3],[137.4,-34.7],[137.5,-34.1],[137.9,-33.6],[137.8,-32.9],[137.0,-33.8],[136.4,-34.1],[136.0,-34.9],[135.2,-34.5],[135.2,-33.9],[134.6,-33.2],[134.1,-32.8],[134.3,-32.6],[133.0,-32.0],[132.3,-32.0],[131.3,-31.5],[129.5,-31.6],[128.2,-31.9],[127.1,-32.3],[126.1,-32.2],[125.1,-32.7],[124.2,-33.0],[124.0,-33.5],[123.7,-33.9],[122.8,-33.9],[122.2,-34.0],[121.3,-33.8],[120.6,-33.9],[119.9,-34.0],[119.3,-34.5],[119.0,-34.5],[118.5,-34.7],[118.0,-35.1],[117.3,-35.0],[116.6,-35.0],[115.6,-34.4],[115.0,-34.2],[115.0,-33.6],[115.5,-33.5],[115.7,-33.3],[115.7,-32.9],[115.8,-32.2],[115.7,-31.6],[115.2,-30.6],[115.0,-30.0],[115.0,-29.5],[114.6,-28.8],[114.6,-28.5],[114.2,-28.1],[114.0,-27.3],[113.5,-26.5],[113.3,-26.1],[113.8,-26.5],[113.4,-25.6],[113.9,-25.9],[114.2,-26.3],[114.2,-25.8],[113.7,-25.0],[113.6,-24.7],[113.4,-24.4],[113.5,-23.8],[113.7,-23.6],[113.8,-23.1],[113.7,-22.5],[114.1,-21.8],[114.2,-22.5],[114.6,-21.8],[115.5,-21.5],[115.9,-21.1],[116.7,-20.7],[117.2,-20.6],[117.4,-20.7],[118.2,-20.4],[118.8,-20.3],[119.0,-20.0],[119.3,-20.0],[119.8,-20.0],[120.9,-19.7],[121.4,-19.2],[121.7,-18.7],[122.2,-18.2],[122.3,-17.8],[122.3,-17.3],[123.0,-16.4],[123.4,-17.3],[123.9,-17.1],[123.5,-16.6],[123.8,-16.1],[124.3,-16.3],[124.4,-15.6],[124.9,-15.1],[125.2,-14.7],[125.7,-14.5],[125.7,-14.2],[126.1,-14.3],[126.1,-14.1],[126.6,-14.0],[127.1,-13.8],[127.8,-14.3],[128.4,-14.9],[129.0,-14.9],[129.6,-15.0],[129.4,-14.4],[129.9,-13.6],[130.3,-13.4],[130.2,-13.1],[130.6,-12.5],[131.2,-12.2],[131.7,-12.3],[132.6,-12.1],[132.6,-11.6],[131.8,-11.3],[132.4,-11.1],[133.0,-11.4],[133.6,-11.8],[134.4,-12.0],[134.7,-11.9],[135.3,-12.2],[135.9,-12.0],[136.3,-12.0],[136.5,-11.9],[137.0,-12.4],[136.7,-12.9],[136.3,-13.3],[136.0,-13.3],[136.1,-13.7],[135.8,-14.2],[135.4,-14.7],[135.5,-15.0],[136.3,-15.6],[137.1,-15.9],[137.6,-16.2],[138.3,-16.8],[138.6,-16.8],[139.1,-17.1],[139.3,-17.4],[140.2,-17.7],[140.9,-17.4],[141.1,-16.8],[141.3,-16.4],[141.4,-15.8],[141.7,-15.0],[141.6,-14.6],[141.6,-14.3],[141.5,-13.7],[141.7,-12.9],[141.8,-12.7],[141.7,-12.4],[141.9,-11.9],[142.1,-11.3],[142.1,-11.0],[142.5,-10.7],[142.8,-11.2],[142.9,-11.8],[143.1,-11.9],[143.2,-12.3],[143.5,-12.8],[143.6,-13.4],[143.6,-13.8]],[[162.1,-10.5],[162.4,-10.8],[161.7,-10.8],[161.3,-10.2],[161.9,-10.4],[162.1,-10.5]],[[120.7,-10.2],[120.3,-10.3],[119.0,-9.6],[119.9,-9.4],[120.4,-9.7],[120.8,-10.0],[120.7,-10.2]],[[160.9,-9.9],[160.5,-9.9],[159.8,-9.8],[159.6,-9.6],[159.7,-9.2],[160.4,-9.4],[160.7,-9.6],[160.9,-9.9]],[[161.7,-9.6],[161.5,-9.8],[160.8,-8.9],[160.6,-8.3],[160.9,-8.3],[161.3,-9.1],[161.7,-9.6]],[[124.4,-10.1],[123.6,-10.4],[123.5,-10.2],[123.6,-9.9],[124.0,-9.3],[125.0,-8.9],[125.1,-8.7],[125.9,-8.4],[126.6,-8.4],[127.0,-8.3],[127.3,-8.4],[127.0,-8.7],[125.9,-9.1],[125.1,-9.4],[124.4,-10.1]],[[117.9,-8.1],[118.3,-8.4],[118.9,-8.3],[119.1,-8.7],[118.0,-8.9],[117.3,-9.0],[116.7,-9.0],[117.1,-8.5],[117.6,-8.4],[117.9,-8.1]],[[122.9,-8.1],[122.8,-8.6],[121.3,-8.9],[119.9,-8.8],[119.9,-8.4],[120.7,-8.2],[121.3,-8.5],[122.0,-8.5],[122.9,-8.1]],[[159.9,-8.3],[159.9,-8.5],[159.1,-8.1],[158.6,-7.8],[158.2,-7.4],[158.4,-7.3],[158.8,-7.6],[159.6,-8.0],[159.9,-8.3]],[[157.5,-7.3],[157.3,-7.4],[156.9,-7.2],[156.5,-6.8],[156.5,-6.6],[157.1,-7.0],[157.5,-7.3]],[[108.6,-6.8],[110.5,-6.9],[110.8,-6.5],[112.6,-6.9],[113.0,-7.6],[114.5,-7.8],[115.7,-8.4],[114.6,-8.8],[113.5,-8.3],[112.6,-8.4],[111.5,-8.3],[110.6,-8.1],[109.4,-7.7],[108.7,-7.6],[108.3,-7.8],[106.5,-7.4],[106.3,-6.9],[105.4,-6.9],[106.1,-5.9],[107.3,-6.0],[108.1,-6.3],[108.5,-6.4],[108.6,-6.8]],[[134.7,-6.2],[134.2,-6.9],[134.1,-6.1],[134.3,-5.8],[134.5,-5.4],[134.7,-5.7],[134.7,-6.2]],[[155.9,-6.8],[155.6,-6.9],[155.2,-6.5],[154.7,-5.9],[154.5,-5.1],[154.7,-5.0],[154.8,-5.3],[155.1,-5.6],[155.5,-6.2],[156.0,-6.5],[155.9,-6.8]],[[152.0,-5.5],[151.5,-5.6],[151.3,-5.8],[150.8,-6.1],[150.2,-6.3],[149.7,-6.3],[148.9,-6.0],[148.3,-5.7],[148.4,-5.4],[149.3,-5.6],[149.8,-5.5],[150.0,-5.0],[150.1,-5.0],[150.2,-5.5],[150.8,-5.5],[151.1,-5.1],[151.6,-4.8],[151.5,-4.2],[152.1,-4.1],[152.3,-4.3],[152.3,-4.9],[152.0,-5.5]],[[127.2,-3.5],[126.9,-3.8],[126.2,-3.6],[126.0,-3.2],[127.0,-3.1],[127.2,-3.5]],[[130.5,-3.1],[130.8,-3.9],[130.0,-3.4],[129.2,-3.4],[128.6,-3.4],[127.9,-3.4],[128.1,-2.8],[129.4,-2.8],[130.5,-3.1]],[[153.1,-4.5],[152.8,-4.8],[152.6,-4.2],[152.4,-3.8],[152.0,-3.5],[151.4,-3.0],[150.7,-2.7],[150.9,-2.5],[151.5,-2.8],[151.8,-3.0],[152.2,-3.2],[152.6,-3.7],[153.0,-4.0],[153.1,-4.5]],[[134.1,-1.2],[134.4,-2.8],[135.5,-3.4],[136.3,-2.3],[137.4,-1.7],[138.3,-1.7],[139.2,-2.1],[139.9,-2.4],[141.0,-2.6],[142.7,-3.3],[144.6,-3.9],[145.3,-4.4],[145.8,-4.9],[146.0,-5.5],[147.6,-6.1],[147.9,-6.6],[147.0,-6.7],[147.2,-7.4],[148.1,-8.0],[148.7,-9.1],[149.3,-9.1],[149.3,-9.5],[150.0,-9.7],[149.7,-9.9],[150.8,-10.3],[150.7,-10.6],[150.0,-10.7],[149.8,-10.4],[148.9,-10.3],[147.9,-10.1],[147.1,-9.5],[146.6,-8.9],[146.0,-8.1],[144.7,-7.6],[143.9,-7.9],[143.3,-8.2],[143.4,-9.0],[142.6,-9.3],[142.1,-9.2],[141.0,-9.1],[140.1,-8.3],[139.1,-8.1],[138.9,-8.4],[137.6,-8.4],[138.0,-7.6],[138.7,-7.3],[138.4,-6.2],[137.9,-5.4],[136.0,-4.5],[135.2,-4.5],[133.7,-3.5],[133.4,-4.0],[133.0,-4.1],[132.8,-3.7],[132.8,-3.3],[132.0,-2.8],[133.1,-2.5],[133.8,-2.5],[133.7,-2.2],[132.2,-2.2],[131.8,-1.6],[130.9,-1.4],[130.5,-0.9],[131.9,-0.7],[132.4,-0.4],[134.0,-0.8],[134.1,-1.2]],[[125.2,1.4],[124.4,0.4],[123.7,0.2],[122.7,0.4],[121.1,0.4],[120.2,0.2],[120.0,-0.5],[120.9,-1.4],[121.5,-1.0],[123.3,-0.6],[123.3,-1.1],[122.8,-0.9],[122.4,-1.5],[121.5,-1.9],[122.5,-3.2],[122.3,-3.5],[123.2,-4.7],[123.2,-5.3],[122.6,-5.6],[122.2,-5.3],[122.7,-4.5],[121.7,-4.9],[121.5,-4.6],[121.6,-4.2],[120.9,-3.6],[121.0,-2.6],[120.3,-2.9],[120.4,-4.1],[120.4,-5.5],[119.8,-5.7],[119.4,-5.4],[119.7,-4.5],[119.5,-3.5],[119.1,-3.5],[118.8,-2.8],[119.2,-2.1],[119.3,-1.4],[119.8,0.2],[120.0,0.6],[120.9,1.3],[121.7,1.0],[122.9,0.9],[124.1,0.9],[125.1,1.6],[125.2,1.4]],[[128.7,1.1],[128.6,0.3],[128.1,0.4],[128.0,-0.3],[128.4,-0.8],[128.1,-0.9],[127.7,-0.3],[127.4,1.0],[127.6,1.8],[127.9,2.2],[128.0,1.6],[128.6,1.5],[128.7,1.1]],[[105.8,-5.9],[104.7,-5.9],[103.9,-5.0],[102.6,-4.2],[102.2,-3.6],[101.4,-2.8],[100.9,-2.1],[100.1,-0.7],[99.3,0.2],[99.0,1.0],[98.6,1.8],[97.7,2.5],[97.2,3.3],[96.4,3.9],[95.4,5.0],[95.3,5.5],[95.9,5.4],[97.5,5.2],[98.4,4.3],[99.1,3.6],[99.7,3.2],[100.6,2.1],[101.7,2.1],[102.5,1.4],[103.1,0.6],[103.8,0.1],[103.4,-0.7],[104.0,-1.1],[104.4,-1.1],[104.5,-1.8],[104.9,-2.3],[105.6,-2.4],[106.1,-3.1],[105.9,-4.3],[105.8,-5.9]],[[117.9,1.8],[119.0,0.9],[117.8,0.8],[117.5,0.1],[117.5,-0.8],[116.6,-1.5],[116.5,-2.5],[116.1,-4.0],[116.0,-3.7],[114.9,-4.1],[114.5,-3.5],[113.8,-3.4],[113.3,-3.1],[112.1,-3.5],[111.7,-3.0],[111.0,-3.0],[110.2,-2.9],[110.1,-1.6],[109.6,-1.3],[109.1,-0.5],[109.0,0.4],[109.1,1.3],[109.7,2.0],[110.4,1.7],[111.2,1.9],[111.4,2.7],[111.8,2.9],[113.0,3.1],[113.7,3.9],[114.2,4.5],[114.6,4.9],[115.5,5.4],[116.2,6.1],[116.7,6.9],[117.1,6.9],[117.6,6.4],[117.7,6.0],[118.3,5.7],[119.2,5.4],[119.1,5.0],[118.4,5.0],[118.6,4.5],[117.9,4.1],[117.3,3.2],[118.0,2.3],[117.9,1.8]],[[126.4,8.4],[126.5,7.8],[126.5,7.2],[126.2,6.3],[125.8,7.3],[125.4,6.8],[125.7,6.0],[125.4,5.6],[124.2,6.2],[123.9,6.9],[124.2,7.4],[123.6,7.8],[123.3,7.4],[122.8,7.5],[122.1,6.9],[121.9,7.2],[122.3,8.0],[122.9,8.3],[123.5,8.7],[123.8,8.2],[124.6,8.5],[124.8,9.0],[125.5,9.0],[125.4,9.8],[126.2,9.3],[126.3,8.8],[126.4,8.4]],[[81.2,6.2],[80.3,6.0],[79.9,6.8],[79.7,8.2],[80.1,9.8],[80.8,9.3],[81.3,8.6],[81.8,7.5],[81.6,6.5],[81.2,6.2]],[[-60.9,10.1],[-61.8,10],[-62.0,10.1],[-61.7,10.4],[-61.7,10.8],[-61.1,10.9],[-60.9,10.9],[-60.9,10.1]],[[124.0,10.3],[123.6,10.0],[123.3,9.3],[123.0,9.0],[122.4,9.7],[122.6,10.0],[122.8,10.3],[122.9,10.9],[123.5,10.9],[123.3,10.3],[124.1,11.2],[124.0,10.3]],[[118.5,9.3],[117.2,8.4],[117.7,9.1],[118.4,9.7],[119.0,10.4],[119.5,11.4],[119.7,10.6],[119.0,10.0],[118.5,9.3]],[[121.9,11.9],[122.5,11.6],[123.1,11.6],[123.1,11.2],[122.6,10.7],[122.0,10.4],[122.0,10.9],[122.0,11.4],[121.9,11.9]],[[125.5,12.2],[125.8,11.0],[125.0,11.3],[125.0,11.0],[125.3,10.4],[124.8,10.1],[124.8,10.8],[124.5,10.9],[124.3,11.5],[124.9,11.4],[124.9,11.8],[124.3,12.6],[125.2,12.5],[125.5,12.2]],[[121.5,13.1],[121.3,12.2],[120.8,12.7],[120.3,13.5],[121.2,13.4],[121.5,13.1]],[[121.3,18.5],[121.9,18.2],[122.2,18.5],[122.3,18.2],[122.2,17.8],[122.5,17.1],[122.3,16.3],[121.7,15.9],[121.5,15.1],[121.7,14.3],[122.3,14.2],[122.7,14.3],[124.0,13.8],[123.9,13.2],[124.2,13.0],[124.1,12.5],[123.3,13.0],[122.9,13.6],[122.7,13.2],[122.0,13.8],[121.1,13.6],[120.6,13.9],[120.7,14.3],[121.0,14.5],[120.7,14.8],[120.6,14.4],[120.1,15.0],[119.9,15.4],[119.9,16.4],[120.3,16.0],[120.4,17.6],[120.7,18.5],[121.3,18.5]],[[-65.6,18.2],[-65.8,18.0],[-66.6,18.0],[-67.2,17.9],[-67.2,18.4],[-67.1,18.5],[-66.3,18.5],[-65.8,18.4],[-65.6,18.2]],[[-76.9,17.9],[-77.2,17.7],[-77.8,17.9],[-78.3,18.2],[-78.2,18.5],[-77.8,18.5],[-77.6,18.5],[-76.9,18.4],[-76.4,18.2],[-76.2,17.9],[-76.9,17.9]],[[-72.6,19.9],[-71.7,19.7],[-71.6,19.9],[-70.8,19.9],[-70.2,19.6],[-70.0,19.6],[-69.8,19.3],[-69.2,19.3],[-69.3,19.0],[-68.8,19.0],[-68.3,18.6],[-68.7,18.2],[-69.2,18.4],[-69.6,18.4],[-70.0,18.4],[-70.1,18.2],[-70.5,18.2],[-70.7,18.4],[-71.0,18.3],[-71.4,17.6],[-71.7,17.8],[-71.7,18.0],[-72.4,18.2],[-72.8,18.1],[-73.5,18.2],[-73.9,18.0],[-74.5,18.3],[-74.4,18.7],[-73.4,18.5],[-72.7,18.4],[-72.3,18.7],[-72.8,19.1],[-72.8,19.5],[-73.4,19.6],[-73.2,19.9],[-72.6,19.9]],[[110.3,18.7],[109.5,18.2],[108.7,18.5],[108.6,19.4],[109.1,19.8],[110.2,20.1],[110.8,20.1],[111.0,19.7],[110.6,19.3],[110.3,18.7]],[[-155.5,19.1],[-155.7,18.9],[-155.9,19.1],[-155.9,19.3],[-156.1,19.7],[-156.0,19.8],[-155.9,20.0],[-155.9,20.2],[-155.9,20.3],[-155.8,20.2],[-155.4,20.1],[-155.2,20.0],[-155.1,19.9],[-154.8,19.5],[-154.8,19.5],[-155.2,19.2],[-155.5,19.1]],[[-156.1,20.6],[-156.4,20.6],[-156.6,20.8],[-156.7,20.9],[-156.7,20.9],[-156.6,21.0],[-156.3,20.9],[-156.0,20.8],[-156.1,20.6]],[[-156.8,21.2],[-156.8,21.1],[-157.3,21.1],[-157.3,21.2],[-156.8,21.2]],[[-157.7,21.3],[-157.7,21.3],[-157.8,21.3],[-158.1,21.3],[-158.3,21.5],[-158.3,21.6],[-158.0,21.7],[-157.9,21.7],[-157.7,21.3]],[[-159.3,22.0],[-159.5,21.9],[-159.8,22.1],[-159.7,22.1],[-159.6,22.2],[-159.4,22.2],[-159.3,22.0]],[[-79.7,22.8],[-79.3,22.4],[-78.3,22.5],[-78.0,22.3],[-77.1,21.7],[-76.5,21.2],[-76.2,21.2],[-75.6,21.0],[-75.7,20.7],[-74.9,20.7],[-74.2,20.3],[-74.3,20.1],[-75.0,19.9],[-75.6,19.9],[-76.3,20.0],[-77.8,19.9],[-77.1,20.4],[-77.5,20.7],[-78.1,20.7],[-78.5,21.0],[-78.7,21.6],[-79.3,21.6],[-80.2,21.8],[-80.5,22.0],[-81.8,22.2],[-82.2,22.4],[-81.8,22.6],[-82.8,22.7],[-83.5,22.2],[-83.9,22.2],[-84.1,21.9],[-84.5,21.8],[-85.0,21.9],[-84.4,22.2],[-84.2,22.6],[-83.8,22.8],[-83.3,23.0],[-82.5,23.1],[-82.3,23.2],[-81.4,23.1],[-80.6,23.1],[-79.7,22.8]],[[-77.5,23.8],[-77.8,23.7],[-78.0,24.3],[-78.4,24.6],[-78.2,25.2],[-77.9,25.2],[-77.5,24.3],[-77.5,23.8]],[[121.2,22.8],[120.7,22.0],[120.2,22.8],[120.1,23.6],[120.7,24.5],[121.5,25.3],[122.0,25.0],[121.8,24.4],[121.2,22.8]],[[-77.8,26.6],[-78.9,26.4],[-79.0,26.8],[-78.5,26.9],[-77.8,26.8],[-77.8,26.6]],[[-77,26.6],[-77.2,25.9],[-77.4,26.0],[-77.3,26.5],[-77.8,26.9],[-77.8,27.0],[-77,26.6]],[[134.6,34.1],[134.8,33.8],[134.2,33.2],[133.8,33.5],[133.3,33.3],[133.0,32.7],[132.4,33.0],[132.4,33.5],[132.9,34.1],[133.5,33.9],[133.9,34.4],[134.6,34.1]],[[34.6,35.7],[33.9,35.2],[34.0,35.1],[34.0,35.0],[33.0,34.6],[32.5,34.7],[32.3,35.1],[32.7,35.1],[32.8,35.1],[32.9,35.4],[33.7,35.4],[34.6,35.7]],[[23.7,35.7],[24.2,35.4],[25.0,35.4],[25.8,35.4],[25.7,35.2],[26.3,35.3],[26.2,35.0],[24.7,34.9],[24.7,35.1],[23.5,35.3],[23.7,35.7]],[[15.5,38.2],[15.2,37.4],[15.3,37.1],[15.1,36.6],[14.3,37.0],[13.8,37.1],[12.4,37.6],[12.6,38.1],[13.7,38.0],[14.8,38.1],[15.5,38.2]],[[9.2,41.2],[9.8,40.5],[9.7,39.2],[9.2,39.2],[8.8,38.9],[8.4,39.2],[8.4,40.4],[8.2,41.0],[8.7,40.9],[9.2,41.2]],[[141.0,37.1],[140.6,36.3],[140.8,35.8],[140.3,35.1],[139.0,34.7],[137.2,34.6],[135.8,33.5],[135.1,33.8],[135.1,34.6],[133.3,34.4],[132.2,33.9],[131.0,33.9],[132.0,33.1],[131.3,31.5],[130.7,31.0],[130.2,31.4],[130.4,32.3],[129.8,32.6],[129.4,33.3],[130.4,33.6],[130.9,34.2],[131.9,34.7],[132.6,35.4],[134.6,35.7],[135.7,35.5],[136.7,37.3],[137.4,36.8],[138.9,37.8],[139.4,38.2],[140.1,39.4],[139.9,40.6],[140.3,41.2],[141.4,41.4],[141.9,40.0],[141.9,39.2],[141.0,38.2],[141.0,37.1]],[[9.6,42.2],[9.2,41.4],[8.8,41.6],[8.5,42.3],[8.7,42.6],[9.4,43.0],[9.6,42.2]],[[143.9,44.2],[144.6,44.0],[145.3,44.4],[145.5,43.3],[144.1,43.0],[143.2,42.0],[141.6,42.7],[141.1,41.6],[140.0,41.6],[139.8,42.6],[140.3,43.3],[141.4,43.4],[141.7,44.8],[142.0,45.6],[143.1,44.5],[143.9,44.2]],[[-63.7,46.6],[-62.9,46.4],[-62.0,46.4],[-62.5,46.0],[-62.9,46.0],[-64.1,46.4],[-64.4,46.7],[-64.0,47.0],[-63.7,46.6]],[[-61.8,49.1],[-62.3,49.1],[-63.6,49.4],[-64.5,49.9],[-64.2,50.0],[-62.9,49.7],[-61.8,49.3],[-61.8,49.1]],[[-123.5,48.5],[-124.0,48.4],[-125.7,48.8],[-126.0,49.2],[-126.9,49.5],[-127.0,49.8],[-128.1,50.0],[-128.4,50.5],[-128.4,50.8],[-127.3,50.6],[-126.7,50.4],[-125.8,50.3],[-125.4,50.0],[-124.9,49.5],[-123.9,49.1],[-123.5,48.5]],[[-56.1,50.7],[-56.8,49.8],[-56.1,50.2],[-55.5,49.9],[-55.8,49.6],[-54.9,49.3],[-54.5,49.6],[-53.5,49.2],[-53.8,48.5],[-53.1,48.7],[-53.0,48.2],[-52.6,47.5],[-53.1,46.7],[-53.5,46.6],[-54.2,46.8],[-54.0,47.6],[-54.2,47.8],[-55.4,46.9],[-56.0,46.9],[-55.3,47.4],[-56.3,47.6],[-57.3,47.6],[-59.3,47.6],[-59.4,47.9],[-58.8,48.3],[-59.2,48.5],[-58.4,49.1],[-57.4,50.7],[-56.7,51.3],[-55.9,51.6],[-55.4,51.6],[-55.6,51.3],[-56.1,50.7]],[[-132.7,54.0],[-132.7,54.0],[-132.7,54.0],[-132.7,54.0],[-131.7,54.1],[-132.0,53.0],[-131.2,52.2],[-131.6,52.2],[-132.2,52.6],[-132.5,53.1],[-133.1,53.4],[-133.2,53.9],[-133.2,54.2],[-132.7,54.0]],[[143.6,50.7],[144.7,49.0],[143.2,49.3],[142.6,47.9],[143.5,46.8],[143.5,46.1],[142.7,46.7],[142.1,46.0],[141.9,46.8],[142.0,47.8],[141.9,48.9],[142.1,49.6],[142.2,51.0],[141.6,51.9],[141.7,53.3],[142.6,53.8],[142.2,54.2],[142.7,54.4],[142.9,53.7],[143.3,52.7],[143.2,51.8],[143.6,50.7]],[[-6.8,52.3],[-8.6,51.7],[-10.0,51.8],[-9.2,52.9],[-9.7,53.9],[-8.3,54.7],[-7.6,55.1],[-6.7,55.2],[-5.7,54.6],[-6.2,53.9],[-6.0,53.2],[-6.8,52.3]],[[12.7,55.6],[12.1,54.8],[11.0,55.4],[10.9,55.8],[12.4,56.1],[12.7,55.6]],[[-153.0,57.1],[-154.0,56.7],[-154.5,57.0],[-154.7,57.5],[-153.8,57.8],[-153.2,58.0],[-152.6,57.9],[-152.1,57.6],[-153.0,57.1]],[[-3.0,58.6],[-4.1,57.6],[-3.1,57.7],[-2.0,57.7],[-2.2,56.9],[-3.1,56.0],[-2.1,55.9],[-1.1,54.6],[-0.4,54.5],[0.2,53.3],[0.5,52.9],[1.7,52.7],[1.6,52.1],[1.1,51.8],[1.4,51.3],[0.6,50.8],[-0.8,50.8],[-2.5,50.5],[-3.0,50.7],[-3.6,50.2],[-4.5,50.3],[-5.2,50.0],[-5.8,50.2],[-4.3,51.2],[-3.4,51.4],[-5.0,51.6],[-5.3,52.0],[-4.2,52.3],[-4.8,52.8],[-4.6,53.5],[-3.1,53.4],[-2.9,54.0],[-3.6,54.6],[-4.8,54.8],[-5.1,55.1],[-4.7,55.5],[-5.0,55.8],[-5.6,55.3],[-5.6,56.3],[-6.1,56.8],[-5.8,57.8],[-5.0,58.6],[-4.2,58.6],[-3.0,58.6]],[[-165.6,59.9],[-166.2,59.8],[-166.8,59.9],[-167.5,60.2],[-166.5,60.4],[-165.7,60.3],[-165.6,59.9]],[[-79.3,62.2],[-79.7,61.6],[-80.1,61.7],[-80.4,62.0],[-80.3,62.1],[-79.9,62.4],[-79.5,62.4],[-79.3,62.2]],[[-81.9,62.7],[-83.1,62.2],[-83.8,62.2],[-84.0,62.5],[-83.3,62.9],[-81.9,62.9],[-81.9,62.7]],[[-171.7,63.8],[-171.1,63.6],[-170.5,63.7],[-169.7,63.4],[-168.7,63.3],[-168.8,63.2],[-169.5,63.0],[-170.3,63.2],[-170.7,63.4],[-171.6,63.3],[-171.8,63.4],[-171.7,63.8]],[[-85.2,65.7],[-85.0,65.2],[-84.5,65.4],[-83.9,65.1],[-82.8,64.8],[-81.6,64.5],[-81.6,64.0],[-80.8,64.1],[-80.1,63.7],[-81.0,63.4],[-82.5,63.7],[-83.1,64.1],[-84.1,63.6],[-85.5,63.1],[-85.9,63.6],[-87.2,63.5],[-86.4,64.0],[-86.2,64.8],[-85.9,65.7],[-85.2,65.7]],[[-14.5,66.5],[-14.7,65.8],[-13.6,65.1],[-14.9,64.4],[-17.8,63.7],[-18.7,63.5],[-20.0,63.6],[-22.8,64.0],[-21.8,64.4],[-24.0,64.9],[-22.2,65.1],[-22.2,65.4],[-24.3,65.6],[-23.7,66.3],[-22.1,66.4],[-20.6,65.7],[-19.1,66.3],[-17.8,66.0],[-16.2,66.5],[-14.5,66.5]],[[-75.9,67.1],[-77.0,67.1],[-77.2,67.6],[-76.8,68.1],[-75.9,68.3],[-75.1,68.0],[-75.1,67.6],[-75.2,67.4],[-75.9,67.1]],[[-175.0,66.6],[-174.3,66.3],[-174.6,67.1],[-171.9,66.9],[-169.9,66.0],[-170.9,65.5],[-172.5,65.4],[-172.6,64.5],[-173.0,64.3],[-173.9,64.3],[-174.7,64.6],[-176.0,64.9],[-176.2,65.4],[-177.2,65.5],[-178.4,65.4],[-178.9,65.7],[-178.7,66.1],[-179.9,65.9],[-179.4,65.4],[-180,65.0],[-180,69.0],[-177.6,68.2],[-174.9,67.2],[-175.0,66.6]],[[-95.6,69.1],[-96.3,68.8],[-97.6,69.1],[-98.4,69.0],[-99.8,69.4],[-98.9,69.7],[-98.2,70.1],[-97.2,69.9],[-96.6,69.7],[-96.3,69.5],[-95.6,69.1]],[[180,70.8],[178.9,70.8],[178.7,71.1],[180,71.5],[180,70.8]],[[-178.7,70.9],[-180,70.8],[-180,71.5],[-179.9,71.6],[-179.0,71.6],[-177.6,71.3],[-177.7,71.1],[-178.7,70.9]],[[-90.5,69.5],[-90.6,68.5],[-89.2,69.3],[-88.0,68.6],[-88.3,67.9],[-87.4,67.2],[-86.3,67.9],[-85.6,68.8],[-85.5,69.9],[-84.1,69.8],[-82.6,69.7],[-81.3,69.2],[-81.2,68.7],[-82.0,68.1],[-81.3,67.6],[-81.4,67.1],[-83.3,66.4],[-84.7,66.3],[-85.8,66.6],[-86.1,66.1],[-87.0,65.2],[-87.3,64.8],[-88.5,64.1],[-89.9,64.0],[-90.7,63.6],[-90.8,63.0],[-91.9,62.8],[-93.2,62.0],[-94.2,60.9],[-94.6,60.1],[-94.7,58.9],[-93.2,58.8],[-92.8,57.8],[-92.3,57.1],[-90.9,57.3],[-89.0,56.9],[-88.0,56.5],[-87.3,56.0],[-86.1,55.7],[-85.0,55.3],[-83.4,55.2],[-82.3,55.1],[-82.4,54.3],[-82.1,53.3],[-81.4,52.2],[-79.9,51.2],[-79.1,51.5],[-78.6,52.6],[-79.1,54.1],[-79.8,54.7],[-78.2,55.1],[-77.1,55.8],[-76.5,56.5],[-76.6,57.2],[-77.3,58.1],[-78.5,58.8],[-77.3,59.9],[-77.8,60.8],[-78.1,62.3],[-77.4,62.6],[-75.7,62.3],[-74.7,62.2],[-73.8,62.4],[-72.9,62.1],[-71.7,61.5],[-71.4,61.1],[-69.6,61.1],[-69.6,60.2],[-69.3,59.0],[-68.4,58.8],[-67.6,58.2],[-66.2,58.8],[-65.2,59.9],[-64.6,60.3],[-63.8,59.4],[-62.5,58.2],[-61.4,57.0],[-61.8,56.3],[-60.5,55.8],[-59.6,55.2],[-58.0,54.9],[-57.3,54.6],[-56.9,53.8],[-56.2,53.6],[-55.8,53.3],[-55.7,52.1],[-56.4,51.8],[-57.1,51.4],[-58.8,51.1],[-60.0,50.2],[-61.7,50.1],[-63.9,50.3],[-65.4,50.3],[-66.4,50.2],[-67.2,49.5],[-68.5,49.1],[-70.0,47.7],[-71.1,46.8],[-70.3,47.0],[-68.7,48.3],[-66.6,49.1],[-65.1,49.2],[-64.2,48.7],[-65.1,48.1],[-64.8,47.0],[-64.5,46.2],[-63.2,45.7],[-61.5,45.9],[-60.5,47.0],[-60.4,46.3],[-59.8,45.9],[-61.0,45.3],[-63.3,44.7],[-64.2,44.3],[-65.4,43.5],[-66.1,43.6],[-66.2,44.5],[-64.4,45.3],[-66.0,45.3],[-67.1,45.1],[-67.0,44.8],[-68.0,44.3],[-69.1,44.0],[-70.1,43.7],[-70.7,43.0],[-70.8,42.9],[-70.8,42.3],[-70.5,41.8],[-70.1,41.8],[-70.2,42.1],[-69.9,41.9],[-70.0,41.6],[-70.6,41.5],[-71.1,41.5],[-71.9,41.3],[-72.3,41.3],[-72.9,41.2],[-73.7,40.9],[-72.2,41.1],[-71.9,40.9],[-73.3,40.6],[-74.0,40.6],[-74.0,40.8],[-74.3,40.5],[-74.0,40.4],[-74.2,39.7],[-74.9,38.9],[-75.0,39.2],[-75.2,39.2],[-75.5,39.5],[-75.3,39.0],[-75.1,38.8],[-75.1,38.4],[-75.4,38.0],[-75.9,37.2],[-76.0,37.3],[-75.7,37.9],[-76.2,38.3],[-76.3,39.2],[-76.5,38.7],[-76.3,38.1],[-77.0,38.2],[-76.3,37.9],[-76.3,37.0],[-76.0,36.9],[-75.9,36.6],[-75.7,35.6],[-76.4,34.8],[-77.4,34.5],[-78.1,33.9],[-78.6,33.9],[-79.1,33.5],[-79.2,33.2],[-80.3,32.5],[-80.9,32.0],[-81.3,31.4],[-81.5,30.7],[-81.3,30.0],[-81.0,29.2],[-80.5,28.5],[-80.5,28.0],[-80.1,26.9],[-80.1,26.2],[-80.1,25.8],[-80.4,25.2],[-80.7,25.1],[-81.2,25.2],[-81.3,25.6],[-81.7,25.9],[-82.2,26.7],[-82.7,27.5],[-82.9,27.9],[-82.7,28.6],[-82.9,29.1],[-83.7,29.9],[-84.1,30.1],[-85.1,29.6],[-85.3,29.7],[-85.8,30.2],[-86.4,30.4],[-87.5,30.3],[-88.4,30.4],[-89.2,30.3],[-89.6,30.2],[-89.4,29.9],[-89.4,29.5],[-89.2,29.3],[-89.4,29.2],[-89.8,29.3],[-90.2,29.1],[-90.9,29.1],[-91.6,29.7],[-92.5,29.6],[-93.2,29.8],[-93.8,29.7],[-94.7,29.5],[-95.6,28.7],[-96.6,28.3],[-97.1,27.8],[-97.4,27.4],[-97.4,26.7],[-97.3,26.2],[-97.1,25.9],[-97.1,25.9],[-97.1,25.9],[-97.5,25.0],[-97.7,24.3],[-97.8,22.9],[-97.9,22.4],[-97.7,21.9],[-97.4,21.4],[-97.2,20.6],[-96.5,19.9],[-96.3,19.3],[-95.9,18.8],[-94.8,18.6],[-94.4,18.1],[-93.5,18.4],[-92.8,18.5],[-92.0,18.7],[-91.4,18.9],[-90.8,19.3],[-90.5,19.9],[-90.5,20.7],[-90.3,21.0],[-89.6,21.3],[-88.5,21.5],[-87.7,21.5],[-87.1,21.5],[-86.8,21.3],[-86.8,20.8],[-87.4,20.3],[-87.6,19.6],[-87.4,19.5],[-87.6,19.0],[-87.8,18.3],[-88.1,18.5],[-88.3,18.5],[-88.3,18.4],[-88.1,18.3],[-88.1,18.1],[-88.3,17.6],[-88.2,17.5],[-88.3,17.1],[-88.2,17.0],[-88.4,16.5],[-88.6,16.3],[-88.7,16.2],[-88.9,15.9],[-88.6,15.7],[-88.5,15.9],[-88.2,15.7],[-88.1,15.7],[-87.9,15.9],[-87.6,15.9],[-87.5,15.8],[-87.4,15.8],[-86.9,15.8],[-86.4,15.8],[-86.1,15.9],[-86.0,16.0],[-85.7,16.0],[-85.4,15.9],[-85.2,15.9],[-85.0,16.0],[-84.5,15.9],[-84.4,15.8],[-84.1,15.6],[-83.8,15.4],[-83.4,15.3],[-83.1,15.0],[-83.2,14.9],[-83.3,14.7],[-83.2,14.3],[-83.4,14.0],[-83.5,13.6],[-83.6,13.1],[-83.5,12.9],[-83.5,12.4],[-83.6,12.3],[-83.7,11.9],[-83.7,11.6],[-83.9,11.4],[-83.8,11.1],[-83.7,10.9],[-83.4,10.4],[-83.0,10.0],[-82.5,9.6],[-82.2,9.2],[-82.2,9.0],[-81.8,9.0],[-81.7,9.0],[-81.4,8.8],[-80.9,8.9],[-80.5,9.1],[-79.9,9.3],[-79.6,9.6],[-79.0,9.6],[-79.1,9.5],[-78.5,9.4],[-78.1,9.2],[-77.7,8.9],[-77.4,8.7],[-76.8,8.6],[-76.1,9.3],[-75.7,9.4],[-75.7,9.8],[-75.5,10.6],[-74.9,11.1],[-74.3,11.1],[-74.2,11.3],[-73.4,11.2],[-72.6,11.7],[-72.2,12.0],[-71.8,12.4],[-71.4,12.4],[-71.1,12.1],[-71.3,11.8],[-71.4,11.5],[-71.9,11.4],[-71.6,11.0],[-71.6,10.4],[-72.1,9.9],[-71.7,9.1],[-71.3,9.1],[-71.0,9.9],[-71.4,10.2],[-71.4,11.0],[-70.2,11.4],[-70.3,11.8],[-69.9,12.2],[-69.6,11.5],[-68.9,11.4],[-68.2,10.9],[-68.2,10.6],[-67.3,10.5],[-66.2,10.6],[-65.7,10.2],[-64.9,10.1],[-64.3,10.4],[-64.3,10.6],[-63.1,10.7],[-61.9,10.7],[-62.7,10.4],[-62.4,9.9],[-61.6,9.9],[-60.8,9.4],[-60.7,8.6],[-60.2,8.6],[-59.8,8.4],[-59.1,8.0],[-58.5,7.3],[-58.5,6.8],[-58.1,6.8],[-57.5,6.3],[-57.1,6.0],[-55.9,5.8],[-55.8,6.0],[-55.0,6.0],[-54.0,5.8],[-53.6,5.6],[-52.9,5.4],[-51.8,4.6],[-51.7,4.2],[-51.3,4.2],[-51.1,3.7],[-50.5,1.9],[-50.0,1.7],[-49.9,1.0],[-50.7,0.2],[-50.4,-0.1],[-48.6,-0.2],[-48.6,-1.2],[-47.8,-0.6],[-46.6,-0.9],[-44.9,-1.6],[-44.4,-2.1],[-44.6,-2.7],[-43.4,-2.4],[-41.5,-2.9],[-40.0,-2.9],[-38.5,-3.7],[-37.2,-4.8],[-36.5,-5.1],[-35.6,-5.1],[-35.2,-5.5],[-34.9,-6.7],[-34.7,-7.3],[-35.1,-9.0],[-35.6,-9.6],[-37.0,-11.0],[-37.7,-12.2],[-38.4,-13.0],[-38.7,-13.1],[-39.0,-13.8],[-38.9,-15.7],[-39.2,-17.2],[-39.3,-17.9],[-39.6,-18.3],[-39.8,-19.6],[-40.8,-20.9],[-40.9,-21.9],[-41.8,-22.4],[-42.0,-23.0],[-43.1,-23.0],[-44.6,-23.4],[-45.4,-23.8],[-46.5,-24.1],[-47.6,-24.9],[-48.5,-25.9],[-48.6,-26.6],[-48.5,-27.2],[-48.7,-28.2],[-48.9,-28.7],[-49.6,-29.2],[-50.7,-31.0],[-51.6,-31.8],[-52.3,-32.2],[-52.7,-33.2],[-53.4,-33.8],[-53.8,-34.4],[-54.9,-35.0],[-55.7,-34.8],[-56.2,-34.9],[-57.1,-34.4],[-57.8,-34.5],[-58.4,-33.9],[-58.5,-34.4],[-57.2,-35.3],[-57.4,-36.0],[-56.7,-36.4],[-56.8,-36.9],[-57.7,-38.2],[-59.2,-38.7],[-61.2,-38.9],[-62.3,-38.8],[-62.1,-39.4],[-62.3,-40.2],[-62.1,-40.7],[-62.7,-41.0],[-63.8,-41.2],[-64.7,-40.8],[-65.1,-41.1],[-65.0,-42.1],[-64.3,-42.4],[-63.8,-42.0],[-63.5,-42.6],[-64.4,-42.9],[-65.2,-43.5],[-65.3,-44.5],[-65.6,-45.0],[-66.5,-45.0],[-67.3,-45.6],[-67.6,-46.3],[-66.6,-47.0],[-65.6,-47.2],[-66.0,-48.1],[-67.2,-48.7],[-67.8,-49.9],[-68.7,-50.3],[-69.1,-50.7],[-68.8,-51.8],[-68.2,-52.3],[-68.6,-52.3],[-69.5,-52.3],[-69.9,-52.5],[-70.8,-52.9],[-71.0,-53.8],[-71.4,-53.9],[-72.6,-53.5],[-73.7,-52.8],[-74.9,-52.3],[-75.3,-51.6],[-75.0,-51.0],[-75.5,-50.4],[-75.6,-48.7],[-75.2,-47.7],[-74.1,-46.9],[-75.6,-46.6],[-74.7,-45.8],[-74.4,-44.1],[-73.2,-44.5],[-72.7,-42.4],[-73.4,-42.1],[-73.7,-43.4],[-74.3,-43.2],[-74.0,-41.8],[-73.7,-39.9],[-73.2,-39.3],[-73.5,-38.3],[-73.6,-37.2],[-73.2,-37.1],[-72.6,-35.5],[-71.9,-33.9],[-71.4,-32.4],[-71.7,-30.9],[-71.4,-30.1],[-71.5,-28.9],[-70.9,-27.6],[-70.7,-25.7],[-70.4,-23.6],[-70.1,-21.4],[-70.2,-19.8],[-70.4,-18.3],[-71.4,-17.8],[-71.5,-17.4],[-73.4,-16.4],[-75.2,-15.3],[-76.0,-14.6],[-76.4,-13.8],[-76.3,-13.5],[-77.1,-12.2],[-78.1,-10.4],[-79.0,-8.4],[-79.4,-7.9],[-79.8,-7.2],[-80.5,-6.5],[-81.2,-6.1],[-80.9,-5.7],[-81.4,-4.7],[-81.1,-4.0],[-80.3,-3.4],[-79.8,-2.7],[-80.0,-2.2],[-80.4,-2.7],[-81.0,-2.2],[-80.8,-2.0],[-80.9,-1.1],[-80.6,-0.9],[-80.4,-0.3],[-80.0,0.4],[-80.1,0.8],[-79.5,1.0],[-78.9,1.4],[-79.0,1.7],[-78.6,1.8],[-78.7,2.3],[-78.4,2.6],[-77.9,2.7],[-77.5,3.3],[-77.1,3.8],[-77.5,4.1],[-77.3,4.7],[-77.5,5.6],[-77.3,5.8],[-77.5,6.7],[-77.9,7.2],[-78.2,7.5],[-78.4,8.1],[-78.2,8.3],[-78.4,8.4],[-78.6,8.7],[-79.1,9.0],[-79.6,8.9],[-79.8,8.6],[-80.2,8.3],[-80.4,8.3],[-80.5,8.1],[-80.0,7.5],[-80.3,7.4],[-80.4,7.3],[-80.9,7.2],[-81.1,7.8],[-81.2,7.6],[-81.5,7.7],[-81.7,8.1],[-82.1,8.2],[-82.4,8.3],[-82.8,8.3],[-82.9,8.1],[-83.0,8.2],[-83.5,8.4],[-83.7,8.7],[-83.6,8.8],[-83.6,9.1],[-83.9,9.3],[-84.3,9.5],[-84.6,9.6],[-84.7,9.9],[-85.0,10.1],[-84.9,9.8],[-85.1,9.6],[-85.3,9.8],[-85.7,9.9],[-85.8,10.1],[-85.8,10.4],[-85.7,10.8],[-85.9,10.9],[-85.7,11.1],[-86.1,11.4],[-86.5,11.8],[-86.7,12.1],[-87.2,12.5],[-87.7,12.9],[-87.6,13.1],[-87.4,12.9],[-87.3,13.0],[-87.5,13.3],[-87.8,13.4],[-87.9,13.1],[-88.5,13.2],[-88.8,13.3],[-89.3,13.5],[-89.8,13.5],[-90.1,13.7],[-90.6,13.9],[-91.2,13.9],[-91.7,14.1],[-92.2,14.5],[-93.4,15.6],[-93.9,15.9],[-94.7,16.2],[-95.3,16.1],[-96.1,15.8],[-96.6,15.7],[-97.3,15.9],[-98.0,16.1],[-98.9,16.6],[-99.7,16.7],[-100.8,17.2],[-101.7,17.6],[-101.9,17.9],[-102.5,18.0],[-103.5,18.3],[-103.9,18.7],[-105.0,19.3],[-105.5,19.9],[-105.7,20.4],[-105.4,20.5],[-105.5,20.8],[-105.3,21.1],[-105.3,21.4],[-105.6,21.9],[-105.7,22.3],[-106.0,22.8],[-106.9,23.8],[-107.9,24.5],[-108.4,25.2],[-109.3,25.6],[-109.4,25.8],[-109.3,26.4],[-109.8,26.7],[-110.4,27.2],[-110.6,27.9],[-111.2,27.9],[-111.8,28.5],[-112.2,29.0],[-112.3,29.3],[-112.8,30.0],[-113.2,30.8],[-113.1,31.2],[-113.9,31.6],[-114.2,31.5],[-114.8,31.8],[-114.9,31.4],[-114.8,30.9],[-114.7,30.2],[-114.3,29.8],[-113.6,29.1],[-113.4,28.8],[-113.3,28.8],[-113.1,28.4],[-113.0,28.4],[-112.8,27.8],[-112.5,27.5],[-112.2,27.2],[-111.6,26.7],[-111.3,25.7],[-111.0,25.3],[-110.7,24.8],[-110.7,24.3],[-110.2,24.3],[-109.8,23.8],[-109.4,23.4],[-109.4,23.2],[-109.9,22.8],[-110.0,22.8],[-110.3,23.4],[-110.9,24.0],[-111.7,24.5],[-112.2,24.7],[-112.1,25.5],[-112.3,26.0],[-112.8,26.3],[-113.5,26.8],[-113.6,26.6],[-113.8,26.9],[-114.5,27.1],[-115.1,27.7],[-115.0,27.8],[-114.6,27.7],[-114.2,28.1],[-114.2,28.6],[-114.9,29.3],[-115.5,29.6],[-115.9,30.2],[-116.3,30.8],[-116.7,31.6],[-117.1,32.5],[-117.3,33.0],[-117.9,33.6],[-118.4,33.7],[-118.5,34.0],[-119.1,34.1],[-119.4,34.3],[-120.4,34.4],[-120.6,34.6],[-120.7,35.2],[-121.7,36.2],[-122.5,37.6],[-122.5,37.8],[-123.0,38.1],[-123.7,39.0],[-123.9,39.8],[-124.4,40.3],[-124.2,41.1],[-124.2,42.0],[-124.5,42.8],[-124.1,43.7],[-123.9,45.5],[-124.1,46.9],[-124.4,47.7],[-124.7,48.2],[-124.6,48.4],[-123.1,48.0],[-122.6,47.1],[-122.3,47.4],[-122.5,48.2],[-122.8,49.0],[-123.0,49.0],[-124.9,50.0],[-125.6,50.4],[-127.4,50.8],[-128.0,51.7],[-127.9,52.3],[-129.1,52.8],[-129.3,53.6],[-130.5,54.3],[-130.5,54.8],[-131.1,55.2],[-132.0,55.5],[-132.2,56.4],[-133.5,57.2],[-134.1,58.1],[-135.0,58.2],[-136.6,58.2],[-137.8,58.5],[-139.9,59.5],[-140.8,59.7],[-142.6,60.1],[-144.0,60.0],[-145.9,60.5],[-147.1,60.9],[-148.2,60.7],[-148.0,60.0],[-148.6,59.9],[-149.7,59.7],[-150.6,59.4],[-151.7,59.2],[-151.9,59.7],[-151.4,60.7],[-150.3,61.0],[-150.6,61.3],[-151.9,60.7],[-152.6,60.1],[-154.0,59.4],[-153.3,58.9],[-154.2,58.1],[-155.3,57.7],[-156.3,57.4],[-156.6,57.0],[-158.1,56.5],[-158.4,56.0],[-159.6,55.6],[-160.3,55.6],[-161.2,55.4],[-162.2,55.0],[-163.1,54.7],[-164.8,54.4],[-164.9,54.6],[-163.8,55.0],[-162.9,55.3],[-161.8,55.9],[-160.6,56.0],[-160.1,56.4],[-158.7,57.0],[-158.5,57.2],[-157.7,57.6],[-157.6,58.3],[-157.0,58.9],[-158.2,58.6],[-158.5,58.8],[-159.1,58.4],[-159.7,58.9],[-160.0,58.6],[-160.4,59.1],[-161.4,58.7],[-162.0,58.7],[-162.1,59.3],[-161.9,59.6],[-162.5,60.0],[-163.8,59.8],[-164.7,60.3],[-165.3,60.5],[-165.4,61.1],[-166.1,61.5],[-165.7,62.1],[-164.9,62.6],[-164.6,63.1],[-163.8,63.2],[-163.1,63.1],[-162.3,63.5],[-161.5,63.5],[-160.8,63.8],[-161.0,64.2],[-161.5,64.4],[-160.8,64.8],[-161.4,64.8],[-162.5,64.6],[-162.8,64.3],[-163.5,64.6],[-165.0,64.4],[-166.4,64.7],[-166.8,65.1],[-168.1,65.7],[-166.7,66.1],[-164.5,66.6],[-163.7,66.6],[-163.8,66.1],[-161.7,66.1],[-162.5,66.7],[-163.7,67.1],[-164.4,67.6],[-165.4,68.0],[-166.8,68.4],[-166.2,68.9],[-164.4,68.9],[-163.2,69.4],[-162.9,69.9],[-161.9,70.3],[-160.9,70.4],[-159.0,70.9],[-158.1,70.8],[-156.6,71.4],[-155.1,71.1],[-154.3,70.7],[-153.9,70.9],[-152.2,70.8],[-152.3,70.6],[-150.7,70.4],[-149.7,70.5],[-147.6,70.2],[-145.7,70.1],[-144.9,70.0],[-143.6,70.2],[-142.1,69.9],[-141.0,69.7],[-139.1,69.5],[-137.5,69.0],[-136.5,68.9],[-135.6,69.3],[-134.4,69.6],[-132.9,69.5],[-131.4,69.9],[-129.8,70.2],[-129.1,69.8],[-128.4,70.0],[-128.1,70.5],[-127.4,70.4],[-125.8,69.5],[-124.4,70.2],[-124.3,69.4],[-123.1,69.6],[-122.7,69.9],[-121.5,69.8],[-119.9,69.4],[-117.6,69.0],[-116.2,68.8],[-115.2,68.9],[-113.9,68.4],[-115.3,67.9],[-113.5,67.7],[-110.8,67.8],[-109.9,68.0],[-108.9,67.4],[-107.8,67.9],[-108.8,68.3],[-108.2,68.7],[-107.0,68.7],[-106.2,68.8],[-105.3,68.6],[-104.3,68.0],[-103.2,68.1],[-101.5,67.6],[-99.9,67.8],[-98.4,67.8],[-98.6,68.4],[-97.7,68.6],[-96.1,68.2],[-96.1,67.3],[-95.5,68.1],[-94.7,68.1],[-94.2,69.1],[-95.3,69.7],[-96.5,70.1],[-96.4,71.2],[-95.2,71.9],[-93.9,71.8],[-92.9,71.3],[-91.5,70.2],[-92.4,69.7],[-90.5,69.5]],[[-114.2,73.1],[-114.7,72.7],[-112.4,73.0],[-111.1,72.5],[-109.9,73.0],[-109.0,72.6],[-108.2,71.7],[-107.7,72.1],[-108.4,73.1],[-107.5,73.2],[-106.5,73.1],[-105.4,72.7],[-104.8,71.7],[-104.5,71.0],[-102.8,70.5],[-101.0,70.0],[-101.1,69.6],[-102.7,69.5],[-102.1,69.1],[-102.4,68.8],[-104.2,68.9],[-106.0,69.2],[-107.1,69.1],[-109,68.8],[-112.0,68.6],[-113.3,68.5],[-113.9,69.0],[-115.2,69.3],[-116.1,69.2],[-117.3,70.0],[-116.7,70.1],[-115.1,70.2],[-113.7,70.2],[-112.4,70.4],[-114.3,70.6],[-116.5,70.5],[-117.9,70.5],[-118.4,70.9],[-116.1,71.3],[-117.7,71.3],[-119.4,71.6],[-118.6,72.3],[-117.9,72.7],[-115.2,73.3],[-114.2,73.1]],[[-104.5,73.4],[-105.4,72.8],[-106.9,73.5],[-106.6,73.6],[-105.3,73.6],[-104.5,73.4]],[[-76.3,73.1],[-76.3,72.8],[-77.3,72.9],[-78.4,72.9],[-79.5,72.7],[-79.8,72.8],[-80.9,73.3],[-80.8,73.7],[-80.4,73.8],[-78.1,73.7],[-76.3,73.1]],[[-86.6,73.2],[-85.8,72.5],[-84.9,73.3],[-82.3,73.8],[-80.6,72.7],[-80.7,72.1],[-78.8,72.4],[-77.8,72.7],[-75.6,72.2],[-74.2,71.8],[-74.1,71.3],[-72.2,71.6],[-71.2,70.9],[-68.8,70.5],[-67.9,70.1],[-67.0,69.2],[-68.8,68.7],[-66.4,68.1],[-64.9,67.8],[-63.4,66.9],[-61.9,66.9],[-62.2,66.2],[-63.9,65.0],[-65.1,65.4],[-66.7,66.4],[-68.0,66.3],[-68.1,65.7],[-67.1,65.1],[-65.7,64.6],[-65.3,64.4],[-64.7,63.4],[-65.0,62.7],[-66.3,62.9],[-68.8,63.7],[-67.4,62.9],[-66.3,62.3],[-66.2,61.9],[-68.9,62.3],[-71.0,62.9],[-72.2,63.4],[-71.9,63.7],[-73.4,64.2],[-74.8,64.7],[-74.8,64.4],[-77.7,64.2],[-78.6,64.6],[-77.9,65.3],[-76.0,65.3],[-74.0,65.5],[-74.3,65.8],[-73.9,66.3],[-72.7,67.3],[-72.9,67.7],[-73.3,68.1],[-74.8,68.6],[-76.9,68.9],[-76.2,69.1],[-77.3,69.8],[-78.2,69.8],[-79.0,70.2],[-79.5,69.9],[-81.3,69.7],[-84.9,70.0],[-87.1,70.3],[-88.7,70.4],[-89.5,70.8],[-88.5,71.2],[-89.9,71.2],[-90.2,72.2],[-89.4,73.1],[-88.4,73.5],[-85.8,73.8],[-86.6,73.2]],[[-100.4,73.8],[-99.2,73.6],[-97.4,73.8],[-97.1,73.5],[-98.1,73.0],[-96.5,72.6],[-96.7,71.7],[-98.4,71.3],[-99.3,71.4],[-100.0,71.7],[-102.5,72.5],[-102.5,72.8],[-100.4,72.7],[-101.5,73.4],[-100.4,73.8]],[[143.6,73.2],[142.1,73.2],[140.0,73.3],[139.9,73.4],[140.8,73.8],[142.1,73.9],[143.5,73.5],[143.6,73.2]],[[-93.2,72.8],[-94.3,72.0],[-95.4,72.1],[-96.0,72.9],[-96.0,73.4],[-95.5,73.9],[-94.5,74.1],[-92.4,74.1],[-90.5,73.9],[-92.0,73.0],[-93.2,72.8]],[[-120.5,71.4],[-123.1,70.9],[-123.6,71.3],[-125.9,71.9],[-125.6,72.2],[-124.8,73.0],[-123.9,73.7],[-124.9,74.3],[-121.5,74.4],[-120.1,74.2],[-117.6,74.2],[-116.6,73.9],[-115.5,73.5],[-116.8,73.2],[-119.2,72.5],[-120.5,71.8],[-120.5,71.4]],[[150.7,75.1],[149.6,74.7],[148.0,74.8],[146.1,75.2],[146.4,75.5],[148.2,75.3],[150.7,75.1]],[[-93.6,75.0],[-94.2,74.6],[-95.6,74.7],[-96.8,74.9],[-96.3,75.4],[-94.9,75.6],[-94.0,75.3],[-93.6,75.0]],[[145.1,75.6],[144.3,74.8],[140.6,74.8],[139.0,74.6],[137.0,75.3],[137.5,75.9],[138.8,76.1],[141.5,76.1],[145.1,75.6]],[[-98.5,76.7],[-97.7,76.3],[-97.7,75.7],[-98.2,75],[-99.8,74.9],[-100.9,75.1],[-100.9,75.6],[-102.5,75.6],[-102.6,76.3],[-101.5,76.3],[-100.0,76.6],[-98.6,76.6],[-98.5,76.7]],[[-108.2,76.2],[-107.8,75.8],[-106.9,76.0],[-105.9,76.0],[-105.7,75.5],[-106.3,75.0],[-109.7,74.8],[-112.2,74.4],[-113.7,74.4],[-113.9,74.7],[-111.8,75.2],[-116.3,75.0],[-117.7,75.2],[-116.3,76.2],[-115.4,76.5],[-112.6,76.1],[-110.8,75.5],[-109.1,75.5],[-110.5,76.4],[-109.6,76.8],[-108.5,76.7],[-108.2,76.2]],[[57.5,70.7],[56.9,70.6],[53.7,70.8],[53.4,71.2],[51.6,71.5],[51.5,72.0],[52.5,72.2],[52.4,72.8],[54.4,73.6],[53.5,73.7],[55.9,74.6],[55.6,75.1],[57.9,75.6],[61.2,76.3],[64.5,76.4],[66.2,76.8],[68.2,76.9],[68.9,76.5],[68.2,76.2],[64.6,75.7],[61.6,75.3],[58.5,74.3],[57.0,73.3],[55.4,72.4],[55.6,71.5],[57.5,70.7]],[[-94.7,77.1],[-93.6,76.8],[-91.6,76.8],[-90.7,76.4],[-91.0,76.1],[-89.8,75.8],[-89.2,75.6],[-87.8,75.6],[-86.4,75.5],[-84.8,75.7],[-82.8,75.8],[-81.1,75.7],[-80.1,75.3],[-79.8,74.9],[-80.5,74.7],[-81.9,74.4],[-83.2,74.6],[-86.1,74.4],[-88.2,74.4],[-89.8,74.5],[-92.4,74.8],[-92.8,75.4],[-92.9,75.9],[-93.9,76.3],[-96.0,76.4],[-97.1,76.8],[-96.7,77.2],[-94.7,77.1]],[[-116.2,77.6],[-116.3,76.9],[-117.1,76.5],[-118.0,76.5],[-119.9,76.1],[-121.5,75.9],[-122.9,76.1],[-122.9,76.1],[-121.2,76.9],[-119.1,77.5],[-117.6,77.5],[-116.2,77.6]],[[107.0,77.0],[107.2,76.5],[108.2,76.7],[111.1,76.7],[113.3,76.2],[114.1,75.8],[113.9,75.3],[112.8,75.0],[110.2,74.5],[109.4,74.2],[110.6,74.0],[112.1,73.8],[113.0,74.0],[113.5,73.3],[114.0,73.6],[115.6,73.8],[118.8,73.6],[119.0,73.1],[123.2,73.0],[123.3,73.7],[125.4,73.6],[127.0,73.6],[128.6,73.0],[129.1,72.4],[128.5,72.0],[129.7,71.2],[131.3,70.8],[132.3,71.8],[133.9,71.4],[135.6,71.7],[137.5,71.3],[138.2,71.6],[139.9,71.5],[139.1,72.4],[140.5,72.8],[149.5,72.2],[150.4,71.6],[153.0,70.8],[157.0,71.0],[159.0,70.9],[159.8,70.5],[159.7,69.7],[160.9,69.4],[162.3,69.6],[164.1,69.7],[165.9,69.5],[167.8,69.6],[169.6,68.7],[170.8,69.0],[170.0,69.7],[170.5,70.1],[173.6,69.8],[175.7,69.9],[178.6,69.4],[180,69.0],[180,65.0],[180.0,65.0],[178.7,64.5],[177.4,64.6],[178.3,64.1],[178.9,63.3],[179.4,63.0],[179.5,62.6],[179.2,62.3],[177.4,62.5],[174.6,61.8],[173.7,61.7],[172.2,61.0],[170.7,60.3],[170.3,59.9],[168.9,60.6],[166.3,59.8],[165.8,60.2],[164.9,59.7],[163.5,59.9],[163.2,59.2],[162.0,58.2],[162.1,57.8],[163.2,57.6],[163.1,56.2],[162.1,56.1],[161.7,55.3],[162.1,54.9],[160.4,54.3],[160.0,53.2],[158.5,53.0],[158.2,51.9],[156.8,51.0],[156.4,51.7],[156.0,53.2],[155.4,55.4],[155.9,56.8],[156.8,57.4],[156.8,57.8],[158.4,58.1],[160.2,59.3],[161.9,60.3],[163.7,61.1],[164.5,62.6],[163.3,62.5],[162.7,61.6],[160.1,60.5],[159.3,61.8],[156.7,61.4],[154.2,59.8],[155.0,59.1],[152.8,58.9],[151.3,58.8],[151.3,59.5],[149.8,59.7],[148.5,59.2],[145.5,59.3],[142.2,59.0],[139.0,57.1],[135.1,54.7],[136.7,54.6],[137.2,54.0],[138.2,53.8],[138.8,54.3],[139.9,54.2],[141.3,53.1],[141.4,52.2],[140.6,51.2],[140.5,50.0],[140.1,48.4],[138.6,47.0],[138.2,46.3],[136.9,45.1],[135.5,44.0],[134.9,43.4],[133.5,42.8],[132.9,42.8],[132.3,43.3],[130.9,42.6],[130.8,42.2],[130.4,42.3],[130.0,41.9],[129.7,41.6],[129.7,40.9],[129.2,40.7],[129.0,40.5],[128.6,40.2],[128.0,40.0],[127.5,39.8],[127.5,39.3],[127.4,39.2],[127.8,39.1],[128.3,38.6],[129.2,37.4],[129.5,36.8],[129.5,35.6],[129.1,35.1],[128.2,34.9],[127.4,34.5],[126.5,34.4],[126.4,34.9],[126.6,35.7],[126.1,36.7],[126.9,36.9],[126.2,37.7],[125.7,37.9],[125.6,37.8],[125.3,37.7],[125.2,37.9],[125.0,37.9],[124.7,38.1],[125.0,38.5],[125.2,38.7],[125.1,38.8],[125.4,39.4],[125.3,39.6],[124.7,39.7],[124.3,39.9],[122.9,39.6],[122.1,39.2],[121.1,38.9],[121.6,39.4],[121.4,39.8],[122.2,40.4],[121.6,40.9],[120.8,40.6],[119.6,39.9],[119.0,39.3],[118.0,39.2],[117.5,38.7],[118.1,38.1],[118.9,37.9],[118.9,37.4],[119.7,37.2],[120.8,37.9],[121.7,37.5],[122.4,37.5],[122.5,36.9],[121.1,36.7],[120.6,36.1],[119.7,35.6],[119.2,34.9],[120.2,34.4],[120.6,33.4],[121.2,32.5],[121.9,31.7],[121.9,30.9],[121.3,30.7],[121.5,30.1],[122.1,29.8],[121.9,29.0],[121.7,28.2],[121.1,28.1],[120.4,27.1],[119.6,25.7],[118.7,24.5],[117.3,23.6],[115.9,22.8],[114.8,22.7],[114.2,22.2],[113.8,22.5],[113.2,22.1],[111.8,21.6],[110.8,21.4],[110.4,20.3],[109.9,20.3],[109.6,21.0],[109.9,21.4],[108.5,21.7],[108.1,21.6],[106.7,20.7],[105.9,19.8],[105.7,19.1],[106.4,18.0],[107.4,16.7],[108.3,16.1],[108.9,15.3],[109.3,13.4],[109.2,11.7],[108.4,11.0],[107.2,10.4],[106.4,9.5],[105.2,8.6],[104.8,9.2],[105.1,9.9],[104.3,10.5],[103.5,10.6],[103.1,11.2],[102.6,12.2],[101.7,12.6],[100.8,12.6],[101.0,13.4],[100.1,13.4],[100.0,12.3],[99.5,10.8],[99.2,10.0],[99.2,9.2],[99.9,9.2],[100.3,8.3],[100.5,7.4],[101.0,6.9],[101.6,6.7],[102.1,6.2],[102.4,6.1],[103.0,5.5],[103.4,4.9],[103.4,4.2],[103.3,3.7],[103.4,3.4],[103.5,2.8],[103.9,2.5],[104.2,1.6],[104.2,1.3],[103.5,1.2],[102.6,2.0],[101.4,2.8],[101.3,3.3],[100.7,3.9],[100.6,4.8],[100.2,5.3],[100.3,6.0],[100.1,6.5],[99.7,6.8],[99.5,7.3],[99.0,7.9],[98.5,8.4],[98.3,7.8],[98.2,8.4],[98.3,9.0],[98.6,9.9],[98.5,10.7],[98.8,11.4],[98.4,12.0],[98.5,13.1],[98.1,13.6],[97.8,14.8],[97.6,16.1],[97.2,16.9],[96.5,16.4],[95.4,15.7],[94.8,15.8],[94.2,16.0],[94.5,17.3],[94.3,18.2],[93.5,19.4],[93.7,19.7],[93.1,19.9],[92.4,20.7],[92.1,21.2],[92.0,21.7],[91.8,22.2],[91.4,22.8],[90.5,22.8],[90.6,22.4],[90.3,21.8],[89.8,22.0],[89.7,21.9],[89.4,22.0],[89.0,22.1],[88.9,21.7],[88.2,21.7],[87.0,21.5],[87.0,20.7],[86.5,20.2],[85.1,19.5],[83.9,18.3],[83.2,17.7],[82.2,17.0],[82.2,16.6],[81.7,16.3],[80.8,16.0],[80.3,15.9],[80.0,15.1],[80.2,13.8],[80.3,13.0],[79.9,12.1],[79.9,10.4],[79.3,10.3],[78.9,9.5],[79.2,9.2],[78.3,8.9],[77.9,8.3],[77.5,8.0],[76.6,8.9],[76.1,10.3],[75.7,11.3],[75.4,11.8],[74.9,12.7],[74.6,14.0],[74.4,14.6],[73.5,16.0],[73.1,17.9],[72.8,19.2],[72.8,20.4],[72.6,21.4],[71.2,20.8],[70.5,20.9],[69.2,22.1],[69.6,22.5],[69.3,22.8],[68.2,23.7],[67.4,23.9],[67.1,24.7],[66.4,25.4],[64.5,25.2],[62.9,25.2],[61.5,25.1],[59.6,25.4],[58.5,25.6],[57.4,25.7],[57.0,27.0],[56.5,27.1],[55.7,27.0],[54.7,26.5],[53.5,26.8],[52.5,27.6],[51.5,27.9],[50.9,28.8],[50.1,30.1],[49.6,30.0],[48.9,30.3],[48.6,29.9],[48.0,30.0],[48.2,29.5],[48.1,29.3],[48.4,28.6],[48.8,27.7],[49.3,27.5],[49.5,27.1],[50.2,26.7],[50.2,26.3],[50.1,25.9],[50.2,25.6],[50.5,25.3],[50.7,25.0],[50.8,24.8],[50.7,25.5],[51.0,26.0],[51.3,26.1],[51.6,25.8],[51.6,25.2],[51.4,24.6],[51.6,24.2],[51.8,24.3],[51.8,24.0],[52.6,24.2],[53.4,24.2],[54.0,24.1],[54.7,24.8],[55.4,25.4],[56.1,26.1],[56.4,26.4],[56.5,26.3],[56.4,25.9],[56.3,25.7],[56.4,24.9],[56.8,24.2],[57.4,23.9],[58.1,23.7],[58.7,23.6],[59.2,23.0],[59.5,22.7],[59.8,22.5],[59.8,22.3],[59.4,21.7],[59.3,21.4],[58.9,21.1],[58.5,20.4],[58.0,20.5],[57.8,20.2],[57.7,19.7],[57.8,19.1],[57.7,18.9],[57.2,18.9],[56.6,18.6],[56.5,18.1],[56.3,17.9],[55.7,17.9],[55.3,17.6],[55.3,17.2],[54.8,17.0],[54.2,17.0],[53.6,16.7],[53.1,16.7],[52.4,16.4],[52.2,15.9],[52.2,15.6],[51.2,15.2],[49.6,14.7],[48.7,14.0],[48.2,13.9],[47.9,14.0],[47.4,13.6],[46.7,13.4],[45.9,13.3],[45.6,13.3],[45.4,13.0],[45.1,13.0],[45.0,12.7],[44.5,12.7],[44.2,12.6],[43.5,12.6],[43.2,13.2],[43.3,13.8],[43.1,14.1],[42.9,14.8],[42.6,15.2],[42.8,15.3],[42.7,15.7],[42.8,15.9],[42.8,16.3],[42.6,16.8],[42.3,17.1],[42.3,17.5],[41.8,17.8],[41.2,18.7],[40.9,19.5],[40.2,20.2],[39.8,20.3],[39.1,21.3],[39.0,22.0],[39.1,22.6],[38.5,23.7],[38.0,24.1],[37.5,24.3],[37.2,24.9],[37.2,25.1],[36.9,25.6],[36.6,25.8],[36.2,26.6],[35.6,27.4],[35.1,28.1],[34.6,28.1],[34.8,28.6],[34.8,29.0],[35.0,29.4],[34.9,29.5],[34.6,29.1],[34.4,28.3],[34.2,27.8],[33.9,27.6],[33.6,28.0],[33.1,28.4],[32.4,29.9],[32.3,29.8],[32.7,28.7],[33.3,27.7],[34.1,26.1],[34.5,25.6],[34.8,25.0],[35.7,23.9],[35.5,23.8],[35.5,23.1],[36.7,22.2],[36.9,22.0],[37.2,21.0],[37.0,20.8],[37.1,19.8],[37.5,18.6],[37.9,18.4],[38.4,18.0],[39.0,16.8],[39.3,15.9],[39.8,15.4],[41.2,14.5],[41.7,13.9],[42.3,13.3],[42.6,13.0],[43.1,12.7],[43.3,12.4],[43.3,12.0],[42.7,11.7],[43.1,11.5],[43.5,11.3],[43.7,10.9],[44.1,10.4],[44.6,10.4],[45.6,10.7],[46.6,10.8],[47.5,11.1],[48.0,11.2],[48.4,11.4],[48.9,11.4],[49.3,11.4],[49.7,11.6],[50.3,11.7],[50.7,12.0],[51.1,12.0],[51.1,11.7],[51.0,11.2],[51.0,10.6],[50.8,10.3],[50.6,9.2],[50.1,8.1],[49.5,6.8],[48.6,5.3],[47.7,4.2],[46.6,2.9],[45.6,2.0],[44.1,1.1],[43.1,0.3],[42.0,-0.9],[41.8,-1.4],[41.6,-1.7],[40.9,-2.1],[40.6,-2.5],[40.3,-2.6],[40.1,-3.3],[39.8,-3.7],[39.6,-4.3],[39.2,-4.7],[38.7,-5.9],[38.8,-6.5],[39.4,-6.8],[39.5,-7.1],[39.2,-7.7],[39.3,-8.0],[39.2,-8.5],[39.5,-9.1],[39.9,-10.1],[40.3,-10.3],[40.5,-10.8],[40.4,-11.8],[40.6,-12.6],[40.6,-14.2],[40.8,-14.7],[40.5,-15.4],[40.1,-16.1],[39.5,-16.7],[38.5,-17.1],[37.4,-17.6],[36.3,-18.7],[35.9,-18.8],[35.2,-19.6],[34.8,-19.8],[34.7,-20.5],[35.2,-21.3],[35.4,-21.8],[35.4,-22.1],[35.6,-22.1],[35.5,-23.1],[35.4,-23.5],[35.6,-23.7],[35.5,-24.1],[35.0,-24.5],[34.2,-24.8],[33.0,-25.4],[32.6,-25.7],[32.7,-26.1],[32.9,-26.2],[32.8,-26.7],[32.6,-27.5],[32.5,-28.3],[32.2,-28.8],[31.5,-29.3],[31.3,-29.4],[30.9,-29.9],[30.6,-30.4],[30.1,-31.1],[28.9,-32.2],[28.2,-32.8],[27.5,-33.2],[26.4,-33.6],[25.9,-33.7],[25.8,-33.9],[25.2,-33.8],[24.7,-34.0],[23.6,-33.8],[23.0,-33.9],[22.6,-33.9],[21.5,-34.3],[20.7,-34.4],[20.1,-34.8],[19.6,-34.8],[19.2,-34.5],[18.9,-34.4],[18.4,-34.0],[18.4,-34.1],[18.2,-33.9],[18.3,-33.3],[17.9,-32.6],[18.2,-32.4],[18.2,-31.7],[17.6,-30.7],[17.1,-29.9],[17.1,-29.9],[16.3,-28.6],[15.6,-27.8],[15.2,-27.1],[15.0,-26.1],[14.7,-25.4],[14.4,-23.9],[14.4,-22.7],[14.3,-22.1],[13.9,-21.7],[13.4,-20.9],[12.8,-19.7],[12.6,-19.0],[11.8,-18.1],[11.7,-17.3],[11.6,-16.7],[11.8,-15.8],[12.1,-14.9],[12.2,-14.4],[12.5,-13.5],[12.7,-13.1],[13.3,-12.5],[13.6,-12.0],[13.7,-11.3],[13.7,-10.7],[13.4,-10.4],[13.1,-9.8],[12.9,-9.2],[12.9,-9.0],[13.2,-8.6],[12.9,-7.6],[12.7,-6.9],[12.2,-6.3],[12.3,-6.1],[12.2,-5.8],[11.9,-5.0],[11.1,-4.0],[10.1,-3.0],[9.4,-2.1],[8.8,-1.1],[8.8,-0.8],[9.0,-0.5],[9.3,0.3],[9.5,1.0],[9.3,1.2],[9.6,2.3],[9.8,3.1],[9.4,3.7],[8.9,3.9],[8.7,4.4],[8.5,4.5],[8.5,4.8],[7.5,4.4],[7.1,4.5],[6.7,4.2],[5.9,4.3],[5.4,4.9],[5.0,5.6],[4.3,6.3],[3.6,6.3],[2.7,6.3],[1.9,6.1],[1.1,5.9],[-0.5,5.3],[-1.1,5.0],[-2.0,4.7],[-2.9,5.0],[-3.3,5.0],[-4.0,5.2],[-4.6,5.2],[-5.8,5.0],[-6.5,4.7],[-7.5,4.3],[-7.7,4.4],[-8.0,4.4],[-9.0,4.8],[-9.9,5.6],[-10.8,6.1],[-11.4,6.8],[-11.7,6.9],[-12.4,7.3],[-12.9,7.8],[-13.1,8.2],[-13.2,8.9],[-13.7,9.5],[-14.1,9.9],[-14.3,10.0],[-14.6,10.2],[-14.7,10.7],[-14.8,10.9],[-15.1,11.0],[-15.7,11.5],[-16.1,11.5],[-16.3,11.8],[-16.3,12.0],[-16.6,12.2],[-16.7,12.4],[-16.8,13.2],[-16.7,13.6],[-17.1,14.4],[-17.6,14.7],[-17.2,14.9],[-16.7,15.6],[-16.5,16.1],[-16.5,16.7],[-16.3,17.2],[-16.1,18.1],[-16.3,19.1],[-16.4,19.6],[-16.3,20.1],[-16.5,20.6],[-17.1,21.0],[-17.0,21.4],[-17.0,21.9],[-16.6,22.2],[-16.3,22.7],[-16.3,23.0],[-16.0,23.7],[-15.4,24.4],[-15.1,24.5],[-14.8,25.1],[-14.8,25.6],[-14.4,26.3],[-13.8,26.6],[-13.1,27.6],[-12.6,28.0],[-11.7,28.1],[-10.9,28.8],[-10.4,29.1],[-9.6,29.9],[-9.8,31.2],[-9.4,32.0],[-9.3,32.6],[-8.7,33.2],[-7.7,33.7],[-6.9,34.1],[-6.2,35.1],[-5.9,35.8],[-5.2,35.8],[-4.6,35.3],[-3.6,35.4],[-2.6,35.2],[-2.2,35.2],[-1.2,35.7],[-0.1,35.9],[0.5,36.3],[1.5,36.6],[3.2,36.8],[4.8,36.9],[5.3,36.7],[6.3,37.1],[7.3,37.1],[7.7,36.9],[8.4,36.9],[9.5,37.4],[10.2,37.2],[10.2,36.7],[11.0,37.1],[11.1,36.9],[10.6,36.4],[10.6,35.9],[10.9,35.7],[10.8,34.8],[10.1,34.3],[10.3,33.8],[10.9,33.8],[11.1,33.3],[11.5,33.1],[12.7,32.8],[13.1,32.9],[13.9,32.7],[15.2,32.3],[15.7,31.4],[16.6,31.2],[18.0,30.8],[19.1,30.3],[19.6,30.5],[20.1,31.0],[19.8,31.8],[20.1,32.2],[20.9,32.7],[21.5,32.8],[22.9,32.6],[23.2,32.2],[23.6,32.2],[23.9,32.0],[24.9,31.9],[25.2,31.6],[26.5,31.6],[27.5,31.3],[28.5,31.0],[28.9,30.9],[29.7,31.2],[30.1,31.5],[31.0,31.6],[31.7,31.4],[32.0,30.9],[32.2,31.3],[33.0,31.0],[33.8,31.0],[34.3,31.2],[34.6,31.5],[34.5,31.6],[34.8,32.1],[35.0,32.8],[35.1,33.1],[35.1,33.1],[35.5,33.9],[36.0,34.6],[36.0,34.6],[35.9,35.4],[36.1,35.8],[35.8,36.3],[36.2,36.7],[35.6,36.6],[34.7,36.8],[34.0,36.2],[32.5,36.1],[31.7,36.6],[30.6,36.7],[30.4,36.3],[29.7,36.1],[28.7,36.7],[27.6,36.7],[27.0,37.7],[26.3,38.2],[26.8,39.0],[26.2,39.5],[27.3,40.4],[28.8,40.5],[29.2,41.2],[31.1,41.1],[32.3,41.7],[33.5,42.0],[35.2,42.0],[36.9,41.3],[38.3,40.9],[39.5,41.1],[40.4,41.0],[41.6,41.5],[41.7,42.0],[41.5,42.6],[40.9,43.0],[40.3,43.1],[40.0,43.4],[38.7,44.3],[37.5,44.7],[36.7,45.2],[37.4,45.4],[38.2,46.2],[37.7,46.6],[39.1,47.0],[39.1,47.3],[38.2,47.1],[37.4,47.0],[36.8,46.7],[35.8,46.6],[35.0,46.3],[35.0,45.7],[35.5,45.4],[36.5,45.5],[36.3,45.1],[35.2,44.9],[33.9,44.4],[33.3,44.6],[33.5,45.0],[32.5,45.3],[32.6,45.5],[33.6,45.9],[33.3,46.1],[31.7,46.3],[31.7,46.7],[30.7,46.6],[30.4,46.0],[29.6,45.3],[29.6,45.0],[29.1,44.8],[28.8,44.9],[28.6,43.7],[28.0,43.3],[27.7,42.6],[28.0,42.0],[28.1,41.6],[29.0,41.3],[28.8,41.1],[27.6,41.0],[27.2,40.7],[26.4,40.2],[26.0,40.6],[26.1,40.8],[25.4,40.9],[24.9,40.9],[23.7,40.7],[24.4,40.1],[23.9,40.0],[23.3,40.0],[22.8,40.5],[22.6,40.3],[22.8,39.7],[23.4,39.2],[23.0,39.0],[23.5,38.5],[24.0,38.2],[24.0,37.7],[23.1,37.9],[23.4,37.4],[22.8,37.3],[23.2,36.4],[22.5,36.4],[21.7,36.8],[21.3,37.6],[21.1,38.3],[20.7,38.8],[20.2,39.3],[20.2,39.6],[20.0,39.7],[20.0,39.9],[19.4,40.3],[19.3,40.7],[19.4,41.4],[19.5,41.7],[19.4,41.9],[19.2,42.0],[18.9,42.3],[18.5,42.5],[17.5,42.9],[16.9,43.2],[16.0,43.5],[15.2,44.2],[15.4,44.3],[14.9,44.7],[14.9,45.1],[14.3,45.2],[14.0,44.8],[13.7,45.1],[13.7,45.5],[13.7,45.5],[13.9,45.6],[13.1,45.7],[12.3,45.4],[12.4,44.9],[12.3,44.6],[12.6,44.1],[13.5,43.6],[14.0,42.8],[15.1,42.0],[15.9,42.0],[16.2,41.7],[15.9,41.5],[16.8,41.2],[17.5,40.9],[18.4,40.4],[18.5,40.2],[18.3,39.8],[17.7,40.3],[16.9,40.4],[16.4,39.8],[17.2,39.4],[17.1,38.9],[16.6,38.8],[16.1,38.0],[15.7,37.9],[15.7,38.2],[15.9,38.8],[16.1,39.0],[15.7,39.5],[15.4,40.0],[15.0,40.2],[14.7,40.6],[14.1,40.8],[13.6,41.2],[12.9,41.3],[12.1,41.7],[11.2,42.4],[10.5,42.9],[10.2,43.9],[9.7,44.0],[8.9,44.4],[8.4,44.2],[7.9,43.8],[7.4,43.7],[6.5,43.1],[4.6,43.4],[3.1,43.1],[3.0,42.5],[3.0,41.9],[2.1,41.2],[0.8,41.0],[0.7,40.7],[0.1,40.1],[-0.3,39.3],[0.1,38.7],[-0.5,38.3],[-0.7,37.6],[-1.4,37.4],[-2.1,36.7],[-3.4,36.7],[-4.4,36.7],[-5.0,36.3],[-5.4,35.9],[-5.9,36.0],[-6.2,36.4],[-6.5,36.9],[-7.5,37.1],[-7.9,36.8],[-8.4,37.0],[-8.9,36.9],[-8.7,37.7],[-8.8,38.3],[-9.3,38.4],[-9.5,38.7],[-9.4,39.4],[-9.0,39.8],[-9.0,40.2],[-8.8,40.8],[-8.8,41.2],[-9.0,41.5],[-9.0,41.9],[-9.0,42.6],[-9.4,43.0],[-8.0,43.7],[-6.8,43.6],[-5.4,43.6],[-4.3,43.4],[-3.5,43.5],[-1.9,43.4],[-1.4,44.0],[-1.2,46.0],[-2.2,47.1],[-3.0,47.6],[-4.5,48.0],[-4.6,48.7],[-3.3,48.9],[-1.6,48.6],[-1.9,49.8],[-1.0,49.3],[1.3,50.1],[1.6,50.9],[2.5,51.1],[3.3,51.3],[3.8,51.6],[4.7,53.1],[6.1,53.5],[6.9,53.5],[7.1,53.7],[7.9,53.7],[8.1,53.5],[8.8,54.0],[8.6,54.4],[8.5,55.0],[8.1,55.5],[8.1,56.5],[8.3,56.8],[8.5,57.1],[9.4,57.2],[9.8,57.4],[10.6,57.7],[10.5,57.2],[10.3,56.9],[10.4,56.6],[10.9,56.5],[10.7,56.1],[10.4,56.2],[9.7,55.5],[9.9,55.0],[9.9,54.6],[11.0,54.4],[10.9,54.0],[12.0,54.2],[12.5,54.5],[13.6,54.1],[14.1,53.8],[14.8,54.1],[16.4,54.5],[17.6,54.9],[18.6,54.7],[18.7,54.4],[19.7,54.4],[19.9,54.9],[21.3,55.2],[21.1,56.0],[21.1,56.8],[21.6,57.4],[22.5,57.8],[23.3,57.0],[24.1,57.0],[24.3,57.8],[24.4,58.4],[24.1,58.3],[23.4,58.6],[23.3,59.2],[24.6,59.5],[25.9,59.6],[26.9,59.4],[28.0,59.5],[29.1,60.0],[28.1,60.5],[26.3,60.4],[24.5,60.1],[22.9,59.8],[22.3,60.4],[21.3,60.7],[21.5,61.7],[21.1,62.6],[21.5,63.2],[22.4,63.8],[24.7,64.9],[25.4,65.1],[25.3,65.5],[23.9,66.0],[22.2,65.7],[21.2,65.0],[21.4,64.4],[19.8,63.6],[17.8,62.7],[17.1,61.3],[17.8,60.6],[18.8,60.1],[17.9,59.0],[16.8,58.7],[16.4,57.0],[15.9,56.1],[14.7,56.2],[14.1,55.4],[12.9,55.4],[12.6,56.3],[11.8,57.4],[11.0,58.9],[10.4,59.5],[8.4,58.3],[7.0,58.1],[5.7,58.6],[5.3,59.7],[5.0,62.0],[5.9,62.6],[8.6,63.5],[10.5,64.5],[12.4,65.9],[14.8,67.8],[16.4,68.6],[19.2,69.8],[21.4,70.3],[23.0,70.2],[24.5,71.0],[26.4,71.0],[28.2,71.2],[31.3,70.5],[30.0,70.2],[31.1,69.6],[32.1,69.9],[33.8,69.3],[36.5,69.1],[40.3,67.9],[41.1,67.5],[41.1,66.8],[40.0,66.3],[38.4,66.0],[33.9,66.8],[33.2,66.6],[34.8,65.9],[34.9,64.4],[36.2,64.1],[37.0,63.8],[37.1,64.3],[36.5,64.8],[37.2,65.1],[39.6,64.5],[40.4,64.8],[39.8,65.5],[42.1,66.5],[43.0,66.4],[43.9,66.1],[44.5,66.8],[43.7,67.4],[44.2,68.0],[43.5,68.6],[46.3,68.3],[46.8,67.7],[45.6,67.6],[45.6,67.0],[46.3,66.7],[47.9,66.9],[48.1,67.5],[50.2,68.0],[53.7,68.9],[54.5,68.8],[53.5,68.2],[54.7,68.1],[55.4,68.4],[57.3,68.5],[58.8,68.9],[59.9,68.3],[61.1,68.9],[60.0,69.5],[60.6,69.9],[63.5,69.5],[64.9,69.2],[68.5,68.1],[69.2,68.6],[68.2,69.1],[68.1,69.4],[66.9,69.5],[67.3,69.9],[66.7,70.7],[66.7,71.0],[68.5,71.9],[69.2,72.8],[69.9,73.0],[72.6,72.8],[72.8,72.2],[71.8,71.4],[72.5,71.1],[72.8,70.4],[72.6,69.0],[73.7,68.4],[73.2,67.7],[71.3,66.3],[72.4,66.2],[72.8,66.5],[73.9,66.8],[74.2,67.3],[75.1,67.8],[74.5,68.3],[74.9,69.0],[73.8,69.1],[73.6,69.6],[74.4,70.6],[73.1,71.4],[74.9,72.1],[74.7,72.8],[75.2,72.9],[75.7,72.3],[75.3,71.3],[76.4,71.2],[75.9,71.9],[77.6,72.3],[79.7,72.3],[81.5,71.8],[80.6,72.6],[80.5,73.6],[82.3,73.9],[84.7,73.8],[86.8,73.9],[86.0,74.5],[87.2,75.1],[88.3,75.1],[90.3,75.6],[92.9,75.8],[93.2,76.0],[95.9,76.1],[96.7,75.9],[98.9,76.4],[100.8,76.4],[101.0,76.9],[102.0,77.3],[104.4,77.7],[106.1,77.4],[104.7,77.1],[107.0,77.0]],[[49.1,41.3],[49.6,40.6],[50.1,40.5],[50.4,40.3],[49.6,40.2],[49.4,39.4],[49.2,39.0],[48.9,38.8],[48.9,38.3],[49.2,37.6],[50.1,37.4],[50.8,36.9],[52.3,36.7],[53.8,37.0],[53.9,37.2],[53.7,37.9],[53.9,39.0],[53.1,39.3],[53.4,40.0],[52.7,40.0],[52.9,40.9],[53.9,40.6],[54.7,41.0],[54.0,41.6],[53.7,42.1],[52.9,41.9],[52.8,41.1],[52.5,41.8],[52.4,42.0],[52.7,42.4],[52.5,42.8],[51.3,43.1],[50.9,44.0],[50.3,44.3],[50.3,44.6],[51.3,44.5],[51.3,45.2],[52.2,45.4],[53.0,45.3],[53.2,46.2],[53.0,46.9],[52.0,46.8],[51.2,47.0],[50.0,46.6],[49.1,46.4],[48.6,45.8],[47.7,45.6],[46.7,44.6],[47.6,43.7],[47.5,43.0],[48.6,41.8],[49.1,41.3]],[[-93.8,77.5],[-94.3,77.5],[-96.2,77.6],[-96.4,77.8],[-94.4,77.8],[-93.7,77.6],[-93.8,77.5]],[[-110.2,77.7],[-112.1,77.4],[-113.5,77.7],[-112.7,78.1],[-111.3,78.2],[-109.9,78.0],[-110.2,77.7]],[[24.7,77.9],[22.5,77.4],[20.7,77.7],[21.4,77.9],[20.8,78.3],[22.9,78.5],[23.3,78.1],[24.7,77.9]],[[-109.7,78.6],[-110.9,78.4],[-112.5,78.4],[-112.5,78.6],[-111.5,78.8],[-111.0,78.8],[-109.7,78.6]],[[-95.8,78.1],[-97.3,77.9],[-98.1,78.1],[-98.6,78.5],[-98.6,78.9],[-97.3,78.8],[-96.8,78.8],[-95.6,78.4],[-95.8,78.1]],[[-100.1,78.3],[-99.7,77.9],[-101.3,78.0],[-102.9,78.3],[-105.2,78.4],[-104.2,78.7],[-105.4,78.9],[-105.5,79.3],[-103.5,79.2],[-100.8,78.8],[-100.1,78.3]],[[105.1,78.3],[99.4,77.9],[101.3,79.2],[102.1,79.3],[102.8,79.3],[105.4,78.7],[105.1,78.3]],[[18.3,79.7],[21.5,79.0],[19.0,78.6],[18.5,77.8],[17.6,77.6],[17.1,76.8],[15.9,76.8],[13.8,77.4],[14.7,77.7],[13.2,78.0],[11.2,78.9],[10.4,79.7],[13.2,80.0],[13.7,79.7],[15.1,79.7],[15.5,80.0],[17.0,80.1],[18.3,79.7]],[[25.4,80.4],[27.4,80.1],[25.9,79.5],[23.0,79.4],[20.1,79.6],[19.9,79.8],[18.5,79.9],[17.4,80.3],[20.5,80.6],[21.9,80.4],[22.9,80.7],[25.4,80.4]],[[51.1,80.5],[49.8,80.4],[48.9,80.3],[48.8,80.2],[47.6,80.0],[46.5,80.2],[47.1,80.6],[44.8,80.6],[46.8,80.8],[48.3,80.8],[48.5,80.5],[49.1,80.8],[50.0,80.9],[51.5,80.7],[51.1,80.5]],[[99.9,78.9],[97.8,78.8],[95.0,79.0],[93.3,79.4],[92.5,80.1],[91.2,80.3],[93.8,81.0],[95.9,81.3],[97.9,80.7],[100.2,79.8],[99.9,78.9]],[[-87.0,79.7],[-85.8,79.3],[-87.2,79.0],[-89.0,78.3],[-90.8,78.2],[-92.9,78.3],[-94.0,78.8],[-93.9,79.1],[-93.1,79.4],[-95.0,79.4],[-96.1,79.7],[-96.7,80.2],[-96.0,80.6],[-95.3,80.9],[-94.3,81.0],[-94.7,81.2],[-92.4,81.3],[-91.1,80.7],[-89.5,80.5],[-87.8,80.3],[-87.0,79.7]],[[-68.5,83.1],[-65.8,83.0],[-63.7,82.9],[-61.9,82.6],[-61.9,82.4],[-64.3,81.9],[-66.8,81.7],[-67.7,81.5],[-65.5,81.5],[-67.8,80.9],[-69.5,80.6],[-71.2,79.8],[-73.2,79.6],[-73.9,79.4],[-76.9,79.3],[-75.5,79.2],[-76.2,79.0],[-75.4,78.5],[-76.3,78.2],[-77.9,77.9],[-78.4,77.5],[-79.8,77.2],[-79.6,77.0],[-77.9,77.0],[-77.9,76.8],[-80.6,76.2],[-83.2,76.5],[-86.1,76.3],[-87.6,76.4],[-89.5,76.5],[-89.6,77.0],[-87.8,77.2],[-88.3,77.9],[-87.7,78.0],[-85.0,77.5],[-86.3,78.2],[-88.0,78.4],[-87.2,78.8],[-85.4,79.0],[-85.1,79.3],[-86.5,79.7],[-86.9,80.3],[-84.2,80.2],[-83.4,80.1],[-81.8,80.5],[-84.1,80.6],[-87.6,80.5],[-89.4,80.9],[-90.2,81.3],[-91.4,81.6],[-91.6,81.9],[-90.1,82.1],[-88.9,82.1],[-87.0,82.3],[-85.5,82.7],[-84.3,82.6],[-83.2,82.3],[-82.4,82.9],[-81.1,83.0],[-79.3,83.1],[-76.2,83.2],[-75.7,83.1],[-72.8,83.2],[-70.7,83.2],[-68.5,83.1]],[[-27.1,83.5],[-20.8,82.7],[-22.7,82.3],[-26.5,82.3],[-31.9,82.2],[-31.4,82.0],[-27.9,82.1],[-24.8,81.8],[-22.9,82.1],[-22.1,81.7],[-23.2,81.2],[-20.6,81.5],[-15.8,81.9],[-12.8,81.7],[-12.2,81.3],[-16.3,80.6],[-16.9,80.3],[-20.0,80.2],[-17.7,80.1],[-18.9,79.4],[-19.7,78.8],[-19.7,77.6],[-18.5,77.0],[-20.0,76.9],[-21.7,76.6],[-19.8,76.1],[-19.6,75.2],[-20.7,75.2],[-19.4,74.3],[-21.6,74.2],[-20.4,73.8],[-20.8,73.5],[-22.2,73.3],[-23.6,73.3],[-22.3,72.6],[-22.3,72.2],[-24.3,72.6],[-24.8,72.3],[-23.4,72.1],[-22.1,71.5],[-21.8,70.7],[-23.5,70.5],[-24.3,70.9],[-25.5,71.4],[-25.2,70.8],[-26.4,70.2],[-23.7,70.2],[-22.3,70.1],[-25.0,69.3],[-27.7,68.5],[-30.7,68.1],[-31.8,68.1],[-32.8,67.7],[-34.2,66.7],[-36.4,66.0],[-37.0,65.9],[-38.4,65.7],[-39.8,65.5],[-40.7,64.8],[-40.7,64.1],[-41.2,63.5],[-42.8,62.7],[-42.4,61.9],[-42.9,61.1],[-43.4,60.1],[-44.8,60.0],[-46.3,60.9],[-48.3,60.9],[-49.2,61.4],[-49.9,62.4],[-51.6,63.6],[-52.1,64.3],[-52.3,65.2],[-53.7,66.1],[-53.3,66.8],[-54.0,67.2],[-53.0,68.4],[-51.5,68.7],[-51.1,69.1],[-50.9,69.9],[-52.0,69.6],[-52.6,69.4],[-53.5,69.3],[-54.7,69.6],[-54.8,70.3],[-54.4,70.8],[-53.4,70.8],[-51.4,70.6],[-53.1,71.2],[-54.0,71.5],[-55,71.4],[-55.8,71.7],[-54.7,72.6],[-55.3,73.0],[-56.1,73.6],[-57.3,74.7],[-58.6,75.1],[-58.6,75.5],[-61.3,76.1],[-63.4,76.2],[-66.1,76.1],[-68.5,76.1],[-69.7,76.4],[-71.4,77.0],[-68.8,77.3],[-66.8,77.4],[-71.0,77.6],[-73.3,78.0],[-73.2,78.4],[-69.4,78.9],[-65.7,79.4],[-65.3,79.8],[-68.0,80.1],[-67.2,80.5],[-63.7,81.2],[-62.2,81.3],[-62.7,81.8],[-60.3,82.0],[-57.2,82.2],[-54.1,82.2],[-53.0,81.9],[-50.4,82.4],[-48.0,82.1],[-46.6,82.0],[-44.5,81.7],[-46.9,82.2],[-46.8,82.6],[-43.4,83.2],[-39.9,83.2],[-38.6,83.5],[-35.1,83.6],[-27.1,83.5]]]
+ return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>World Radio</title><meta name="dock-stations" content="${o.cities.join(',')}">
+<style>*{box-sizing:border-box}body{background:#07091b;color:white;margin:0;font-family:system-ui;display:grid;place-items:center;min-height:100dvh}main{width:min(100vw,142vh);position:relative;background:radial-gradient(ellipse at 76% 44%,#212342,transparent 68%);overflow:hidden;aspect-ratio:1.52}canvas{position:absolute;width:74%;right:-6%;top:1%;cursor:grab;touch-action:none}header,section,nav{position:absolute;left:5%;right:5%;display:flex;align-items:center;gap:1.1em;font-size:min(2vw,2.84vh)}header{top:7%;justify-content:space-between;pointer-events:none}section{top:27%;display:block;pointer-events:none}button{background:none;color:white;border:none;cursor:pointer;font:inherit;padding:0;pointer-events:auto}h1{font-size:1.2em;letter-spacing:-.03em;margin:0;font-weight:550}h2{font:italic 5em/.98 Georgia;letter-spacing:-.06em;margin:.11em 0 .2em}small{font: .84em Menlo,monospace;letter-spacing:.06em;color:var(--lime)}#coords{color:#c2c4d9;white-space:pre}#meter{height:2.6em;display:flex;align-items:center;gap:.19em;width:28%;margin:1.5em 0}i{flex:1;background:var(--lime);border-radius:5px;transition:height .25s}#play{background:var(--lime);color:#10112c;width:2.8em;height:2.8em;border-radius:50%;margin:0 .6em}section button{font-size:1.4em}nav{bottom:5%;gap:.55em;overflow:auto;scrollbar-width:none}nav button{padding:.58em 1em;border-radius:2em;background:#ffffff10;white-space:nowrap}nav button[aria-pressed=true]{background:#f8f9ff;color:#171933}button:hover{opacity:.8}</style>
+<main><canvas aria-label="Drag the globe to tune to the nearest city"></canvas><header><h1></h1><small id=track></small></header><section><small id=tempo></small><h2></h2><small id=coords></small><div id=meter></div><button id=prev aria-label=Previous>←</button><button id=play aria-label=Play>▶</button><button id=next aria-label=Next>→</button></section><nav></nav></main>
+<script>(${atlasApp.toString()})(${JSON.stringify(o).replaceAll('<','\\u003c')},${JSON.stringify(cities)},${JSON.stringify(land)})<\/script>`
+}
+const embedded=parent!==window && new URLSearchParams(location.search).has('thread')
+let dockTurn=null
+function notifyDock(event,data={}){
+ if(embedded)parent.postMessage({channel:'dock-canvas',event,id:dockTurn?.id,...data},location.origin)
+}
+function selectionName(){return parts().map(a=>a.name+' · v'+a.version).join(' + ')}
+function dockFields(){return dockTurn?{agent:dockTurn.agent,model:dockTurn.model,conversationId:dockTurn.conversationId,context:dockTurn.context}:{}}
+function initDock(){
+ if(!embedded)return
+ document.body.classList.add('embedded')
+ $('#list').firstChild.textContent='Canvas '
+ const welcome=document.createElement('section')
+ welcome.id='welcome'
+ welcome.innerHTML=`
+ <svg viewBox="0 0 300 124" aria-hidden="true"><circle fill="#eab277" cx="177" cy="54" r="37"/>
+ <path d="M5 94 Q80 48 139 82 T295 81V99H5" fill="#c4d2c6"/>
+ <path d="M0 99 Q120 69 300 97" fill="#9ab1a8"/>
+ <g fill="#214e47"><path d="M137 9v78H82Q129 45 137 9M141 24v63h35zM78 91h108l-14 11H94z"/></g>
+ <path d="M93 108h81m-57 6h38M65 50q7-6 14 0 5-7 14-5" stroke="#608578" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+ <h1>What shall we make?</h1><p>Describe an idea in chat, or start with a sketch.</p>
+ <div><button>Quote calculator</button><button>Team icebreaker</button><button>Light garden</button></div>`
+ document.body.append(welcome)
+ const seeds=['Build a small instant quote calculator for a design studio. Enter hours and hourly rate, show the live total in dollars, and include a reset button.','Build a shuffle button that deals a playful conversation question for a team meeting. Use six original questions and avoid immediate repeats.','Grow a garden of glowing flowers where I touch the canvas']
+ welcome.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>notifyDock('draft',{text:seeds[i]}))
+ window.reveal=()=>{welcome.hidden=!!(board.items.length||board.lines.length||building)}
+ const compare=document.createElement('button')
+ compare.id='compare';compare.textContent='Compare';compare.hidden=true
+ $('#list').after(compare)
+ compare.onclick=()=>{
+   const current=parts()[0],previous=board.items.find(v=>v.id===current?.inputs?.[0])
+   if(!previous||building)return
+   const d=document.createElement('dialog')
+   d.id='pairView';d.ariaLabel='Compare versions'
+   d.innerHTML='<div class="pairHead"><b>Compare versions</b><button aria-label="Close comparison">Done</button></div><div class="pairGrid"></div>'
+   d.querySelector('button').onclick=()=>d.close()
+   for(const v of [previous,current]){
+     const panel=document.createElement('section')
+     panel.innerHTML='<strong></strong><iframe></iframe><button></button>'
+     panel.querySelector('strong').textContent=v.name+' · v'+v.version
+     frame(panel.querySelector('iframe'),v)
+     const choose=panel.querySelector('button')
+     choose.textContent='Continue from v'+v.version
+     choose.onclick=()=>{d.close();selected.clear();selected.add(v.id);refreshPick();center(v)}
+     d.querySelector('.pairGrid').append(panel)
+   }
+   d.onclose=()=>d.remove();document.body.append(d);d.showModal()
+ }
+ const a=board.items.filter(a=>a.brief||a.release).at(-1)
+ if(a){selected.add(a.id);refreshPick();center(a)}
+ window.reveal()
+ window.addEventListener('message',async e=>{
+  if(e.origin!==location.origin||e.source!==parent)return
+  const d=e.data
+  if(d.action==='hello')return notifyDock('ready',{selection:selectionName()})
+  if(d.action==='stop')return controller?.abort()
+  if(building)return
+  if(d.action==='clear')return newIdea()
+  if(d.action==='focus'){
+   const a=board.items.find(a=>a.id===d.experiment)
+   if(!a)return openRun(d.experiment).catch(err=>notifyDock('notice',{text:err.message}))
+   selected.clear();selected.add(a.id);refreshPick();center(a);return
+  }
+  if(d.action!=='create')return
+  dockTurn=d;$('#ask').value=d.prompt
+  const ask=/^(?:what|why|how|which|who|where|tell me|explain|suggest|brainstorm|do you|could we|can we|is there|give me (?:ideas|suggestions))/i.test(d.prompt)
+  const edit=/^(?:can|could) we (?:add|remove|update|change|make|build|try|give|replace|turn|move|switch|create|redesign|use)\b/i.test(d.prompt)
+  $('#intent').value=ask&&!edit?'talk':'auto'
+  welcome.hidden=true
+  try{await submitChief({preventDefault(){}})}catch(err){notifyDock('failed',{text:err.message})}
+  finally{dockTurn=null;window.reveal()}
+ })
+ notifyDock('ready',{selection:selectionName()})
+}
+// Self-contained so a released version plays with no Dock dependencies.
+function garden(p){
+ const c=document.querySelector('canvas'),g=c.getContext('2d'),blooms=[],motes=[]
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+ const rgb=p.color
+ let w,h,t=0,last=0,drag=false
+ function resize(){
+  w=innerWidth;h=innerHeight
+  let k=Math.min(devicePixelRatio,2);c.width=w*k;c.height=h*k;g.scale(k,k)
+ }
+ resize();onresize=resize
+ function plant(x,y,age=0){
+  const i=Math.random()
+  blooms.push({x,y,age,r:.055+.075*i,n:p.count,seed:i*9,tilt:Math.random()*.6-.3})
+  if(blooms.length>42)blooms.shift()
+  document.querySelector('output').textContent=String(blooms.length).padStart(2,'0')+' blooms'
+ }
+ for(let [x,y] of [[.1,.72],[.18,.44],[.28,.66],[.4,.5],[.47,.76],[.61,.36],[.74,.57],[.88,.76],[.92,.44]])plant(x,y,reduced?3:-x*.9)
+ for(let i=0;i<90;i++)motes.push([Math.random(),Math.random(),Math.random()])
+ function touch(e){plant(e.clientX/w,e.clientY/h,reduced?3:0)}
+ c.onpointerdown=e=>{drag=true;c.setPointerCapture(e.pointerId);touch(e)}
+ c.onlostpointercapture=()=>drag=false
+ c.onpointermove=e=>{const b=blooms.at(-1);if(drag&&(!b||Math.hypot(b.x*w-e.clientX,b.y*h-e.clientY)>h*.12))touch(e)}
+ document.querySelector('button').onclick=()=>{blooms.length=0;document.querySelector('output').textContent='00 blooms';draw(performance.now())}
+ function draw(now){
+  t=now*.0005*p.speed
+  g.clearRect(0,0,w,h)
+  g.globalCompositeOperation='source-over'
+  for(const [x,y,r] of motes){
+   g.fillStyle='rgba(240,255,218,'+(.45+.38*Math.cos(t*2+x*64))+')'
+   g.beginPath();g.arc(x*w+10*Math.sin(y*41+t),(y*h-t*9*r%h+h)%h,.45+r*1.15,0,7);g.fill()
+  }
+  for(const b of blooms){
+   b.age+=Math.min(.06,(now-last)/1000)*p.speed
+   if(b.age<=0)continue
+   const u=1-Math.exp(-b.age*3),r=b.r*h*u,x=b.x*w+Math.sin(t+b.seed)*r*.23,y=h-(1-b.y)*h*u
+   g.save()
+   g.strokeStyle='#73eaaa72';g.lineWidth=1.4;g.beginPath();g.moveTo(x+b.tilt*h*.45,h)
+   g.bezierCurveTo(x+b.tilt*h*.5,h*.86,x-r*.5,y+r*1.5,x,y);g.stroke()
+   g.translate(x,y);g.rotate(b.seed+.17*Math.sin(t))
+   g.globalCompositeOperation='lighter'
+   const glow=g.createRadialGradient(0,0,0,0,0,r*1.7)
+   glow.addColorStop(0,rgb+'4a');glow.addColorStop(1,rgb+'00');g.fillStyle=glow;g.fillRect(-2*r,-2*r,4*r,4*r)
+   for(let i=0;i<b.n;i++){
+    g.rotate(2*Math.PI/b.n);let k=r*(.9+.1*Math.sin(t*1.6+i+b.seed))
+    g.fillStyle=rgb+'32';g.strokeStyle=rgb+'90';g.lineWidth=.75
+    g.beginPath();g.moveTo(0,0);g.bezierCurveTo(-k*.58,-k*.85,k*.12,-k*1.37,k*.23,-k*.8)
+    g.quadraticCurveTo(k*.37,-k*.4,0,0);g.fill();g.stroke()
+   }
+   g.fillStyle='#ffec94';g.beginPath();g.arc(0,0,r*.105,0,7);g.fill();g.restore()
+  }
+  last=now
+ }
+ function animate(now){if(now-last>=28)draw(now);if(!reduced)requestAnimationFrame(animate)}
+ animate(performance.now());if(reduced){c.addEventListener('pointerdown',()=>draw(performance.now()));c.addEventListener('pointermove',()=>{if(drag)draw(performance.now())});addEventListener('resize',()=>draw(performance.now()))}
+}
+function gardenHtml(p){
+ return `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><style>body{margin:0;background:radial-gradient(ellipse at 50% 130%,#154943,#10182b 68%,#0b0e1f);color:#fff;font:clamp(11px,2vw,18px) system-ui}canvas{display:block;touch-action:none;cursor:crosshair}header,footer{position:fixed;left:5%;right:5%;top:7%;display:flex;justify-content:space-between;align-items:center;pointer-events:none}i{font:italic 5vw Georgia}footer{top:auto;bottom:5%;color:#def6ed}button{pointer-events:auto;background:#12172bb0;color:white;font:inherit;padding:.45em 1em;border:1px solid #fff4;border-radius:20px;cursor:pointer}</style><canvas></canvas><header><i>${esc(p.title)}</i><output></output></header><footer>Touch anywhere to plant<button>Clear</button></footer><script>(${garden.toString()})(${JSON.stringify(p).replaceAll('<','\\u003c')})<\/script>`
+}
+function arcade(p){
+ const $=s=>document.querySelector(s),c=$('canvas'),g=c.getContext('2d'),W=c.width=920,H=c.height=465
+ document.documentElement.style.setProperty('--ink',p.color)
+ $('b').textContent=p.title
+ let stars=[],running=false,score=0,start=0,frame=0,last=0,drag=false,hue=0,strokes=[],round=0,sequence=[],index=0,demo=false
+ const button=$('button'),out=$('output'),help=$('small')
+ const show=(s)=>help.textContent=s
+ function spawn(){return {x:50+Math.random()*(W-100),y:55+Math.random()*(H-110),r:30+Math.random()*14,seed:Math.random()*8}}
+ function blob(x,y,r,color,spin){
+  g.save();g.translate(x,y);g.rotate(spin);g.beginPath()
+  for(let i=0;i<16;i++){const angle=i*Math.PI/8,k=i%2?r*.51:r;g.lineTo(Math.cos(angle)*k,Math.sin(angle)*k)}
+  g.closePath();g.fillStyle=color;g.fill();g.restore()
+ }
+ function point(e){let r=c.getBoundingClientRect();return [(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]}
+ function draw(t){
+  frame=requestAnimationFrame(draw)
+  if(t-last<28)return;last=t
+  g.fillStyle='#171426';g.fillRect(0,0,W,H)
+  for(let i=0;i<130;i++){g.fillStyle='#ffffff30';g.fillRect(Math.sin(i*82)*W/2+W/2,Math.cos(i*29)*H/2+H/2,2,2)}
+  for(let a of stars){if(running){a.x+=Math.cos(t*.001+a.seed)*p.speed;a.y+=Math.sin(t*.0013+a.seed)*p.speed;if(a.x<25||a.x>W-25||a.y<25||a.y>H-25)Object.assign(a,spawn())}
+  blob(a.x,a.y,a.r,p.color,t*.00045+a.seed)
+  g.fillStyle='#1a1729';g.beginPath();g.arc(a.x-5,a.y-3,3,0,7);g.arc(a.x+5,a.y-3,3,0,7);g.fill()
+  }
+  if(running){let remaining=Math.max(0,p.seconds-Math.floor(Math.max(0,t-start)/1000));out.textContent=score+' pts · '+remaining+'s'
+  if(!remaining){running=false;show('You caught '+score+'!');button.textContent='Replay';button.disabled=false}}
+ }
+ if(p.kind==='catch'){
+ stars=Array.from({length:p.count},spawn);draw(0);show('Tap the stars before time runs out')
+ button.onclick=()=>{score=0;running=true;start=performance.now();button.disabled=true;button.textContent='Playing';show('Catch them!')}
+ c.onpointerdown=e=>{if(!running)return;const [x,y]=point(e),hit=stars.find(a=>Math.hypot(x-a.x,y-a.y)<a.r+14);if(hit){score++;Object.assign(hit,spawn())}}
+ }else if(p.kind==='paint'){
+ button.textContent='Clear';show('Draw to make a kaleidoscope');out.textContent=p.count+' mirrors'
+ function brush(x,y){
+ g.save();g.translate(460,232);for(let i=0;i<p.count;i++){
+ g.rotate(2*Math.PI/p.count);g.fillStyle=hue%15<8?p.color:'#ffffff';g.globalAlpha=.8;g.beginPath();g.arc(x,y,3+Math.sin(hue*.12)*2.7,0,7);g.fill()
+ }g.restore();hue++}
+ for(let i=0;i<200;i++)brush(Math.sin(i*.034)*190,Math.sin(i*.056)*125)
+ button.onclick=()=>g.clearRect(0,0,W,H)
+ c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);drag=true;c.onpointermove(e)}
+ c.onpointermove=e=>{if(drag){let [x,y]=point(e);brush(x-460,y-232)}};c.onpointerup=c.onpointercancel=()=>drag=false
+ }else{
+ let colors=[p.color,'#fd8968','#86d7fd','#c095ff']
+ function pads(lit=-1){for(let i=0;i<4;i++){g.fillStyle=colors[i];g.globalAlpha=lit===i?1:.42;g.beginPath();g.roundRect(32+218*i,34,196,395,30);g.fill();g.globalAlpha=1;g.fillStyle='white';g.font='42px system-ui';g.fillText(i+1,108+218*i,254)}}
+ pads();show('Watch the order. Repeat it.')
+ const delay=ms=>new Promise(ok=>setTimeout(ok,ms))
+ async function next(){
+  demo=true;index=0;show('Watch…');button.disabled=true;sequence.push(Math.floor(Math.random()*4));out.textContent='Round '+sequence.length
+  await delay(500);for(let n of sequence){pads(n);await delay(680/p.speed);pads();await delay(180)}
+  demo=false;show('Your turn')
+ }
+ button.onclick=()=>{sequence=[];next()}
+ c.onpointerdown=async e=>{if(!sequence.length||demo)return;let [x,y]=point(e),k=Math.floor((x-32)/218);if(k<0||k>3||y<34||y>429)return
+ demo=true;pads(k);await delay(155);pads()
+ if(sequence[index++]!==k){show('Try again · '+(sequence.length-1)+' completed');sequence=[];button.disabled=false;button.textContent='Replay';return}
+ if(index===sequence.length)next();else demo=false}
+ }
+}
+function quickToy(prompt,prior){
+ const t=prompt.toLowerCase(),type=/garden|flowers?|blooms?/.test(t)?'garden':/kaleido|mirror|doodle|paint|drawing toy/.test(t)?'paint':/memory game|simon says|repeat the pattern/.test(t)?'memory':/catch (the )?stars?|star catch|tap (the )?stars?/.test(t)?'catch':prior?.kind
+ if(!type)return
+ let p=prior?.kind===type?{...prior}:{kind:type,title:{garden:'Light Garden',paint:'Mirror Ink',memory:'Afterimage',catch:'Star Catch'}[type],speed:1.4,seconds:20,count:9,color:type==='garden'?'#65efda':'#deff78'}
+ const colors={red:'#ff6060',orange:'#ff974d',yellow:'#ffda55',pink:'#ff82bd',purple:'#b18bff',blue:'#62baff',green:'#63ffc8',lime:'#deff78',white:'#ffffff'}
+ for(let k of Object.keys(colors))if(t.includes(k))p.color=colors[k]
+ let m=t.match(/(\d+)\s*(seconds?|secs?|s)\b/);if(m)p.seconds=clamp(+m[1],5,180)
+ m=t.match(/(\d+)\s*(stars?|mirrors?|arms?|petals?)/);if(m)p.count=clamp(+m[1],2,32)
+ if(/faster|harder|double speed/.test(t))p.speed=Math.min(4,p.speed*1.55)
+ if(/slower|easier/.test(t))p.speed=Math.max(.45,p.speed*.62)
+ let title=prompt.match(/(?:call it|rename (?:it )?to)\s+["“]?([^"”.!,]{1,35})/i);if(title)p.title=title[1]
+ return p
+}
+function toyHtml(p){
+ if(p.kind==='garden')return gardenHtml(p)
+ return `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;background:#171426;color:#fff;font:clamp(11px,min(2.3vw,3.3vh),18px) system-ui;display:grid;place-items:center;min-height:100vh}main{width:min(100%,145vh)}header,footer{display:flex;align-items:center;justify-content:space-between;padding:min(1.6vw,2vh) 4%}b{font:bold italic min(4vw,5.7vh) Georgia;color:var(--ink)}canvas{touch-action:none;width:100%;display:block;cursor:crosshair}button{border:0;border-radius:40px;background:var(--ink);padding:min(1vw,1.4vh) 4%;font:inherit;cursor:pointer}small{font:inherit}</style><main><header><b></b><output></output></header><canvas></canvas><footer><small></small><button>Play</button></footer></main><script>(${arcade.toString()})(${JSON.stringify(p).replaceAll('<','\\u003c')})<\/script>`
+}
+function playtest(a){
+ const html=scene(a),title=esc(a.name)+' · v'+a.version
+ const doc=`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} / Playtest</title>
+ <style>body{margin:20px auto;width:min(94%,900px);font:16px system-ui;background:#f4f3ec;color:#252523}iframe{width:100%;height:min(63vh,600px);border:0;border-radius:16px;background:#151522}div{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:12px 0}textarea,button,select{font:inherit;border-radius:12px;padding:12px;border:1px solid #ccc}textarea{width:100%;box-sizing:border-box}button{background:#242526;color:white;cursor:pointer}small{color:#65665c}</style>
+ <div><b>${title}</b><small>TINKER / PLAYTEST COPY</small></div><iframe sandbox="allow-scripts" title="Experiment"></iframe><div><b>What should change?</b><select><option>I'd play again</option><option>I got stuck</option><option>I have an idea</option></select></div>
+ <textarea rows="3" maxlength=900 placeholder="What worked? What was confusing?"></textarea>
+ <div><small>Send the downloaded feedback file to the maker. Nothing is sent automatically.</small><button>Save feedback ↓</button></div>
+ <script>const q=s=>document.querySelector(s);q('iframe').srcdoc=${JSON.stringify(safeFrame(html)).replaceAll('<','\\u003c')};
+ q('button').onclick=()=>{const a=document.createElement('a');a.download='tinker-feedback.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({format:'tinker-feedback-1',id:${JSON.stringify(a.id)},v:${a.version},rating:q('select').value,text:q('textarea').value})],{type:'application/json'}));a.click()}<\/script>`
+ saveAs(doc,'playtest-v'+a.version+'.html')
+}
+function saveAs(doc,name){const l=document.createElement('a');l.download=name;l.href=URL.createObjectURL(new Blob([doc],{type:'text/html'}));l.click();setTimeout(()=>URL.revokeObjectURL(l.href),5000)}
+function feedback(d){
+ const a=board.items.find(v=>v.id===d.id&&v.version===d.v)
+ if(!a||typeof d.text!=='string'||typeof d.rating!=='string')throw Error('Open the original board and version first.')
+ selected.clear();if(pickable(a))selected.add(a.id)
+ select(a);if(!embedded)viewChat(true);const text=d.rating.slice(0,50)+' — '+d.text.slice(0,900)
+ message('Tester · '+a.name+' v'+a.version,text)
+ $('#ask').value='Revise this experiment based on this tester comment: '+text
+ if(embedded)notifyDock('draft',{text:$('#ask').value});$('#ask').dispatchEvent(new Event('input'));$('#ask').focus()
+}
+function invite(a){
+ panel('Invite testers','<b>'+esc(a.name)+' · v'+a.version+'</b><p>Agency limits private releases to members of the publishing namespace. A link alone grants no access. A team member may also download the bundle.</p><div id=private></div><hr><h3>Outside your team</h3><p>Download a playable HTML copy with a feedback form. Anyone with the file can read and forward its contents. It works separately from Agency.</p><button class="blue full" id=testfile>Download playtest copy ↓</button><button class=full id=feedback>Import returned feedback</button><p>Review tester comments in chat before sending them to Chief. Keep this board and version available.</p>')
+ if(a.release){
+ const text='Try '+a.name+' on Agency as a member of @'+a.release.handle+'. '+a.release.url+' (look for v'+a.release.version+'). What would make you try it again?'
+ $('#private').innerHTML='<textarea readonly style="width:100%;padding:10px" rows=4></textarea><button class="ink full">Copy invitation</button>'
+ $('#private textarea').value=text;$('#private button').onclick=async()=>{try{await navigator.clipboard.writeText(text);$('#private button').textContent='Copied'}catch{$('#private textarea').select()}}
+ }else $('#private').innerHTML='<button class="ink full">Review private release</button>'
+ if(!a.release)$('#private button').onclick=()=>review(a)
+ $('#testfile').onclick=()=>playtest(a)
+ $('#feedback').onclick=()=>{D.close();$('#file').click()}
+}
+function releaseRow(a){
+ const box=document.createElement('div');box.className='releaseRow';box.dataset.owner=a.id;const addButton=(text,fn)=>{let b=document.createElement('button');b.textContent=text;b.onclick=fn;box.append(b)}
+ addButton('Revise v'+a.version,()=>{
+   if(building||!card(a))return toast('Choose an available draft after the build finishes')
+   select(a);selected.clear();selected.add(a.id);refreshPick();chatPreview(a)
+   box.scrollIntoView({block:'center'});$('#ask').focus()
+ })
+ addButton('Open v'+a.version,()=>{if(!card(a))return toast('This draft is no longer on this canvas');viewChat(false);select(a);selected.clear();if(pickable(a))selected.add(a.id);refreshPick();center(a)})
+ addButton(a.release?'Agency ↗':'Release privately',()=>a.release?window.open(a.release.url,'_blank','noopener'):review(a))
+ addButton('Invite testers',()=>invite(a));return box
+}
+function safeFrame(src){return '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src blob: data:; font-src data:; base-uri \'none\'; form-action \'none\'">'+src}
+const selected=new Set(),historyLog=[],isLocal=false,offline=location.protocol==='file:'
+let chat=false,controller=null,building=false
+const pickable=a=>['radio','orbit','beat'].includes(a.kind)||a.kind==='html'
+function parts(){return board.items.filter(a=>selected.has(a.id)&&pickable(a))}
+function refreshPick(){
+ const chosen=parts()
+ if(embedded&&$('#compare')){
+   const a=chosen[0]
+   $('#compare').hidden=building||chosen.length!==1||a.inputs?.length!==1||!board.items.some(v=>v.id===a.inputs[0])
+   window.reveal?.()
+ }
+ notifyDock('selection',{selection:selectionName()})
+ for(let a of board.items){
+ const button=card(a)?.querySelector('.pick')
+ if(!button)continue
+ const checked=selected.has(a.id)
+ button.setAttribute('aria-pressed',checked);button.textContent=checked?'✓':'+'
+ card(a).classList.toggle('chosen',checked)
+ }
+ const chips=$('#chips');chips.replaceChildren()
+ for(const a of chosen){
+ let b=document.createElement('button');b.type='button';b.textContent=a.name+' ×';b.onclick=()=>togglePick(a);chips.append(b)
+ }
+ $('#fresh').hidden=!chosen.length||building;$('#suggest').hidden=chosen.length>0||building
+ $('#quick').hidden=!chosen.length||building||!ready(chosen)
+ $('#ask').placeholder=$('#intent').value==='talk'?'Talk to Chief…':chosen.length?'What should change in the next version?':'Describe something fun to build…'
+ $('#go').textContent=building?'Stop':$('#intent').value==='talk'?'Send ↑':'Build ↑'
+ $('#ask').disabled=building;$('#ask').style.height='';$('#ask').style.height=Math.min(86,Math.max(40,$('#ask').scrollHeight))+'px'
+ $('#source').textContent=offline?'Offline recipe':isLocal?'Local Chief':'Dock Chief'
+}
+function ready(s){return s.some(a=>a.atlas)||(s.some(a=>a.kind==='orbit')&&s.some(a=>a.kind==='radio'))}
+function togglePick(a){
+ if(building)return
+ if(selected.has(a.id))selected.delete(a.id)
+ else{for(const other of parts())if(other.kind===a.kind||other.kind==='html'||a.kind==='html')selected.delete(other.id);selected.add(a.id)}
+ refreshPick()
+}
+function pair(){
+ const s=['orbit','radio'].map(kind=>board.items.find(a=>a.kind===kind))
+ selected.clear()
+ for(let i=0;i<2;i++){let a=s[i];if(!a){create(['orbit','radio'][i]);a=active}selected.add(a.id)}
+ refreshPick();fit();suggest()
+}
+function suggest(){
+ $('#ask').value=parts().some(a=>a.atlas)?'Give it a slower sunset mix at 82 BPM, starting in Lisbon.':'Combine these into a radio. Spin the globe to hear each city. Start in Tokyo, then Miami and Lisbon.'
+ $('#ask').focus();$('#ask').dispatchEvent(new Event('input'))
+}
+function chatPreview(a){
+ document.querySelectorAll('.inlineTest').forEach(n=>n.remove())
+ if(!chat||!a)return
+ const row=Array.from(document.querySelectorAll('#history .releaseRow')).reverse().find(n=>n.dataset.owner===a.id)
+ if(!row)return
+ const f=document.createElement('iframe');f.className='inlineTest';frame(f,a);row.before(f)
+}
+function viewChat(open){chat=open;chatPreview(parts().length===1?parts()[0]:null);document.body.classList.toggle('chatting',open);$('#chatTab').setAttribute('aria-pressed',open);$('#boardTab').setAttribute('aria-pressed',!open);refreshPick();$('#history').scrollTop=$('#history').scrollHeight;if(open)$('#ask').focus();$('#ask').dispatchEvent(new Event('input'))}
+function message(author,text){
+ const p=document.createElement('div');p.className=author==='You'?'human':'reply'
+ const by=document.createElement('small');by.textContent=author;p.append(by)
+ const t=document.createElement('div');t.textContent=text;p.append(t);$('#history').append(p);$('#history').scrollTop=$('#history').scrollHeight;return t
+}
+function statusLine(text){if(text)notifyDock('progress',{text});$('#phase').textContent=text;$('#phase').hidden=!text}
+function showResult(a){
+ keep();board.items.push(a);paint(a);select(a);save()
+ selected.clear();selected.add(a.id);refreshPick()
+ if(embedded){center(a);if(!matchMedia('(prefers-reduced-motion: reduce)').matches)card(a).animate([{opacity:0,translate:'0 12px'},{opacity:1,translate:'0 0'}],{duration:480});return}
+ center(a);let maxH=innerHeight-(innerWidth<850?285:245)
+ const k=Math.max(.2,Math.min((innerWidth-64)/a.w,maxH/(a.w*.658+36),1.39))
+ z=k;x=innerWidth/2-(a.left+a.w/2)*z;y=78-a.top*z+(maxH-(a.w*.658+36)*k)/2;update()
+ card(a).animate([{opacity:0,translate:'0 24px'},{opacity:1,translate:'0 0'}],{duration:420})
+}
+function newIdea(){
+ if(building)return
+ selected.clear();select(null);chatPreview(null);refreshPick();if(chat)$('#history').scrollTop=0;$('#ask').value='';$('#ask').focus();statusLine('')
+}
+function versioned(s,details){
+ const parent=s.length===1?s[0]:null
+ const id=uid(),family=parent?.family||parent?.id||id
+ const version=1+Math.max(0,...board.items.filter(v=>(v.family||v.id)===family).map(v=>v.version))
+ return {...item('html',Math.max(0,...board.items.map(v=>v.left+v.w))+95,80),id,family,version,w:690,inputs:s.map(v=>v.id),slug:parent?.release?.slug||parent?.slug||'dock-app-'+family.slice(0,8),...details}
+}
+function requiredButtons(prompt){
+ const list=prompt.match(/always (?:show|display) (?:these )?(?:\w+ )?buttons?:\s*([^.!?\n]+)/i)?.[1]
+ return list?Array.from(list.matchAll(/["“]([^"”]{1,50})["”]/g),m=>m[1].toLowerCase()):[]
+}
+function checkHTML(a,signal,prompt=''){
+ return new Promise((resolve,reject)=>{
+ const f=document.createElement('iframe'),tag=uid()
+ f.style.cssText='position:fixed;left:-2000px;width:670px;height:440px;visibility:hidden'
+ const stop=err=>{clearTimeout(timer);window.removeEventListener('message',receive);f.remove();if(err)reject(new Error(err));else resolve()}
+ const receive=e=>{if(e.source===f.contentWindow&&e.data?.tag===tag)stop(e.data.issue)}
+ const timer=setTimeout(()=>stop('Preview timed out. The original is unchanged.'),11000)
+ window.addEventListener('message',receive)
+ signal.addEventListener('abort',()=>stop('Stopped'),{once:true})
+ const labels=JSON.stringify(requiredButtons(prompt)).replaceAll('<','\\u003c')
+ const probe=`<script>(()=>{
+ let issue=""
+ addEventListener("error",e=>issue=e.message||"Script error")
+ addEventListener("unhandledrejection",()=>issue="Unhandled promise rejection")
+ addEventListener("load",()=>setTimeout(()=>{
+ const target=document.querySelector("button[data-smoke]")
+ // Ignore invisible state changes, including text under transparent parents.
+ function visible(el){
+   const box=el.getBoundingClientRect()
+   if(!box.width||!box.height||box.bottom<=0||box.top>=innerHeight||box.right<=0||box.left>=innerWidth)return false
+   for(let n=el;n;n=n.parentElement){
+     const css=getComputedStyle(n)
+     if(css.display==='none'||css.visibility==='hidden'||Number(css.opacity)===0)return false
+   }
+   return true
+ }
+ function snapshot(){
+   return JSON.stringify(Array.from(document.body.querySelectorAll('*')).filter(visible).map(el=>{
+     const css=getComputedStyle(el)
+     const text=Array.from(el.childNodes).filter(n=>n.nodeType===3).map(n=>n.textContent).join('')
+     return [text,el.value,css.background,css.color,css.transform,el.getAttribute('d'),el.getAttribute('src')]
+   }))
+ }
+ if(target&&!visible(target))issue="Make the primary button visible"
+ const required=${labels}
+ function checkButtons(){
+   for(const label of required){
+     const found=Array.from(document.querySelectorAll("button")).some(el=>visible(el)&&el.innerText.trim().toLowerCase()===label)
+     if(!found)issue="Always show the button "+label+" including at startup and after a click"
+   }
+ }
+ checkButtons()
+ const before=target?snapshot():null
+ if(target&&!issue)target.click()
+ setTimeout(()=>{
+ if(!document.body?.innerText.trim()&&!document.querySelector("canvas,svg,input,button"))issue="Empty preview"
+ else if(target&&before===snapshot()&&!issue)issue="Primary button produced no visible feedback. Show the updated value on screen."
+ checkButtons()
+ parent.postMessage({tag:"${tag}",issue},"*")
+ },260)
+ },120))
+})()<\/script>`
+ frame(f,{kind:'html',name:'Check',html:probe+a.html})
+ document.body.append(f)
+ })
+}
+async function submitChief(e){
+ e.preventDefault()
+ if(building){controller.abort();return}
+ const prompt=$('#ask').value.trim(),s=structuredClone(parts())
+ if(!prompt)return
+ if(!embedded||!queuedBuilds)return notifyDock('failed',{text:'Build queue unavailable.'})
+ if($('#intent').value==='talk')return notifyDock('failed',{text:'Switch to Chat for questions, or describe a change to build.'})
+ building=true;controller=new AbortController()
+ try{
+   const job=await queueBuild(prompt,s)
+   const experiment=job.runId
+   const finish=text=>notifyDock('done',{experiment,text})
+   for(let i=0;i<60;i++){
+     statusLine('Chief → '+job.agentKey+' · '+(i?'Building':'Queued')+' · '+experiment.slice(0,8))
+     await new Promise(resolve=>setTimeout(resolve,5000))
+     if(controller.signal.aborted)break
+     const result=await runRequest('list').catch(()=>null)
+     const run=result?.runs.find(r=>r.id===experiment)
+     if(!run)continue
+     if(run.status==='succeeded'){
+       try{
+         const draft=await openRun(experiment)
+         return finish(draft.name+' is ready. Try it on the canvas or select it to make another revision.')
+       }catch{return finish('Build saved. Reopen it from Canvas → Recent experiments to check the preview.')}
+     }
+     if(['failed','cancelled','canceled','blocked'].includes(run.status))
+       return notifyDock('done',{text:'Build '+run.status+' · '+experiment.slice(0,8)+'. Check the run before retrying.'})
+   }
+   finish('Run '+experiment.slice(0,8)+' was submitted. Check Canvas → Recent experiments for the result.')
+ }catch(err){notifyDock('failed',{text:err.message})}
+ finally{building=false;refreshPick();statusLine('')}
+}
+function setupChief(){
+ $('#chatTab').onclick=()=>viewChat(true);$('#boardTab').onclick=()=>viewChat(false)
+ $('#suggest').onclick=()=>viewChat(true);$('#quick').onclick=suggest;$('#chatDemo').onclick=()=>{newIdea();$('#intent').value='auto';pair();viewChat(false)};$('#composer').onsubmit=submitChief
+ $('#ask').oninput=()=>{const t=$('#ask');t.style.height='';t.style.height=Math.min(86,Math.max(40,t.scrollHeight))+'px'};$('#ask').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#composer').requestSubmit()}}
+ $('#intent').onchange=refreshPick
+ $('#fresh').onclick=newIdea
+ $('#invite').onclick=()=>{const a=parts().length===1?parts()[0]:active;if(a&&a.kind!=='note')invite(a);else choices('Invite testers',board.items.filter(a=>a.kind!=='note').map(a=>[a.name,'v'+a.version,catalog[a.kind][1],a]),invite)}
+ document.querySelectorAll('[data-idea]').forEach(b=>b.onclick=()=>{newIdea();$('#intent').value='auto';$('#ask').value=b.dataset.idea;refreshPick();$('#ask').focus()})
+ for(const a of board.items.filter(v=>v.brief||v.release))message('Saved draft',a.name+' · v'+a.version+' · '+(a.brief||'')).append(releaseRow(a))
+
+ refreshPick()
+}
+function draftPreview(s,prompt){
+ const atlas=assemble({title:'World Radio',cities:['Tokyo','Miami','Lisbon','Lagos','Sydney'],bpm:s.find(a=>a.kind==='radio')?.bpm},s,prompt)
+ const article=document.createElement('article');article.id='liveDraft'
+ article.innerHTML='<div class=cap><b>Playable draft</b><small>Local · Chief is composing</small><button id=keepDraft>Keep this mix</button></div><iframe></iframe>'
+ document.body.append(article)
+ const a={...item('html',Math.max(0,...board.items.map(v=>v.left+v.w))+120,100),version:(s.find(v=>v.atlas)?.version||0)+1,name:atlas.title,atlas,html:renderAtlas(atlas),w:690,inputs:s.map(v=>v.id)}
+ frame(article.querySelector('iframe'),a)
+ $('#keepDraft').onclick=()=>{controller.abort();showResult(a);article.remove();toast('Kept the local draft')}
+ return article
+}
+const $=s=>document.querySelector(s),D=$('dialog'),stage=$('#stage'),world=$('#world'),menu=$('.menu')
+const paths={down:'m6 9 6 6 6-6',undo:'M4 10h11a6 6 0 0 1 0 12h-3M9 5l-5 5 5 5',pointer:'M5 3l15 10-7 1-4 7z',hand:'M7 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8c0 8-9 8-12 4l-4-6c-1-3 1-4 4-1z',pen:'M4 16 17 3q3-2 4 3L8 20l-5 1zM15 5l4 4M4 16l4 4',note:'M4 4h16v10l-6 6H4zM14 20v-6h6M8 9h8',upload:'M12 16V3m-6 6 6-6 6 6M4 15v6h16v-6',plus:'M4 12h16M12 4v16',fit:'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',star:'M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21l8-18',grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',help:'M9 9a3 3 0 1 1 4 3q-1 1-1 2m0 3h.1M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',open:'M5 10V5h5m4 0h5v5M5 14v5h5m9-5v5h-5',more:'M4 12h1m6 0h1m6 0h1',x:'M5 5l14 14M19 5 5 19',copy:'M9 8h12v13H9zM5 16H3V3h12v2',sound:'M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4',globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'}
+const icon=(name,size=19)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(name==='more'?3.6:1.8)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>'
+document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=icon(e.dataset.i))
+const esc=t=>String(t).replace(/[<>&"]/g,v=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[v])),uid=()=>crypto.randomUUID(),clamp=(n,l,r)=>Math.min(r,Math.max(l,n))
+const catalog={radio:['Postcard Radio','sound',380,.722],orbit:['Pocket Planet','globe',346,.85],beat:['Beat Machine','grid',348,.69],table:['Partnership pipeline','grid',650,.64],html:['HTML artifact','open',560,.68],note:['Thought','note',250,.62]}
+const example={"title":"Partnership pipeline","columns":[{"label":"Company","type":"text"},{"label":"Stage","type":"category"},{"label":"Region","type":"category"},{"label":"Value","type":"usd"},{"label":"Last contact","type":"date","followUpDays":14}],"asOf":"2026-12-22","rows":[["Alder Studio","Proposal","Americas",185000,"2026-12-01"],["Canopy Works","Discovery","Europe",65000,"2026-12-21"],["Daybreak Labs","Pilot","Asia",96000,"2026-12-15"],["Juniper Radio","Pilot","Europe",42000,"2026-12-02"],["Orchid Games","Discovery","Asia",78000,"2026-12-10"],["Tidal Films","Proposal","Americas",112000,"2026-12-18"]]}
+let timer,mode='pointer',active=null,undo=[],drag=null,z=1,x=0,y=0,storage=true
+const token=location.hash.slice(1),session=token.startsWith('snapshot'),key='tinker-04/'+(session?token:location.search)
+function toast(t){$('#hint').textContent=t;$('#hint').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#hint').hidden=true,3200)}
+function item(kind,left,top,angle=0){let [name,,w]=catalog[kind];return {id:uid(),kind,name,left,top,angle,w,version:1,theme:0,bpm:112,seed:6,pattern:'01000100001000101010101010001010',text:'',...(kind==='table'?{spec:structuredClone(example)}:{})}}
+function initial(){return {items:[item('radio',50,113,-5),item('orbit',860,73,5),item('beat',462,334,-2),{...item('note',487,64,4),text:'What if you could hear a place before you go?',w:256}],lines:['M470 122 Q402 58 335 110 M347 86 L333 111 361 109','M749 205 Q783 246 820 179 M801 191 L821 178 819 200','M829 507 Q847 442 873 493 Q910 546 869 540 Q825 528 867 499 Q916 465 970 518','M1020 464 l5 22 19 -12 -14 19 21 5 -23 1 7 21 -15 -17 -13 18 5 -21 -20 -4 20 -5 -6 -23z']}}
+let board=embedded?{items:[],lines:[]}:initial()
+if(session)board={items:[],lines:[]}
+else try{board=JSON.parse(localStorage.getItem(key))||board}catch{storage=false}
+function save(){
+ window.reveal?.()
+ if(!session)try{localStorage.setItem(key,JSON.stringify(board));storage=true}catch{storage=false}
+ $('#status').textContent=(session?'Session only':storage?'Saved locally':'Unsaved')+'  ·  '+board.items.filter(a=>a.kind!=='note').length+' experiments'
+ $('#undo').disabled=!undo.length;refreshPick()
+}
+function keep(){undo.push(JSON.stringify(board));if(undo.length>25)undo.shift()}
+function revert(){if(!undo.length)return;board=JSON.parse(undo.pop());active=null;render();fit()}
+function frame(f,a){f.setAttribute('sandbox','allow-scripts');f.title=a.name
+ f.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src blob: data:; font-src data:; base-uri \'none\'; form-action \'none\'">'+scene(a)}
+function card(a){return document.getElementById(a.id)}
+function position(a){
+ let node=card(a)
+ Object.assign(node.style,{left:a.left+'px',top:a.top+'px',width:a.w+'px',transform:'rotate('+a.angle+'deg)'})
+ if(a.kind!=='note'){
+ let f=node.querySelector('iframe'),h=a.kind==='beat'?a.w*.675:a.w*catalog[a.kind][3]
+ node.querySelector('.surface').style.height=h+'px'
+ const factor=a.kind==='table'?Math.min(1,a.w/670):1
+ f.style.width=a.w/factor+'px';f.style.height=h/factor+'px';f.style.transform='scale('+factor+')'
+ }}
+function select(a){
+ active=a;document.querySelectorAll('.card').forEach(e=>e.classList.toggle('on',e.id===a?.id))
+ if(a){card(a).style.zIndex=++order}
+}
+let order=5
+function paint(a){
+ let n=document.createElement('article');n.className='card'+(a.kind==='note'?' note':'');n.id=a.id
+ let note=a.kind==='note'
+ n.innerHTML='<div class=cap>'+(note?'<div class=grip></div>':'<div class=group>'+icon(catalog[a.kind][1],16)+'<b>'+esc(a.name)+'</b><small>v'+a.version+'</small></div><button title="Focus" aria-label="Focus">'+icon('open',16)+'</button>')+'<button title="Options" aria-label="Options">'+icon('more',17)+'</button></div>'+(note?'<textarea aria-label="Note" placeholder="Write an idea…" maxlength=900></textarea>':'<div class=surface><iframe></iframe></div>')+'<div class=resize></div>'
+ world.append(n);position(a)
+ if(pickable(a)){
+ let btn=document.createElement('button');btn.className='pick';btn.ariaLabel='Select '+a.name;btn.title='Include in next experiment';btn.onclick=()=>togglePick(a);n.querySelector('.cap .group').prepend(btn)
+ }
+ if(note){let t=n.querySelector('textarea');t.value=a.text;const grow=()=>{t.style.height='auto';t.style.height=t.scrollHeight+'px'};grow();t.onfocus=()=>{keep();select(a)};t.oninput=()=>{grow();a.text=t.value;save()}}
+ else{frame(n.querySelector('iframe'),a);n.querySelector('[title=Focus]').onclick=()=>focusCard(a)}
+ n.querySelector('.cap button:last-child').onclick=e=>options(a,e)
+ n.oncontextmenu=e=>{if(!e.target.closest('textarea')){e.preventDefault();options(a,e)}}
+ n.ondblclick=e=>{if(!note&&!e.target.closest('button'))focusCard(a)}
+}
+function ink(){const s=$('#ink');s.replaceChildren();for(let d of board.lines){const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',d);s.append(path)}}
+function render(){world.querySelectorAll('article').forEach(n=>n.remove());board.items.forEach(paint);ink();save()}
+function update(){
+ world.style.transform='translate('+x+'px,'+y+'px) scale('+z+')'
+ stage.style.backgroundPosition=x+'px '+y+'px';stage.style.backgroundSize=(z*25)+'px '+(z*25)+'px';$('#scale').textContent=Math.round(z*100)+'%'
+}
+function fit(){glide();
+ if(!board.items.length&&!board.lines.some(d=>d.includes(' L')&&!/[lQ]/.test(d))){x=y=0;z=1;update();return}
+ let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity
+ board.items.forEach(a=>{l=Math.min(l,a.left);t=Math.min(t,a.top);r=Math.max(r,a.left+a.w);b=Math.max(b,a.top+card(a).offsetHeight)})
+ for(const d of board.lines){let nums=d.match(/-?\d+(?:\.\d+)?/g)?.map(Number)||[];if(d.includes('Q')||d.includes('l'))continue;for(let j=0;j<nums.length-1;j+=2){l=Math.min(l,nums[j]);t=Math.min(t,nums[j+1]);r=Math.max(r,nums[j]);b=Math.max(b,nums[j+1])}}
+ z=clamp(Math.min(1.42,(innerWidth-85)/(r-l+60),(innerHeight-(embedded?95:239))/(b-t+60)),.12,2)
+ x=(innerWidth-(l+r)*z)/2;y=(innerHeight-(t+b)*z)/2-34;update()
+}
+function zoom(k,u=innerWidth/2,v=innerHeight/2){let a=clamp(k,.12,2.8);x=u-(u-x)*a/z;y=v-(v-y)*a/z;z=a;update()}
+let flight
+function glide(){
+ if(!embedded)return
+ clearTimeout(flight);world.classList.add('gliding')
+ flight=setTimeout(()=>world.classList.remove('gliding'),570)
+}
+function center(a){glide();z=Math.min(1.35,(innerWidth-50)/a.w,(innerHeight-(embedded?124:200))/card(a).offsetHeight);x=innerWidth/2-(a.left+a.w/2)*z;y=innerHeight/2-(a.top+card(a).offsetHeight/2)*z;select(a);update()}
+function add(a,near){keep();board.items.push(a);paint(a);select(a);save();use('pointer');if(near)fit();else center(a);if(a.kind==='note')card(a).querySelector('textarea').focus()}
+function create(kind,data={}){
+ if(kind==='note'){
+ const n=item('note',(innerWidth/2-x)/z-120,(innerHeight/2-y)/z-90,-3);keep();board.items.push(n);paint(n);select(n);save();use('pointer');card(n).querySelector('textarea').focus();return
+ }
+ const p=item(kind,0,0);p.left=Math.max(0,...board.items.map(a=>a.left+a.w))+65;p.top=100
+ add({...p,...data},false);if(kind!=='note')toast('Drag the title to move · F fits everything')
+}
+function fork(a,vary=false){let copy={...structuredClone(a),id:uid(),left:a.left+a.w+38,top:a.top+10,angle:0,version:a.version+1}
+ delete copy.release;delete copy.brief;delete copy.slug;delete copy.family;if(vary){copy.theme=(copy.theme+1)%4;copy.seed++;if(a.kind==='beat'){copy.bpm=Math.min(170,a.bpm+8);copy.pattern=a.pattern.slice(1)+a.pattern[0]}}
+ add(copy,true)}
+function remove(a){keep();board.items.splice(board.items.indexOf(a),1);card(a).remove();select(null);save()}
+function arrange(){keep();let px=0,py=0,h=0;board.lines=[];for(const a of board.items){if(px+a.w>1180){px=0;py+=h+52;h=0}a.left=px;a.top=py;a.angle=0;position(a);px+=a.w+36;h=Math.max(h,card(a).offsetHeight)}fit();save()}
+function use(m){mode=m;$('#sketch').hidden=m!=='pen';for(let v of ['pointer','pen','hand'])$('#'+v).classList.toggle('active',m===v);stage.classList.toggle('drawing',m==='pen');stage.classList.toggle('hand',m==='hand')}
+stage.onpointerdown=e=>{
+ if(e.target.closest('button,textarea')||drag)return
+ let a=board.items.find(a=>a.id===e.target.closest('article')?.id)
+ if(mode!=='pointer'||e.button===1)a=null; if(a&&e.shiftKey&&pickable(a)){togglePick(a);return}
+ select(a);let p={x:e.clientX,y:e.clientY,id:e.pointerId,a,resize:e.target.matches('.resize'),px:x,py:y}
+ if(mode==='pen'){keep();p.draw=true;board.lines.push('M'+Math.round((p.x-x)/z)+' '+Math.round((p.y-y)/z))}
+ if(a)Object.assign(p,{l:a.left,t:a.top,w:a.w})
+ drag=p;stage.setPointerCapture(e.pointerId);document.body.classList.add('dragging')
+}
+stage.onpointermove=e=>{
+ let p=drag;if(!p||e.pointerId!==p.id)return
+ let dx=e.clientX-p.x,dy=e.clientY-p.y
+ if(p.draw){board.lines[board.lines.length-1]+=' L'+Math.round((e.clientX-x)/z)+' '+Math.round((e.clientY-y)/z);ink()}
+ else if(p.a){if(!p.moved){keep();p.moved=true}
+ if(p.resize)p.a.w=clamp(p.w+dx/z,205,1100)
+ else{p.a.left=p.l+dx/z;p.a.top=p.t+dy/z}
+ position(p.a)}
+ else{x=p.px+dx;y=p.py+dy;update()}
+}
+stage.onlostpointercapture=stage.onpointercancel=stage.onpointerup=e=>{if(drag?.id!==e.pointerId)return;drag=null;document.body.classList.remove('dragging');save()}
+stage.addEventListener('wheel',e=>{e.preventDefault();if(e.ctrlKey||e.metaKey)zoom(z*Math.exp(-e.deltaY*.009),e.clientX,e.clientY);else{x-=e.deltaX;y-=e.deltaY;update()}},{passive:false})
+function download(a){let link=document.createElement('a');link.download=a.name.replace(/[^a-z0-9-]/gi,'-')+'-v'+a.version+'.html';link.href=URL.createObjectURL(new Blob([scene(a)],{type:'text/html'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)}
+function panel(title,content,large=false){
+ if(D.open)D.close();D.className=large?'fullview':'';D.innerHTML='<div class=line><h2>'+esc(title)+'</h2><button aria-label="Close">'+icon('x')+'</button></div>'+content
+ D.querySelector('button').onclick=()=>D.close();D.showModal()
+}
+let focused=null
+function restore(){if(focused){let a=focused;focused=null;let f=card(a)?.querySelector('iframe');if(f)frame(f,a)}}
+D.onclose=()=>{if(!D.open){restore();D.replaceChildren()}}
+function focusCard(a){select(a);focused=a;card(a).querySelector('iframe').srcdoc=''
+ panel(a.name+'  /  v'+a.version,'<iframe></iframe><div class=group style="margin-top:14px"><button id=duplicate>Fork</button><button id=down>Save HTML</button><button class=blue id=try style="margin-left:auto">Try in Agency ↗</button></div>',true)
+ frame($('dialog iframe'),a);$('#down').onclick=()=>download(a);$('#duplicate').onclick=()=>{D.close();restore();fork(a)};$('#try').onclick=()=>{restore();review(a)}
+}
+function pop(e,options){menu.replaceChildren();for(const [name,fn] of options){let b=document.createElement('button');b.textContent=name;b.onclick=()=>{menu.hidden=true;fn()};menu.append(b)}
+ menu.hidden=false;menu.style.left=clamp(e.clientX,8,innerWidth-menu.offsetWidth-9)+'px';menu.style.top=clamp(e.clientY,8,innerHeight-menu.offsetHeight-8)+'px'}
+document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.hidden=true},true)
+function options(a,e){select(a);const note=a.kind==='note'
+ pop(e,[...(!note?[['Open full size',()=>focusCard(a)],['Edit HTML copy',()=>editor(a)],['Try in Agency ↗',()=>review(a)],['Invite testers',()=>invite(a)],['Download HTML',()=>download(a)],['Rename',()=>{panel('Experiment name','<form><input maxlength=50 required><button class="full blue">Save</button></form>');let field=$('dialog input');field.value=a.name;field.select();$('dialog form').onsubmit=e=>{e.preventDefault();keep();a.name=field.value.trim()||a.name;card(a).querySelector('b').textContent=a.name;D.close();save()}}]]:[]),['Duplicate',()=>fork(a)],...(['radio','orbit','beat'].includes(a.kind)?[['Remix variation',()=>fork(a,true)]]:[]),['Straighten',()=>{keep();a.angle=0;position(a);save()}],['Remove',()=>remove(a)]])}
+function choices(title,list,fn){
+ panel(title,'<div class=chooser></div>')
+ for(const [name,info,k,val] of list){const b=document.createElement('button');b.className='row';b.innerHTML='<div class=symbol>'+icon(k,23)+'</div><div><b>'+esc(name)+'</b><small>'+esc(info)+'</small></div>';b.onclick=()=>{D.close();fn(val)};$('.chooser').append(b)}
+}
+const queuedBuilds=0
+async function runRequest(action,options={}){
+ const res=await fetch('/tinker/runs',{method:'POST',
+  headers:{'Content-Type':'application/json','x-tinker':'1'},
+  body:JSON.stringify({action,conversationId:new URLSearchParams(location.search).get('thread'),...options})})
+ if(!res.ok)throw Error('Run unavailable. Check your workspace and recent runs.')
+ return res.json()
+}
+async function openRun(runId){
+      const revision=await runRequest('open',{runId:runId})
+      const existing=board.items.find(a=>a.runId===runId&&a.html===revision.html)
+      if(existing){selected.clear();selected.add(existing.id);refreshPick();center(existing);return existing}
+      const parent=board.items.find(a=>a.runId===revision.parentRunId)
+      const name=revision.html.match(/<title>([^<]+)<\/title>/i)?.[1]?.slice(0,50)||'Experiment'
+      const draft=versioned(parent?[parent]:[],{...revision,name,brief:'Dock run '+runId})
+      await checkHTML(draft,new AbortController().signal)
+      showResult(draft);return draft
+}
+async function recentRuns(){
+ try{
+  const {runs}=await runRequest('list')
+  if(!runs.length)return toast('No queued experiments yet')
+  choices('Recent experiments',runs.map(r=>[r.agent_key+' · '+r.status+' · '+r.id.slice(0,8),
+    new Date(r.created_at).toLocaleString()+' · '+r.spent_cents+'¢ of '+r.budget_cents+'¢','open',r]),async r=>{
+    if(r.status!=='succeeded')return toast('This run is '+r.status+'. Reopen Recent experiments to refresh.')
+    try{
+      await openRun(r.id)
+    }catch(err){toast(err.message)}
+  })
+ }catch(err){toast(err.message)}
+}
+function appendRuns(){
+ if(!embedded||!queuedBuilds)return
+ const b=document.createElement('button')
+ b.className='full';b.textContent='Recent experiments';b.onclick=recentRuns;D.append(b)
+}
+async function queueBuild(prompt,parts){
+ const parent=parts[0]?.runId
+ if(parts.length>1||parts.length&&!parent)throw Error('Start a separate experiment or select a queued revision.')
+ if(parent&&(await runRequest('open',{runId:parent})).html!==parts[0].html)throw Error('This copy differs from the queued revision. Reopen the original before revising.')
+ const input={prompt,budgetCents:queuedBuilds,...(parent?{parentRunId:parent}:{})}
+ if(!confirm('Queue this experiment with a budget of '+queuedBuilds+' cents? You can close Dock after submission.'))throw Error('No run submitted.')
+ return runRequest('build',{input})
+}
+
+function pick(agency=false){
+ let items=board.items.filter(a=>!agency||a.kind!=='note')
+ if(!items.length){newTest();appendRuns();return}
+ choices(agency?'Try a copy in Agency':'On this canvas',items.map(a=>[a.kind==='note'?a.text.slice(0,32)||'Untitled':a.name,catalog[a.kind][0]+' · v'+a.version,catalog[a.kind][1],a]),a=>{if(agency)return review(a);if(embedded&&pickable(a)){selected.clear();selected.add(a.id);refreshPick()}center(a)})
+ if(!agency){appendRuns();let empty=document.createElement('button');empty.textContent='Clear canvas';empty.className='full';empty.onclick=()=>{if(confirm('Clear this canvas? Undo restores it until reload.')){keep();board={items:[],lines:[]};active=null;render();fit();D.close()}};D.append(empty);let b=document.createElement('button');b.textContent='Restore starter canvas';b.className='full';b.onclick=()=>{keep();board=initial();active=null;render();fit();D.close();toast('Undo to restore your previous canvas')};D.append(b)}
+}
+function newTest(){choices('Start an experiment',[
+ ['HTML playground','Write or paste code with a live preview','open','editor'],['Ink melody','Draw a line to make music','pen','sketch'],['Postcard Radio','Play a looping synth landscape','sound','radio'],['Pocket Planet','Spin a little world','globe','orbit'],['Beat Machine','Write an eight-step loop','grid','beat'],['Venture App','Try the sample partnership table','grid','table'],['Import from a file','Self-contained HTML or a Dock table JSON','upload','file']],v=>v==='editor'?editor():v==='sketch'?(use('pen'),toast('Draw a line, then choose Play drawing')):v==='file'?$('#file').click():create(v))}
+async function review(a){
+ if(!a.runId)return toast('Select a saved build from Canvas → Recent experiments.')
+ panel('Private Agency release','<b>'+esc(a.name)+'</b><p>Only this saved HTML snapshot goes to Agency. Review the source for private information before publishing.</p><details><summary>Review HTML</summary><pre style="max-height:220px;overflow:auto"></pre></details><p role=status></p><a hidden target=_blank rel=noreferrer></a><button class="ink full" disabled>Publish privately</button>')
+ const button=D.querySelector('.ink'),status=D.querySelector('[role=status]'),link=D.querySelector('a')
+ D.querySelector('pre').textContent=a.html
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(a.html))),v=>v.toString(16).padStart(2,'0')).join('')
+ async function submit(action){
+   status.textContent=action==='review'?'Checking saved revision…':'Publishing privately…'
+   button.disabled=true
+   try{
+     const response=await fetch('/tinker/agency',{method:'POST',headers:{'Content-Type':'application/json','x-tinker':'1'},
+       body:JSON.stringify({action,hash,runId:a.runId,confirm:action==='publish'?'private':undefined})})
+     const data=await response.json()
+     if(!response.ok)throw Error(data.error||'Publisher unavailable.')
+     if(data.url){
+       const [handle,slug]=new URL(data.url).pathname.slice(2).split('/')
+       a.release={url:data.url,handle,slug,version:'0.1.1'};save()
+       status.textContent='Published privately to @'+handle
+       link.hidden=false;link.href=data.url;link.textContent='Open in Agency ↗'
+       button.hidden=true;return
+     }
+     if(data.connect){
+       status.textContent='Connect @'+data.handle+' and reopen this review.'
+       button.hidden=true
+     }else{
+       status.textContent=data.verifyUrl?'Approve in Agency, then check status.':data.pending?'Waiting for Agency…':'@'+data.handle+'/'+data.name
+       button.textContent=data.verifyUrl||data.pending?'Check status':'Publish privately'
+       button.disabled=false;button.onclick=()=>submit('publish')
+     }
+     link.hidden=!data.verifyUrl&&!data.connect
+     link.href=data.verifyUrl||'/tinker/connect'
+     link.textContent=data.verifyUrl?'Approve on Agency ↗':'Connect Agency ↗'
+   }catch(err){
+     status.textContent=err.message
+     link.hidden=false;link.href='/tinker/connect';link.textContent='Reconnect Agency ↗'
+   }
+ }
+ await submit('review')
+}
+function loadFile(d,name,version=1){
+ if(typeof d==='string'){if(!d.trim()||new Blob([d]).size>524288)throw Error('Choose HTML under 512 KiB');create('html',{html:d,name,version})}
+ else{if(d?.format==='tinker-feedback-1')return feedback(d);let spec=parseAppSpec(d);if(!spec)throw Error('Expected a Dock AppSpec table');create('table',{spec,name:spec.title,version})}
+}
+$('#file').onchange=async e=>{let f=e.target.files[0];if(!f)return;e.target.value=''
+ try{if(f.size>524288)throw Error('Choose a file under 512 KiB')
+ const raw=await f.text();if(!/\.(json|html?)$/i.test(f.name))throw Error('Use HTML or JSON')
+ loadFile(/\.json$/i.test(f.name)?JSON.parse(raw):raw,f.name.replace(/\.html?$/i,''))}
+ catch(err){toast(err.message)}}
+window.addEventListener('message',e=>{
+ if(session&&window.opener&&e.origin===location.origin&&e.source===window.opener&&e.data?.target==='tinker'){
+ window.opener=null;try{loadFile(e.data.kind==='table'?e.data.spec:e.data.html,'Dock artifact',e.data.version)}catch(err){toast(err.message)}return}
+ if(e.data?.action!=='edit')return
+ const a=board.items.find(v=>v.kind==='beat'&&card(v).querySelector('iframe').contentWindow===e.source)||(focused?.kind==='beat'&&$('dialog iframe')?.contentWindow===e.source?focused:null)
+ if(!a)return;const {tempo,pattern}=e.data.values||{}
+ if(Number.isInteger(tempo)&&tempo>=65&&tempo<=170&&typeof pattern==='string'&&/^[01]{32}$/.test(pattern)){
+ if(a.pattern!==pattern||a.bpm!==tempo){keep();a.pattern=pattern;a.bpm=tempo;save();select(a)}}
+})
+$('#sketch').onclick=sketch;$('#scale').onclick=()=>zoom(1);$('#out').onclick=()=>zoom(z/1.22);$('#in').onclick=()=>zoom(z*1.22);$('#fit').onclick=fit;$('#tidy').onclick=()=>{if(!board.lines.length||confirm('Arrange all experiments and clear canvas ink? You can undo this.'))arrange()}
+$('#undo').onclick=revert;$('#agency').onclick=()=>parts().length===1?review(parts()[0]):active&&active.kind!=='note'?review(active):pick(true)
+$('#list').onclick=()=>pick();$('#new').ariaLabel='New test';$('#new').title='New test';$('#new').onclick=newTest;$('#note').onclick=()=>create('note');$('#import').onclick=()=>$('#file').click()
+for(const m of ['pointer','hand','pen'])$('#'+m).onclick=()=>use(m)
+$('#help').onclick=()=>panel('A private space to tinker','<p>Drag titles to move experiments. Use the corner of a selected piece to resize. Double-click a title to focus. Use ••• to fork, remix or download.</p><p>Scroll to move. Pinch on a trackpad to zoom. Use H to pan over experiments, P to draw and V to select. Press F to find everything or ⌘Z to undo. Arrange tidies the layout and clears drawings.</p><p>Beat edits and notes stay in this browser. Versions sent directly from Dock are session-only. Table filters and playback reset when reopened. Use trusted imports only.</p><p>Try in Agency checks a saved build and asks you to confirm before publishing a private snapshot.</p>')
+window.onkeydown=e=>{if(D.open||chat||e.target.matches('textarea,input,select'))return
+ let k=e.key.toLowerCase()
+ if((e.metaKey||e.ctrlKey)&&k==='z'){e.preventDefault();return revert()}
+ if(e.ctrlKey||e.metaKey||e.altKey)return
+ if(k==='escape'){menu.hidden=true;use('pointer');select(null)}
+ if(k==='f')fit();if(k==='n')create('note');if(k==='p')use('pen');if(k==='h')use('hand');if(k==='v')use('pointer')
+ if(active&&k==='delete')remove(active)}
+window.addEventListener('blur',()=>{requestAnimationFrame(()=>{let n=document.activeElement?.closest('article');if(n&&!D.open)select(board.items.find(a=>a.id===n.id))})})
+window.onresize=()=>embedded&&parts().length===1?center(parts()[0]):fit();use('pointer');render();fit()
+if(session&&window.opener)window.opener.postMessage('tinker-ready',location.origin)
+else if(innerWidth<700&&board.items.length)center(board.items[0])
+
+setupChief();initDock()
+
+/*BOARD*/
+</script></html>

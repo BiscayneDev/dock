@@ -11,7 +11,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "prebuild": "npm ci --prefix scripts/agency --no-audit --no-fund && node scripts/agency/build.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.58",
@@ -29,6 +30,7 @@
     "ai": "^6.0.116",
     "ai-sdk-ollama": "^3.8.1",
     "bs58": "^6.0.0",
+    "fflate": "0.8.2",
     "lucide-react": "^0.575.0",
     "next": "16.4.3",
     "puppeteer-core": "25.15.0",

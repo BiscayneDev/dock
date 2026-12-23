@@ -141,6 +141,7 @@ export interface EnqueueInput {
   prompt: string
   model: string | null
   budgetCents: number
+  tinker?: import("./tinker/contract").TinkerRef
   proposedAction?: ProposedAction | null
   /** Set when the run was approved from a project brief. The worker uses it to write the outcome back. */
   briefId?: string | null
@@ -173,6 +174,7 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   const actorRef = normalizeActorRef(input.actorRef)
 
   const payload: Record<string, unknown> = { prompt: input.prompt }
+  if (input.tinker) payload.tinker = input.tinker
   if (input.proposedAction) payload.proposedAction = input.proposedAction
   if (input.briefId) payload.briefId = input.briefId
   if (input.conversationId) payload.conversationId = input.conversationId

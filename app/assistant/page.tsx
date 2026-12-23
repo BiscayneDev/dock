@@ -6,7 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { Plus, RotateCcw } from "lucide-react"
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
 import { ChatThread } from "@/components/assistant/ChatThread"
-import { Composer, type IntegrationStatus } from "@/components/assistant/Composer"
+import { TinkerToggle, useTinkerEnabled } from "@/components/assistant/Tinker"
+import { AgentPicker, Composer, type IntegrationStatus } from "@/components/assistant/Composer"
 import { ProjectPicker } from "@/components/assistant/ProjectPicker"
 import {
   readStoredModel,
@@ -188,7 +189,7 @@ function defaultAgent(agents: AgentDef[]): AgentDef {
   return base.emoji ? { ...base, emoji: "" } : base
 }
 
-type FirstMessage = { conversationId: string; text: string }
+type FirstMessage = { conversationId: string; text: string; tinker?: string }
 
 function HomeView({
   agents,
@@ -214,6 +215,8 @@ function HomeView({
   const [recent, setRecent] = useState<ConversationSummary[]>([])
   const [agentId, setAgentId] = useState<string | null>(null)
   const [text, setText] = useState("")
+  const tinkerEnabled = useTinkerEnabled()
+  const [sketch, setSketch] = useState(false)
   const [sending, setSending] = useState(false)
   // The project for the chat being started. Null = "No project". Sent with the first message.
   const [projectId, setProjectId] = useState<string | null>(null)
@@ -264,24 +267,24 @@ function HomeView({
   const start = useCallback(
     async (message: string) => {
       const trimmed = message.trim()
-      if (!trimmed || sending) return
+      if ((!sketch && !trimmed) || sending) return
       setSending(true)
       try {
         const res = await fetch("/api/conversations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: trimmed.slice(0, 60), agent: selected.id, projectId }),
+          body: JSON.stringify({ title: trimmed.slice(0, 60) || "Tinker", agent: selected.id, projectId }),
         })
         if (!res.ok) throw new Error("create failed")
         const conversation = (await res.json()) as { id: string }
         // Only an explicit Send hands text to the thread. Keep it out of browser history.
-        onFirstMessage({ conversationId: conversation.id, text: trimmed })
+        onFirstMessage({ conversationId: conversation.id, text: trimmed, tinker: sketch ? selected.id : undefined })
         router.push(`/assistant?id=${encodeURIComponent(conversation.id)}`)
       } catch {
         setSending(false)
       }
     },
-    [router, selected.id, sending, projectId, onFirstMessage],
+    [sketch, router, selected.id, sending, projectId, onFirstMessage],
   )
 
   return (
@@ -295,6 +298,12 @@ function HomeView({
         </p>
 
         <div className="mt-10 w-full">
+          {tinkerEnabled && <TinkerToggle open={sketch} change={setSketch} />}
+          {sketch ? <form onSubmit={e=>{e.preventDefault();void start(text)}} className="flex items-center gap-2 rounded-2xl bg-[var(--surface-2)] p-3">
+            <AgentPicker agents={agents} value={selected} onChange={a=>setAgentId(a.id)} />
+            <input className="min-w-0 flex-1" aria-label="Experiment" placeholder="Describe a little experiment…" value={text} onChange={e=>setText(e.target.value)} maxLength={1400}/>
+            <button disabled={sending} className="rounded-full bg-white px-3 py-2 text-sm text-black">Open canvas</button>
+          </form> : (
           <Composer
             value={text}
             onChange={setText}
@@ -314,15 +323,15 @@ function HomeView({
             projects={projects}
             projectId={projectId}
             onProjectChange={setProjectId}
-          />
+          />)}
         </div>
 
         <div className="mt-5 flex flex-wrap justify-center gap-2">
-          {SUGGESTIONS.map((s) => (
+          {(sketch ? ["Make a project cost calculator", "Draw a kaleidoscope"] : SUGGESTIONS).map((s) => (
             <button
               key={s}
               type="button"
-              onClick={() => start(s)}
+              onClick={() => sketch ? setText(s) : start(s)}
               className="rounded-full px-4 py-2 text-[13px] hover:bg-white/5"
               style={{ background: "var(--surface-1)", border: "1px solid var(--line)", color: "var(--ink-2)" }}
             >
@@ -374,7 +383,7 @@ function ThreadView({
   integrations,
   catalog,
   conversationId,
-  firstMessage,
+  sketch, firstMessage,
   clearFirstMessage,
   projects,
 }: {
@@ -383,12 +392,16 @@ function ThreadView({
   integrations: IntegrationStatus[]
   catalog: ModelCatalog
   conversationId: string
+  sketch?: FirstMessage
   firstMessage: string | null
   clearFirstMessage: () => void
   projects: ProjectOption[]
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const tinkerEnabled = useTinkerEnabled()
+  const [tinker, setTinker] = useState(!!sketch)
+  const [seed] = useState(sketch)
   const pendingQuery = searchParams.get("q")
   const [pending, setPending] = useState<string | null>(pendingQuery)
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
@@ -398,7 +411,9 @@ function ThreadView({
   const [filter, setFilter] = useState<string>("all")
   const [notice, setNotice] = useState<string | null>(null)
   const agent = agents.find((a) => a.id === agentId) ?? defaultAgent(agents)
-  const setAgent = useCallback((a: AgentDef) => setAgentId(a.id), [])
+  const chosen = useRef(seed?.tinker)
+  const setAgent = useCallback((a: AgentDef) => {chosen.current = a.id; setAgentId(a.id)}, [])
+  useEffect(()=>{if(detail && sketch)clearFirstMessage()},[detail,sketch,clearFirstMessage])
   const groups = useMemo(() => groupByProject(conversations, projects, filter), [conversations, projects, filter])
   const currentProjectId = detail?.projectId ?? null
   const projectEditable = detail ? detail.editable !== false : true
@@ -415,10 +430,10 @@ function ThreadView({
       if (!res.ok) return
       const data = (await res.json()) as ConversationDetail
       setDetail(data)
-      const match = agents.find((a) => a.id === data.agent)
-      if (match) setAgent(match)
+      const match = agents.find((a) => a.id === (chosen.current || data.agent))
+      if (match) setAgentId(match.id)
     },
-    [agents, setAgent],
+    [agents],
   )
 
   // Attaches this chat to a project (or moves it; null = No project). Server checks the project is the user's.
@@ -461,7 +476,7 @@ function ThreadView({
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="hidden w-60 shrink-0 flex-col p-3 md:flex" style={{ borderRight: "1px solid var(--line)" }}>
+      <aside className={tinker ? "hidden" : "hidden w-60 shrink-0 flex-col p-3 md:flex"} style={{ borderRight: "1px solid var(--line)" }}>
         <button
           type="button"
           onClick={() => router.push("/assistant")}
@@ -533,6 +548,7 @@ function ThreadView({
               disabledHint="Older chats stay under No project"
             />
           </div>
+          {tinkerEnabled && <TinkerToggle open={tinker} change={setTinker} />}
           <button
             type="button"
             onClick={() => fetchDetail(conversationId).catch(() => null)}
@@ -547,7 +563,7 @@ function ThreadView({
             {notice}
           </p>
         )}
-        <ChatThread
+        <ChatThread tinkering={tinker} sketchDraft={seed?.text} onTinker={()=>setTinker(true)}
           key={`${conversationId}-${agent.id}-${detail?.messages.length ?? 0}`}
           conversationId={conversationId}
           agent={agent}
@@ -572,7 +588,7 @@ function ThreadView({
         />
       </section>
 
-      <aside className="hidden w-[300px] shrink-0 flex-col p-5 xl:flex" style={{ borderLeft: "1px solid var(--line)" }}>
+      <aside className={tinker ? "hidden" : "hidden w-[300px] shrink-0 flex-col p-5 xl:flex"} style={{ borderLeft: "1px solid var(--line)" }}>
         <p className="text-[12px] font-medium uppercase tracking-wide" style={dim}>
           Team
         </p>
@@ -649,7 +665,8 @@ function AssistantInner() {
             integrations={integrations}
             catalog={catalog}
             conversationId={id}
-            firstMessage={firstMessage?.conversationId === id ? firstMessage.text : null}
+            sketch={firstMessage?.conversationId === id && firstMessage.tinker ? firstMessage : undefined}
+            firstMessage={firstMessage?.conversationId === id && !firstMessage.tinker ? firstMessage.text : null}
             clearFirstMessage={() => setFirstMessage(null)}
             projects={projects}
           />

@@ -1,3 +1,5 @@
+import {fileExperiment} from "@/lib/tinker/runs"
+import {readRef} from "@/lib/tinker/contract"
 import { NextResponse } from "next/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
@@ -177,6 +179,7 @@ async function callTool(
           id: run.id,
           agentKey: run.agent_key,
           status: run.status,
+          tinker: readRef(payloadObj),
           mode: typeof payloadObj.mode === "string" ? payloadObj.mode : "plan",
           model: run.model,
           budgetCents: run.budget_cents,
@@ -268,6 +271,13 @@ async function callTool(
         briefs: briefsRes.data ?? [],
         ledgerEntries: ledgerRes.data ?? [],
       }
+    }
+
+    case "dock_tinker_build": {
+      if (args.parentRunId && !hasScope(scopes, "read")) throw Error("Revisions require read scope")
+      const ownerId = token.createdBy || await workspaceOwner(admin, workspaceId)
+      if (!ownerId) throw Error("Missing workspace owner")
+      return fileExperiment(admin, { workspaceId, ownerId, tokenId:token.id }, args)
     }
 
     case "dock_file_run": {
@@ -466,7 +476,7 @@ export async function POST(request: Request) {
       return json(rpcResult(id, {}))
 
     case "tools/list":
-      return json(rpcResult(id, { tools: toolsFor(token.scopes ?? ["read"]) }))
+      return json(rpcResult(id, { tools: toolsFor(token.scopes ?? ["read"]).filter(tool => tool.name !== "dock_tinker_build" || (process.env.DOCK_TINKER_QUEUE === "1" && (!process.env.DOCK_TINKER_WORKSPACE || token.workspaceId === process.env.DOCK_TINKER_WORKSPACE))) }))
 
     case "tools/call": {
       const name = readString(params, "name")

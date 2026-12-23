@@ -23,6 +23,7 @@ export const BETA_ALLOWED_PREFIXES: readonly string[] = [
   "/work",
   "/inbox",
   "/assistant",
+  "/tinker",
   "/agents",
   "/knowledge",
   "/settings",

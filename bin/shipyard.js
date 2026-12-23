@@ -6,6 +6,7 @@ import { resolve, join, dirname } from "node:path"
 import { createInterface } from "node:readline"
 import { homedir } from "node:os"
 import { callTool } from "./mcp-client.js"
+import { tinkerCommand, usage as tinkerUsage } from "./tinker-cli.mjs"
 import { runRunsCommand } from "./runs-cli.mjs"
 
 // ── Colors (no dependencies) ────────────────────────────────────────────────
@@ -327,6 +328,7 @@ async function cmdHelp() {
     `${bold("dock skill add")}    ${dim("<slug> Install a skill")}`,
     `${bold("dock skill info")}   ${dim("<slug> Show installed skill details")}`,
     `${bold("dock skill remove")} ${dim("<slug> Remove an installed skill")}`,
+    `${bold("dock tinker")}        ${dim("Build, revise or inspect a Tinker run")}`,
     `${bold("dock dev")}           ${dim("Start the dev server")}`,
     "",
     dim("Flags: --json, --runtime <val>, --open, --yes"),
@@ -1105,9 +1107,14 @@ async function main() {
       }
       break
 
+    case "tinker":
+      if (!subcommand || subcommand === "--help") console.log(tinkerUsage)
+      else console.log(JSON.stringify(await tinkerCommand(args.slice(1)), null, 2))
+      break
+
     case "run":
     case "runs":
-      await runRunsCommand([command === "run" ? "" : subcommand, ...restArgs])
+      await runRunsCommand(command === "run" ? ["", ...args.slice(1)] : args.slice(1))
       break
 
     case "dev":

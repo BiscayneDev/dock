@@ -1,3 +1,5 @@
+import { validJob } from "@/lib/tinker/contract"
+import { buildExperiment } from "@/lib/tinker/worker"
 import { generateText, stepCountIs, streamText } from "ai"
 import { EMPTY_DELIVERABLE_ERROR, isEmptyDeliverable, NO_PROPOSAL_ERROR, WORKER_MAX_OUTPUT_TOKENS } from "@/lib/run-output-pure"
 import { createOpenAI } from "@ai-sdk/openai"
@@ -368,6 +370,12 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   emitStream({ kind: "running", runId: run.id, agentKey: run.agentKey })
   await addEvent(admin, run.id, EVENT.started, { worker: workerId, attempt: run.attempts })
 
+  const tinker = Object.hasOwn(run.payload, "tinker")
+  if (tinker && (!validJob(run.payload) || run.target !== "cloud" ||
+      process.env.DOCK_TINKER_QUEUE !== "1")) {
+    await complete(admin, run.id, workerId, { status: "failed", error: "Invalid or disabled Tinker assignment" })
+    return "failed:unavailable"
+  }
   // 1. Money gate. Nothing that moves money runs here; only an approved action reaches an executor.
   const events = await listEvents(admin, run.id)
   const gate = decideMoneyGate(proposedActionFromPayload(run.payload), events)
@@ -436,6 +444,18 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   // 3. Time budget. Do not start a call with too little time left; the lease expires and the next tick retries.
   const remaining = opts.deadlineMs - Date.now()
   if (remaining < 20_000) return "deferred"
+
+  if (tinker) {
+    let built
+    try {
+      built = await buildExperiment(admin, run, workerId, estimate, opts.deadlineMs)
+    } catch {
+      return finish(admin, run, workerId, "failed", { error: "Experiment generation failed" }, { emit: emitStream })
+    }
+    const charged = { ...run, spentCents: built.spentCents }
+    if (!built.output) return finish(admin, charged, workerId, "failed", { error: "Incomplete experiment" }, { emit: emitStream })
+    return finish(admin, charged, workerId, "succeeded", { output: built.output }, { emit: emitStream })
+  }
 
   // 4. Central creator-permission inheritance: resolve the spawning user's permissions and
   // connected workspace integrations ONCE so every specialist acts with its creator's exact envelope.

@@ -146,3 +146,22 @@ function resetSession() {
 }
 
 export { callTool, initialize, resetSession, MCP_ENDPOINT, BASE_URL }
+
+// Dock workspace MCP is stateless. Never send workspace credentials to the
+// marketplace transport above, including through cross-origin redirects.
+export async function workspaceTool(name, args, env=process.env, send=fetch) {
+  const url=new URL('/api/mcp',env.DOCK_URL||'http://localhost:3000')
+  const local=['localhost','127.0.0.1','[::1]'].includes(url.hostname)
+  if(url.protocol!=='https:'&&!(local&&url.protocol==='http:')) throw Error('Use HTTPS or loopback for Dock')
+  const token=env.DOCK_MCP_TOKEN?.trim()
+  if(!token)throw Error('Set DOCK_MCP_TOKEN to a workspace MCP token')
+  const res=await send(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+    headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})
+  if(!res.ok)throw Error('Dock MCP returned HTTP '+res.status)
+  const rpc=await res.json()
+  if(rpc.jsonrpc!=='2.0'||rpc.id!==1)throw Error('Invalid Dock response')
+  const text=rpc.result?.content?.[0]?.text
+  if(rpc.error||rpc.result?.isError)throw Error(rpc.error?.message||text||'Dock tool failed')
+  return JSON.parse(text)
+}
