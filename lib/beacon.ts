@@ -27,6 +27,12 @@ const intents = new Map([
   ["inspect_workspace", /\b(workspace|agents?|ventures?|runs?)\b/i],
   ["web_search", /\b(research|search|latest|competitors?)\b/i],
 ])
+// This reserved skill is earned only through approved, output-bound verification.
+export const regressionSkill = "Pinpoint regression check"
+const regressionKey = "Skill/" + regressionSkill
+const regressionIntent = /\b(?:fix(?:es|ing)?|debug(?:ging)?|regressions?|bugfix(?:es)?|troubleshoot(?:ing)?|reproduce (?:a |the |this )?(?:bug|failure))\b/i
+const regressionHint =
+  "Reproduce the issue with a focused failing test. Isolate the change, then rerun the same scenario with Pinpoint on both versions. Only report a verified fix if the evidence confirms it."
 const proposalCheck = "Verify proposal delivery"
 const jsonCheck = "Verify JSON format"
 const bulletCheck = "Verify bullet count"
@@ -41,6 +47,12 @@ const eligible = (s: Lesson) => s.wins >= 2 && s.wins / (s.uses - s.unknown) >= 
 const simplify = (s: Lesson) =>
   s.kind === "Skill" && s.name === draftSkill && s.uses - s.unknown - s.wins >= 2 && !eligible(s)
 function advice(s: Lesson) {
+  if (keyOf(s) === regressionKey) {
+    if (eligible(s))
+      return "Verified in multiple repositories. Builder now gets a reminder to reproduce the issue, isolate the fix and rerun the same test with Pinpoint."
+    if (s.wins === 1) return "Verified in one repository. Builder needs a verified fix in another repository and a 75% pass rate before this becomes guidance."
+    return "Builder needs verified fixes in two repositories and a 75% pass rate before this becomes guidance."
+  }
   if (needsCheck(s)) return "Ask the agent to double-check this requirement on the next matching request."
   if (checks.has(s.name)) return "Track whether requested output requirements were met."
   if (simplify(s))
@@ -73,7 +85,7 @@ function cost(events: RunEventLike[]) {
   return { usd: estimated ? estimates + (total ?? 0) : total, estimated }
 }
 
-export function beaconReport(rows: Evidence[], recentLimit = 12) {
+export function beaconReport(rows: Evidence[], recentLimit = 12, regressions = { wins: 0, failures: 0 }) {
   const stats = new Map<string, Lesson>()
   let reportedUsd = 0,
     estimatedUsd = 0,
@@ -88,6 +100,7 @@ export function beaconReport(rows: Evidence[], recentLimit = 12) {
     if (row.status === "succeeded") completed++
     const add = (kind: Kind, name: unknown) => {
       if (typeof name !== "string" || !name.trim() || name.length > 160) return
+      if (kind === "Skill" && name === regressionSkill) return
       signals.set(keyOf({ kind, name }), { kind, name })
     }
     for (const { kind, data } of events) {
@@ -98,8 +111,10 @@ export function beaconReport(rows: Evidence[], recentLimit = 12) {
       for (const s of list(data?.used) as Signal[]) {
         if (s?.kind === "Skill" || s?.kind === "Knowledge") add(s.kind, s.name)
       }
-      for (const key of list(data?.applied))
+      for (const key of list(data?.applied)) {
+        if (key === regressionKey && (row.agent !== "builder" || row.assessment?.excluded)) continue
         if (typeof key === "string" && key.length <= 175) applied.add(key)
+      }
     }
     const drafts = events.filter((e) => e.kind === "model_call" && e.data?.role === "builder").length
     if (row.surface === "Tinker" && drafts) add("Skill", draftSkill)
@@ -150,6 +165,14 @@ export function beaconReport(rows: Evidence[], recentLimit = 12) {
       applied: [...applied].map((k) => k.slice(k.indexOf("/") + 1)),
     }
   })
+  // One win per verified repository and one failure per still-broken run.
+  // Receiving guidance alone never counts as performing a regression check.
+  if (regressions.wins || regressions.failures) {
+    stats.set(JSON.stringify(["builder", regressionKey]), {
+      kind: "Skill", name: regressionSkill, agent: "builder",
+      uses: regressions.wins + regressions.failures, wins: regressions.wins, unknown: 0, applied: 0,
+    })
+  }
   for (const row of recent)
     for (const key of row.keys) {
       const stat = stats.get(JSON.stringify([row.agent, key]))
@@ -176,12 +199,13 @@ export function guide(lessons: Lesson[], agent: string, request: string) {
     applied = new Set<string>()
   const favorites = history
     .filter(eligible)
-    .filter((s) => s.kind !== "Tool" && s.name !== draftSkill && !checks.has(s.name))
+    .filter((s) => s.kind !== "Tool" && s.name !== draftSkill && keyOf(s) !== regressionKey && !checks.has(s.name))
   const compact = history.find((s) => simplify(s))
   return {
     prefer: favorites.map((s) => s.name),
     used(kind: "Knowledge" | "Skill", name: string) {
       const key = keyOf({ kind, name })
+      if (key === regressionKey) return
       if (used.size < 24 && name.length <= 160) used.set(key, { kind, name })
       if (favorites.some((s) => keyOf(s) === key)) applied.add(key)
     },
@@ -193,13 +217,21 @@ export function guide(lessons: Lesson[], agent: string, request: string) {
             (s.name === jsonCheck && /\bjson\b/i.test(request)) ||
             (s.name === bulletCheck && /\bbullets?\b/i.test(request))),
       )
-      if (!check) return ""
-      applied.add(keyOf(check))
-      if (check.name === proposalCheck)
-        return "Before claiming success, verify that the required proposal was staged. If blocked, say so. Never bypass approvals."
-      if (check.name === jsonCheck)
-        return "When JSON only is requested, verify the response parses without surrounding prose or fences."
-      return "Count the requested bullets before sending."
+      const reminders: string[] = []
+      if (check) {
+        applied.add(keyOf(check))
+        if (check.name === proposalCheck)
+          reminders.push("Before claiming success, verify that the required proposal was staged. If blocked, say so. Never bypass approvals.")
+        else if (check.name === jsonCheck)
+          reminders.push("When JSON only is requested, verify the response parses without surrounding prose or fences.")
+        else reminders.push("Count the requested bullets before sending.")
+      }
+      if (agent === "builder" && regressionIntent.test(request) &&
+          history.some((s) => keyOf(s) === regressionKey && eligible(s))) {
+        applied.add(regressionKey)
+        reminders.push(regressionHint)
+      }
+      return reminders.join("\n")
     },
     tools(available: object) {
       const match = history.find(

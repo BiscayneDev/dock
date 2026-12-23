@@ -13,6 +13,7 @@ export type Observation = Assessment & {
   useful: boolean | null
   clean: boolean
   proof?: {
+    source: "cloud" | "workspace"
     repo: string
     base: string
     fix: string

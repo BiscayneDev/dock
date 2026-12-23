@@ -705,6 +705,14 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   })
   const hasTools = Object.keys(tools).length > 0
   if (hasTools) systemParts.push(TOOL_DISCIPLINE_INSTRUCTION, beacon.tools(tools))
+  if (run.agentKey === "builder" && tools.propose_github_pr) {
+    systemParts.push([
+      "For every applicable JavaScript or TypeScript bug fix, include one test/pinpoint-<slug>.mjs in the same draft PR as the fix.",
+      "Start it with two separate comment lines like // @pinpoint checkReply and // @sources lib/a.ts lib/b.ts. Replace the example with the existing named function exercised on both revisions and its complete list of local source files, including the changed implementation (1–8 relative paths).",
+      "Use a minimal self-contained Node script importing node:assert/strict and the real function by relative path. Use deterministic synthetic input only. No external packages, network, subprocesses, secrets or filesystem I/O.",
+      "The identical script must fail on the base with an uncaught strict assertion whose message is exactly 'PINPOINT_REGRESSION', and pass on the fix. Never simulate failure or claim a successful check before verification. If this cannot be reproduced safely, explain the gap.",
+    ].join(" "))
+  }
   systemParts.push(beacon.correction(run.payload.requiresProposal===true))
   const finalSystem = systemParts.filter(Boolean).join("\n\n") || null
 

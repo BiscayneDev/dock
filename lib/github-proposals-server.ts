@@ -395,5 +395,30 @@ export async function recordExecutedGithubArtifact(params: {
     number: params.executed.number,
     url: params.executed.url,
     branch: params.executed.branch ?? null,
+    ...(params.executed.kind === "pr" ? { base: params.executed.base, fix: params.executed.fix } : {}),
   }).catch(() => null)
+  if (params.executed.kind !== "pr") return
+
+  // Both Inbox and Dinghy reach this point only after GitHub created the PR.
+  // A telemetry failure must not reopen the approval and duplicate the PR.
+  try {
+    const { data: run, error } = await params.admin.from("task_runs").select("agent_key")
+      .eq("id", params.runId).maybeSingle()
+    if (error) throw error
+    if (run?.agent_key !== "builder") return
+
+    const { repo, base, fix, pinpoint } = params.executed
+    if (!pinpoint) {
+      await addEvent(params.admin, params.runId, "pinpoint_unverified", { reason: "missing_scenario" })
+    } else if (!base || !fix || base === fix || !/^[0-9a-f]{40}$/.test(base) || !/^[0-9a-f]{40}$/.test(fix)) {
+      await addEvent(params.admin, params.runId, "pinpoint_unverified", { reason: "invalid_commits" })
+    } else {
+      await addEvent(params.admin, params.runId, "pinpoint_request", {
+        repo, base, fix, scenario: pinpoint.scenario, fn: pinpoint.fn,
+        summary: pinpoint.summary, sources: pinpoint.sources, decisionId: params.decisionId,
+      })
+    }
+  } catch {
+    console.warn("Could not record Builder verification metadata for decision", params.decisionId)
+  }
 }

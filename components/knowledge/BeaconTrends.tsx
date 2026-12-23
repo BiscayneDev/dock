@@ -107,7 +107,7 @@ function LatestVerification({ rows }: { rows: Observation[] }) {
     <details key={latest.id} className="group rounded-lg border border-[var(--dock-line)] bg-[var(--dock-panel)]">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 py-3 focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
         <span className="min-w-0">
-          <span className="block text-xs text-teal-200">Latest before-and-after check · {date.format(new Date(latest.at))}</span>
+          <span className="block text-xs text-teal-200">{latest.proof.source === "cloud" ? "Cloud" : "Workspace"} before-and-after check · {date.format(new Date(latest.at))}</span>
           <span className="mt-1 block text-sm font-medium [overflow-wrap:anywhere]">{summary}</span>
         </span>
         <ChevronDown aria-hidden size={16} className="shrink-0 group-open:rotate-180" />

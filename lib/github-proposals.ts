@@ -357,12 +357,47 @@ const GITHUB_API_BASE = "https://api.github.com"
 const GITHUB_TIMEOUT_MS = 15_000
 const GITHUB_USER_AGENT = "Dock-Agent-Harness/1.0"
 
+export interface PinpointScenario {
+  scenario: string
+  fn: string
+  sources: string[]
+  summary: string
+}
+
+// Only metadata from one approved synthetic scenario is eligible. This does
+// not execute code or establish a passing result. The verifier must compare
+// the fetched files with the approved contents before evaluating the fixture.
+export function pinpointScenario(proposal: GithubProposal): PinpointScenario | null {
+  if (proposal.kind !== "pr") return null
+  const scenarios = proposal.files.filter(file => /^test\/pinpoint-[\w-][\w.-]*\.mjs$/.test(file.path))
+  if (scenarios.length !== 1) return null
+  const { path: scenario, content } = scenarios[0]
+  if (scenario.length > 200 || !/["']node:assert\/strict["']/.test(content) ||
+      !/["']PINPOINT_REGRESSION["']/.test(content)) return null
+  const lines = content.split(/\r?\n/).map(line => line.trim())
+  const functions = lines.filter(line => /^\/\/\s*@pinpoint\b/.test(line))
+  const lists = lines.filter(line => /^\/\/\s*@sources\b/.test(line))
+  if (functions.length !== 1 || lists.length !== 1) return null
+  const fn = /^\/\/\s*@pinpoint\s+([a-zA-Z_$][\w$]{0,79})$/.exec(functions[0])?.[1]
+  const sources = /^\/\/\s*@sources\s+(.+)$/.exec(lists[0])?.[1].split(/\s+/)
+  if (!fn || !sources || sources.length > 8 || new Set(sources).size !== sources.length) return null
+  if (sources.some(path => path === scenario || path.length > 200 ||
+      !/^(?:[\w-][\w.-]*\/){0,12}[\w-][\w.-]*\.[cm]?[jt]s$/.test(path) ||
+      path.split("/").includes("node_modules"))) return null
+  if (!proposal.files.some(file => sources.includes(file.path))) return null
+  const summary = /[_$]/.test(fn) ? "Builder regression check" : "Builder regression check for " + fn
+  return { scenario, fn, sources, summary }
+}
+
 export interface ExecutedGithubArtifact {
   kind: "issue" | "pr"
   repo: string
   number: number
   url: string
   branch?: string
+  base?: string
+  fix?: string
+  pinpoint?: PinpointScenario | null
 }
 
 async function ghJson<T>(
@@ -559,5 +594,8 @@ export async function executeApprovedGithubProposal(
     number: createdPr.data.number,
     url: createdPr.data.html_url,
     branch: effectiveBranch,
+    base: baseCommitSha,
+    fix: newCommit.data.sha,
+    pinpoint: pinpointScenario(proposal),
   }
 }

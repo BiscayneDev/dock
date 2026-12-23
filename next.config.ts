@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/tinker": ["./app/tinker/canvas.html","./app/tinker/sync.mjs"],
     "/tinker/agency": ["./lib/tinker/scene.txt", "./lib/tinker/aex.txt"],
+    "/api/worker/tick/pinpoint": ["./scripts/pinpoint-regression.mjs"],
     "/api/worker/tick": ["./node_modules/@sparticuz/chromium/bin/**/*"],
   },
 };
