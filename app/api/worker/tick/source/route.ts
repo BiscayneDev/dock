@@ -5,7 +5,7 @@ import { ownsSourceIndex } from "@/lib/source-recall"
 import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
 
 export const dynamic = "force-dynamic"
-export const maxDuration = 300
+export const maxDuration = 800
 
 type Target = {workspace_id:string; owner_id:string; repo_id:number; repo:string; lease_until:string|null}
 
@@ -19,7 +19,7 @@ export async function GET(request: Request) {
     .order("checked_at",{ascending:true,nullsFirst:true}).limit(100)
   if(error) return new Response(null,{status:503})
   const result = {checked:0, unchanged:0, empty:0, indexed:0, failed:0, pending:0}
-  const deadline = Date.now()+260000
+  const deadline = Date.now()+760000
   const tokens = new Map<string,Promise<string|null>>()
   async function connection(workspaceId:string, ownerId:string) {
     if(!await ownsSourceIndex(db,workspaceId,ownerId)) return null
@@ -33,7 +33,7 @@ export async function GET(request: Request) {
     const k = t.workspace_id+"/"+t.owner_id
     const checked_at = new Date().toISOString()
     const key = randomUUID()
-    const claim = await targets().update({lease:key,lease_until:new Date(Date.now()+360000).toISOString()})
+    const claim = await targets().update({lease:key,lease_until:new Date(Date.now()+850000).toISOString()})
       .match(scope).or("lease_until.is.null,lease_until.lt."+checked_at).select("repo_id").maybeSingle()
     if (!claim.data) return
     async function finish(status:string,head?:string) {

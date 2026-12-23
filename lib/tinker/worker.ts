@@ -15,7 +15,7 @@ import { trackerDocument } from './tracker'
 import { readRevision } from './runs'
 
 // Executed only after the queue has claimed the run and checked its budget.
-// No general worker tools, repository context, deployment keys or side effects.
+// Only bounded source metadata for code questions. No raw files or general tools.
 export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:string,
   estimate:number,deadline:number,signal?:AbortSignal){
   if(process.env.DOCK_TINKER_WORKSPACE && process.env.DOCK_TINKER_WORKSPACE!==run.workspaceId)throw Error('Workspace not enabled')

@@ -7,7 +7,7 @@ import { sourceLink } from "./source-link"
 import type { SourceRepo, SourceMatch } from "@/lib/source-recall"
 
 type IndexResponse = {
-  repos: Omit<SourceRepo, "repo_id" | "packages" | "imports">[]; total: number; pending: number; empty: number; failed: number; checkedAt: string | null; hits?: SourceMatch[]
+  repos: (Omit<SourceRepo, "repo_id" | "packages" | "imports"> & {errors:number})[]; total: number; pending: number; empty: number; failed: number; checkedAt: string | null; hits?: SourceMatch[]
 }
 
 const muted = "text-xs leading-5 text-[var(--dock-ink-2)]"
@@ -80,6 +80,8 @@ export function SourceIndex() {
   if (result?.hidden) return null
   const parsed = data?.repos.reduce((sum, repo) => sum + repo.parsed, 0) ?? 0
   const skipped = data?.repos.reduce((sum, repo) => sum + repo.skipped, 0) ?? 0
+  const names = data?.repos.reduce((sum, repo) => sum + repo.symbol_count, 0) ?? 0
+  const links = data?.repos.reduce((sum, repo) => sum + repo.edge_count, 0) ?? 0
   const results = data?.hits ?? []
   const filesRead = number.format(parsed) + (parsed === 1 ? " file read" : " files read")
   const skipNote = number.format(skipped) + (skipped === 1 ? " file skipped" : " files skipped")
@@ -121,11 +123,11 @@ export function SourceIndex() {
     {term.length === 1 && <p className={muted} role="status">Enter at least two characters to search.</p>}
     {data && <details className={muted}>
       <summary className="w-fit cursor-pointer py-1">What’s indexed{skipped > 0 && " · " + skipNote}</summary>
-      <p className="mb-2 max-w-prose">Dock checks the default branch about every 15 minutes. Search covers names and paths in supported source files. Skipped files include documents, unsupported formats and files Dock couldn’t read. GitHub links open the exact version Dock indexed.</p>
+      <p className="mb-2 max-w-prose">Graphify found {number.format(names)} names and {number.format(links)} connections. Dock checks the default branch about every 15 minutes. Search covers names and paths in supported source files. Skipped files include documents, unsupported formats and files Dock couldn’t read. GitHub links open the exact version Dock indexed.</p>
       <ul className="max-h-56 overflow-auto">
         {data.repos.map(repo => <li key={repo.repo} className="flex flex-wrap items-baseline justify-between gap-x-4 border-t border-[var(--dock-line)] py-2">
           <SourceLink repo={repo.repo} sha={repo.sha}>{repo.repo}</SourceLink>
-          <span>{number.format(repo.parsed)} read of {number.format(repo.files)} files · {number.format(repo.skipped)} skipped · {number.format(repo.symbol_count)} names · {number.format(repo.edge_count)} links · <time title={absoluteTime(repo.indexed_at)}>{relativeTime(repo.indexed_at)}</time></span>
+          <span>{number.format(repo.parsed)} read of {number.format(repo.files)} files · {number.format(repo.skipped)} skipped{repo.errors > 0 && <> ({number.format(repo.errors)} parser errors)</>} · {number.format(repo.symbol_count)} names · {number.format(repo.edge_count)} links · <time title={absoluteTime(repo.indexed_at)}>{relativeTime(repo.indexed_at)}</time></span>
         </li>)}
       </ul>
     </details>}

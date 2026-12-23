@@ -815,7 +815,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
 
     candidates.github_read_file = tool({
       description:
-        "Read a UTF-8 source file from a GitHub repository ('owner/repo') with 1-indexed line numbers ('1|...'). Always read target files before calling propose_github_pr.",
+        "Read a UTF-8 source file from a GitHub repository ('owner/repo') with 1-indexed line numbers ('1|...'). For code discovery use memory first, then read narrow line ranges at the cited commit. Always read the latest target files before calling propose_github_pr.",
       inputSchema: jsonSchema<{
         repo: string
         path: string
