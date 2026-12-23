@@ -80,7 +80,7 @@ function extractChatContent(bodyObj: Record<string, unknown> | null): string {
 
 /**
  * Executes a single cross-family adversarial P0/P1 critic pass against `shipyard-inference`
- * (`model: "auto"`, `shipyard.exclude_families: [authorFamily]`, `min_tier: "standard"`).
+ * with a pinned independent model and a bounded alternate route.
  *
  * Reads real `x-shipyard-model` and `x-shipyard-cost-usd` headers from the gateway response.
  * Failed attempts return an explicit unavailable verdict, never a pass.
@@ -119,11 +119,17 @@ export async function executeCrossModelCriticPass(
 
     const fetchFn = params.fetchImpl ?? globalThis.fetch
     const failures: string[] = []
+    // Auto routing can fall back to the author when the pool is exhausted.
+    // Pin catalog models but still validate what the gateway actually served.
+    const candidates = ["gpt-4.1", "anthropic/claude-haiku-4-5-20251001", "google-aistudio/gemini-3.5-flash-lite"]
+    const attempted = new Set<string>()
     const callOnce = async (previous?: CrossModelCritique | null) => {
       // A retry should not pay the same unresponsive family twice.
       const excluded = new Set([authorFamily])
       if (previous) excluded.add(previous.criticFamily)
       excluded.delete("other")
+      const model = candidates.find(id => !attempted.has(id) && !excluded.has(inferCriticModelFamily(id))) ?? "auto"
+      attempted.add(model)
       const res = await fetchFn(`${baseURL}/chat/completions`, {
         method: "POST",
         headers: {
@@ -133,7 +139,7 @@ export async function executeCrossModelCriticPass(
           "x-dock-run": "critic-gate",
         },
         body: JSON.stringify({
-          model: "auto",
+          model,
           max_tokens: previous ? 4096 : 2000,
           temperature: 0.1,
           messages: [

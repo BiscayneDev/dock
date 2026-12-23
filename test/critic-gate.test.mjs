@@ -290,6 +290,8 @@ test("empty answers change routes and only complete, independent reviews can pas
   }})
   assert.equal(review.verdict,"pass")
   assert.equal(review.costUsd,0.02)
+  assert.equal(calls[0].model,"anthropic/claude-haiku-4-5-20251001")
+  assert.equal(calls[1].model,"google-aistudio/gemini-3.5-flash-lite")
   assert.deepEqual(calls[1].shipyard.exclude_families,["openai","claude"])
   assert.ok(calls[1].max_tokens>calls[0].max_tokens)
   for(const [model,finish] of [["gpt-5","stop"],["auto","stop"],["claude-4",undefined]]){
