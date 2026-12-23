@@ -12,6 +12,15 @@ export type Observation = Assessment & {
   usd: number | null
   useful: boolean | null
   clean: boolean
+  proof?: {
+    repo: string
+    base: string
+    fix: string
+    scenario: string
+    fn: string
+    summary: string
+    toolVersion: string
+  }
 }
 export type Pair = [Observation, Observation]
 

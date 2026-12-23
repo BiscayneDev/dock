@@ -1,3 +1,4 @@
+import { verificationInput } from "./builder-verification.ts"
 import { tinkerInput } from "./tinker/contract.ts"
 /**
  * MCP protocol surface (JSON-RPC 2.0 over HTTP POST).
@@ -85,7 +86,7 @@ export interface ToolDefinition {
   description: string
   inputSchema: Record<string, unknown>
   /** Scope a token must hold to call this tool. */
-  scope: "read" | "file_run"
+  scope: "read" | "file_run" | "approve"
 }
 
 const STRING = { type: "string" } as const
@@ -128,7 +129,7 @@ export const MCP_TOOLS: ToolDefinition[] = [
   {
     name: "dock_get_run",
     description:
-      "Read one task run by id, including status, deliverable output, spend, and the cross-model critique. Verdict is pass, revise, or unavailable. A missing or unavailable critique is unverified.",
+      "Read one task run by id, including status, deliverable output, outputHash, latest matching Builder verification, spend, and the cross-model critique. Verdict is pass, revise, or unavailable. A missing or unavailable critique is unverified.",
     inputSchema: {
       type: "object",
       properties: { runId: { type: "string" } },
@@ -136,6 +137,21 @@ export const MCP_TOOLS: ToolDefinition[] = [
       additionalProperties: false,
     },
     scope: "read",
+  },
+  {
+    name: "dock_submit_verification",
+    description: "Attach sanitized before/after checks to a completed Builder run using the outputHash from dock_get_run. Requires a separate workspace owner approve token and an enrolled repository. Never send raw traces, code, or credentials.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runId: { type: "string", format: "uuid" },
+        outputHash: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        checks: verificationInput,
+      },
+      required: ["runId", "outputHash", "checks"],
+      additionalProperties: false,
+    },
+    scope: "approve",
   },
   {
     name: "dock_search_knowledge",
@@ -241,7 +257,8 @@ export const MCP_TOOLS: ToolDefinition[] = [
 ]
 
 export function toolsFor(scopes: readonly string[]): Array<Omit<ToolDefinition, "scope">> {
-  return MCP_TOOLS.filter((tool) => scopes.includes(tool.scope)).map(({ scope: _scope, ...rest }) => rest)
+  return MCP_TOOLS.filter(tool => scopes.includes(tool.scope))
+    .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
 }
 
 export function findTool(name: string): ToolDefinition | null {

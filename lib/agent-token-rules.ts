@@ -50,5 +50,6 @@ export function allowedToolNames(scopes: readonly string[]): string[] {
   if (hasScope(scopes, "file_run")) {
     names.push("dock_tinker_build", "dock_file_run", "dock_stage_brief", "dock_ingest_email", "dock_sync_knowledge")
   }
+  if (hasScope(scopes, "approve")) names.push("dock_submit_verification")
   return names
 }

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+import { sanitizeVerification } from "@/lib/builder-verification"
 import {fileExperiment} from "@/lib/tinker/runs"
 import {readRef} from "@/lib/tinker/contract"
 import { NextResponse } from "next/server"
@@ -54,6 +56,20 @@ function json(body: string, status = 200) {
 async function workspaceOwner(admin: SupabaseClient, workspaceId: string): Promise<string | null> {
   const { data } = await admin.from("workspaces").select("owner_id").eq("id", workspaceId).maybeSingle()
   return (data?.owner_id as string | undefined) ?? null
+}
+
+function outputDigest(output: unknown) {
+  return typeof output === "string" && output.trim() ? createHash("sha256").update(output, "utf8").digest("hex") : null
+}
+
+async function readVerification(admin: SupabaseClient, runId: string, outputHash: string, actorRef: string | null) {
+  const { data, error } = await admin.from("task_run_events").select("data, created_at")
+    .eq("run_id", runId).eq("kind", "builder_verification")
+    .order("created_at", { ascending: false }).limit(1).maybeSingle()
+  if (error) throw new Error("Could not load verification")
+  if (data?.data?.outputHash !== outputHash || !data.data.tokenId || data.data.tokenId === actorRef) return null
+  const checks = sanitizeVerification(data.data.checks)
+  return checks ? { checks, outputHash, createdAt: data.created_at } : null
 }
 
 async function callTool(
@@ -143,6 +159,34 @@ async function callTool(
       return { brief: { ...brief, spent_cents: spentCents }, runs: runs ?? [] }
     }
 
+    case "dock_submit_verification": {
+      if (Object.keys(args).sort().join() !== "checks,outputHash,runId" ||
+          typeof args.runId !== "string" || !isUuid(args.runId) ||
+          typeof args.outputHash !== "string" || !/^[a-f0-9]{64}$/.test(args.outputHash)) {
+        throw new Error("Expected runId, outputHash and checks only")
+      }
+      const { runId, outputHash } = args
+      const checks = sanitizeVerification(args.checks)
+      if (!checks) throw new Error("Invalid verification checks")
+      if (!token.id || !token.createdBy || token.createdBy !== await workspaceOwner(admin, workspaceId)) {
+        throw new Error("Verification requires a token minted by the workspace owner")
+      }
+      const { data: run, error } = await admin.from("task_runs").select("output, payload, actor_ref")
+        .eq("workspace_id", workspaceId).eq("owner_id", token.createdBy).eq("id", runId)
+        .eq("agent_key", "builder").eq("status", "succeeded").maybeSingle()
+      if (error || !run || run.payload?.tinker !== undefined) throw new Error("Eligible Builder run not found")
+      if (run.actor_ref === token.id) throw new Error("Use a different token from the one that filed the run")
+      if (outputDigest(run.output) !== outputHash) throw new Error("Verification does not match the current output")
+      const target = await admin.from("beacon_targets").select("repo_id")
+        .eq("workspace_id", workspaceId).eq("owner_id", token.createdBy).eq("repo", checks.repo).maybeSingle()
+      if (target.error || !target.data) throw new Error("Repository is not enrolled by this owner")
+      const event = await admin.from("task_run_events").insert({
+        run_id: runId, kind: "builder_verification", data: { checks, outputHash, tokenId: token.id },
+      })
+      if (event.error) throw new Error("Could not save verification")
+      return { runId, outputHash, recorded: true }
+    }
+
     case "dock_get_run": {
       const runId = readString(args, "runId")
       if (!isUuid(runId)) throw new Error("runId must be a uuid")
@@ -177,7 +221,12 @@ async function callTool(
       const critique = stored?.p0.length ? stored : event?.p0.length ? event :
         stored?.verdict === "unavailable" ? stored : event ?? stored
 
+      const outputHash = outputDigest(run.output)
+      const verification = outputHash && run.agent_key === "builder" && run.status === "succeeded" &&
+        payloadObj.tinker === undefined ? await readVerification(admin, runId, outputHash, run.actor_ref) : null
       return {
+        outputHash,
+        verification,
         run: {
           id: run.id,
           agentKey: run.agent_key,

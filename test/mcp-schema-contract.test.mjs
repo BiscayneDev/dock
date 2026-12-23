@@ -6,6 +6,8 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 
 const COLUMNS = {
+  beacon_targets: "workspace_id repo_id repo owner_id checked_at head lease lease_until status",
+  workspaces: "id owner_id",
   project_briefs: "id workspace_id owner_id project_id conversation_id run_id agent_key goal context deliverables budget_cents risk_flags state output_summary error created_at updated_at decided_at finished_at assignments",
   task_runs: "id workspace_id owner_id project_id agent_id agent_key target status payload model budget_cents spent_cents lease_owner lease_until attempts max_attempts error output created_at updated_at started_at finished_at acting_as actor_kind actor_ref",
   task_run_events: "id run_id kind data created_at",

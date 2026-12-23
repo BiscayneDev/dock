@@ -39,7 +39,7 @@ function citationUrls(text: string): string[] {
       } else if (/[\s<>"'\]]/.test(c)) break
       i++
     }
-    let url = text.slice(match.index, i).replace(/[.,;:]+$/, "")
+    const url = text.slice(match.index, i).replace(/[.,;:]+$/, "")
     if (url.length > match[0].length) urls.push(url)
     re.lastIndex = i
   }

@@ -26,3 +26,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/graphify"
           "$RUNNER_TEMP/graphify/bin/pip" install -r requirements.txt
           "$RUNNER_TEMP/graphify/bin/python" -B -m unittest discover -s test -p 'test_*.py'
+
+      # The tracer uses Node's network permission controls.
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - run: node --test test/pinpoint*.mjs test/mcp-verification.test.mjs test/beacon-verification.test.mjs

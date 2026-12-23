@@ -1,7 +1,9 @@
 "use client"
 import { useState } from "react"
+import { ArrowUpRight, ChevronDown } from "lucide-react"
 import { compareRuns, matchRuns, type Observation } from "@/lib/beacon-trends"
 import { BeaconReview } from "./BeaconReview"
+import { sourceLink } from "./source-link"
 
 const muted = "text-[13px] text-[var(--dock-ink-2)]"
 const control =
@@ -95,6 +97,59 @@ export function CheckResult({ row }: { row: Observation }) {
   )
 }
 
+function LatestVerification({ rows }: { rows: Observation[] }) {
+  const latest = rows
+    .filter((row) => row.proof && Number.isFinite(Date.parse(row.at)))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]
+  if (!latest?.proof) return null
+  const { repo, base, fix, scenario, fn, summary, toolVersion } = latest.proof
+  return (
+    <details key={latest.id} className="group rounded-lg border border-[var(--dock-line)] bg-[var(--dock-panel)]">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 py-3 focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0">
+          <span className="block text-xs text-teal-200">Latest before-and-after check · {date.format(new Date(latest.at))}</span>
+          <span className="mt-1 block text-sm font-medium [overflow-wrap:anywhere]">{summary}</span>
+        </span>
+        <ChevronDown aria-hidden size={16} className="shrink-0 group-open:rotate-180" />
+      </summary>
+      <div className="space-y-3 px-4 pb-4 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+        <p>
+          <span className={muted}>Test file · </span>
+          <code>{scenario}</code>
+        </p>
+        <dl className="grid gap-3 border-y border-[var(--dock-line)] py-3 sm:grid-cols-2">
+          {([["Before", base, "Issue reproduced"], ["After", fix, "Same test passed"]] as const).map(
+            ([stage, sha, outcome]) => (
+              <div key={stage}>
+                <dt className="text-[var(--dock-ink-2)]">{stage}</dt>
+                <dd className="font-medium">{outcome}</dd>
+                <dd>
+                  {sourceLink(repo, sha) && (
+                    <a
+                      href={`https://github.com/${repo}/commit/${sha}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-8 items-center gap-1 text-teal-200 hover:underline"
+                    >
+                      <span>{repo} · {sha.slice(0, 7)}</span>
+                      <ArrowUpRight size={13} aria-hidden className="shrink-0" />
+                      <span className="sr-only">View {stage.toLowerCase()} commit on GitHub in a new tab</span>
+                    </a>
+                  )}
+                </dd>
+              </div>
+            ),
+          )}
+        </dl>
+        <p className={muted}>
+          The workspace runner used Pinpoint {toolVersion} to observe <code className="text-[var(--dock-ink)]">{fn}</code> running in both
+          versions. This check verifies only the behavior tested by this file.
+        </p>
+      </div>
+    </details>
+  )
+}
+
 function Coverage({
   rows: eligible,
   agentName,
@@ -172,6 +227,7 @@ function Coverage({
           runs and known duplicate tests are excluded.
         </p>
       </details>
+      <LatestVerification rows={eligible} />
       {exceptions.length > 0 && (
         <div className="rounded-lg border border-amber-200/20 bg-amber-200/[0.035] px-4 py-3">
           <h4 className="font-medium">Worth a look</h4>
