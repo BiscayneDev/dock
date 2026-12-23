@@ -29,6 +29,15 @@ export function Home({tracker,unavailable}:{tracker?:Tracker;unavailable?:boolea
   const [error,setError]=useState("")
   const [tick,setTick]=useState(0)
   const modal=useRef<HTMLDialogElement>(null)
+  useEffect(()=>{
+    const url=new URL(window.location.href)
+    const brief=url.searchParams.get("revision")
+    if(!brief||!uuid.test(brief))return
+    setDraft({project:"",goal:"",brief})
+    modal.current?.showModal()
+    url.searchParams.delete("revision")
+    window.history.replaceState(window.history.state,"",url)
+  },[])
   const post=(action:string,fields:object={})=>frame.current?.contentWindow?.postMessage({action,...fields},"*")
   const refresh=()=>setTick(v=>v+1)
   useEffect(()=>{

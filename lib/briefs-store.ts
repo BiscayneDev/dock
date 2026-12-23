@@ -169,13 +169,14 @@ export async function ensureCentralConversation(
 export async function createBriefs(
   client: SupabaseClient,
   scope: Scope,
-  input: { projectId: string | null; conversationId: string | null; proposals: BriefProposal[]; defaultAgentKey: string },
+  input: { projectId: string | null; conversationId: string | null; proposals: BriefProposal[]; defaultAgentKey: string; revisionId?: string },
 ): Promise<Brief[]> {
   const out: Brief[] = []
   for (const p of input.proposals) {
     const { data, error } = await client
       .from("project_briefs")
       .insert({
+        ...(input.revisionId ? {id:input.revisionId} : {}),
         workspace_id: scope.workspaceId,
         owner_id: scope.ownerId,
         project_id: input.projectId,

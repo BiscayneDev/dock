@@ -189,6 +189,7 @@ export function DecisionCard({
         error?: string
         message?: string
         p0?: unknown
+        revisionId?: string
         executed?: { url?: string }
       }
       if (!res.ok) {
@@ -203,6 +204,10 @@ export function DecisionCard({
         return
       }
       setConfirmOverride(false)
+      if (data.revisionId) {
+        window.location.assign("/home?revision="+encodeURIComponent(data.revisionId))
+        return
+      }
       if (data.executed?.url) {
         setExecutedUrl(data.executed.url)
       }
@@ -261,11 +266,23 @@ export function DecisionCard({
           {item.title}
         </p>
         {isDraft && <div className="my-2 rounded-xl bg-[var(--dock-canvas)] p-4 text-sm leading-relaxed">
-          <strong>{needsCritiqueOverride ? "I’d request changes first." : "Ready for your review"}</strong>
+          <strong>{needsCritiqueOverride ? "I’d send this back to the crew." : "Ready for your review"}</strong>
           {needsCritiqueOverride && <p>The reviewer flagged {unresolvedP0.length} serious {unresolvedP0.length===1?"concern":"concerns"}.
             {/prompt/i.test(item.title) && unresolvedP0.some(p=>/once.per.week|week calculation/i.test(p)) && " People could see the prompt more than once a week."}
             {unresolvedP0.some(p=>/localStorage.*fail/i.test(p)) && " Some devices may not save changes."}
           </p>}
+          <p className="mt-2">The crew can review the findings, choose the fix and bring you a new draft. You’ll see the budget before work starts.</p>
+          <div className="my-3 flex flex-wrap items-center gap-3">
+            <button type="button" className="dock-action disabled:opacity-50" disabled={busy!==null}
+              onClick={()=>void send("request_changes",{revise:true,reason:mode==="changes"?text:""})}>
+              {busy==="request_changes"?"Preparing revision…":"Send back to crew"}
+            </button>
+            <button type="button" className="text-xs underline" disabled={busy!==null} onClick={()=>openMode("changes")}>
+              {mode==="changes"?"Remove note":"Add a note (optional)"}
+            </button>
+          </div>
+          {mode==="changes" && <textarea aria-label="Optional note for the crew" className="mb-3 w-full rounded-lg border p-2" rows={2}
+            disabled={busy!==null} maxLength={500} placeholder="Anything you want the crew to keep in mind?" value={text} onChange={e=>setText(e.target.value)}/>}
           <p>Approval sends the changes to GitHub as a draft. It won’t merge them or change the live app.</p>
         </div>}
         {effectiveCritique ? (
@@ -421,7 +438,7 @@ export function DecisionCard({
                     : "Approve"}
               </button>
             )}
-            <button
+            {!isDraft && <button
               type="button"
               onClick={() => openMode("changes")}
               disabled={busy !== null}
@@ -429,7 +446,7 @@ export function DecisionCard({
               style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
             >
               Request changes
-            </button>
+            </button>}
             {item.kind !== "question" && !isGithubAction && !tracker && (
               <button
                 type="button"
@@ -484,7 +501,7 @@ export function DecisionCard({
             </div>
           )}
 
-          {mode === "changes" && (
+          {!isDraft && mode === "changes" && (
             <div
               className="flex flex-col gap-2 rounded-[8px] border p-3"
               style={{ backgroundColor: "var(--dock-canvas)", borderColor: "var(--dock-line)" }}

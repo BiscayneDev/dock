@@ -1,3 +1,6 @@
+import { revisionBrief, revisionReason } from "@/lib/draft-revision"
+import { createBriefs, getBrief } from "@/lib/briefs-store"
+import { key } from "@/lib/tinker/stable-id"
 import { NextResponse } from "next/server"
 import { assistantContext, isUuid } from "@/lib/assistant-store"
 import { adminClient } from "@/lib/tenancy"
@@ -128,7 +131,13 @@ export async function PATCH(request: Request, context: Context) {
     )
   }
 
-  const plan = planVerdict({ verdict: body.verdict, kind: decision.kind, reason: body.reason, note: body.note })
+  const revise = body.revise === true
+  if (revise && (body.verdict !== "request_changes" || !decision.artifactRef.startsWith("github:pr:") ||
+      decision.ownerId !== ctx.userId || decision.workspaceId !== ctx.workspaceId || ctx.role !== "owner" ||
+      !decision.requestedByRun || body.artifactHash !== decision.artifactHash)) {
+    return NextResponse.json({ error: "Refresh this draft before sending it back." }, { status:409 })
+  }
+  const plan = planVerdict({ verdict: body.verdict, kind: decision.kind, reason: revise ? revisionReason(body.reason) : body.reason, note: body.note })
   if (!plan.ok) return NextResponse.json({ error: plan.error }, { status: 400 })
 
   // Task 6 hard gate: unresolved cross-model P0s on the producing run block approval unless the
@@ -193,6 +202,22 @@ export async function PATCH(request: Request, context: Context) {
     return NextResponse.json({ decision: await getDecision(ctx.supabase, decision.id) })
   }
 
+  let revisionId: string | undefined
+  let revision: ReturnType<typeof revisionBrief> | undefined
+  let projectId: string | null = null
+  if (revise) {
+    const run = decision.requestedByRun ? await getRun(ctx.supabase, decision.requestedByRun) : null
+    if (!run || run.workspaceId !== ctx.workspaceId || run.ownerId !== ctx.userId ||
+        githubFound?.proposal.kind !== "pr" || currentHash !== decision.artifactHash) {
+      return NextResponse.json({error:"Couldn’t verify the original draft."},{status:409})
+    }
+    const review = await loadRunCritiqueForApproval(adminClient(), run.id)
+    if (review.loadError) return NextResponse.json({error:"Couldn’t load the review. Please retry."},{status:503})
+    const source = typeof run.payload.briefId === "string" ? await getBrief(ctx.supabase,run.payload.briefId) : null
+    const original = source?.context.startsWith("Revision of ") ? source.context.split("\n").slice(1).join(" ") : source?.goal
+    revision = revisionBrief(githubFound.proposal, review.critique, original || githubFound.proposal.title, plan.reason!, id)
+    projectId = run.projectId
+  }
   let executedGithub: ExecutedGithubArtifact | null = null
   let executedCommerce: ExecutedCommerceArtifact | null = null
   const runId = decision.requestedByRun
@@ -263,6 +288,22 @@ export async function PATCH(request: Request, context: Context) {
       })
       if (!wonClaim) {
         return NextResponse.json({ error: "not_pending" }, { status: 409 })
+      }
+    }
+
+    if (revision) {
+      revisionId = key("draft-revision/"+decision.workspaceId+"/"+decision.id)
+      try {
+        await createBriefs(ctx.supabase, {workspaceId:ctx.workspaceId,ownerId:ctx.userId}, {
+          projectId, conversationId:null, proposals:[revision], defaultAgentKey:"builder", revisionId
+        })
+      } catch {
+        // A ledger write can fail after insertion. Never create two briefs on a retry.
+        const saved = await getBrief(ctx.supabase, revisionId)
+        if (!saved || saved.ownerId !== ctx.userId || saved.workspaceId !== ctx.workspaceId || saved.context !== revision.context) {
+          await rollbackDecisionRowToPending(adminClient(), decision.id)
+          return NextResponse.json({error:"Couldn’t prepare the revision. Your draft is still pending."},{status:503})
+        }
       }
     }
 
@@ -377,7 +418,7 @@ export async function PATCH(request: Request, context: Context) {
 
   const updated = await getDecision(ctx.supabase, decision.id)
   return NextResponse.json({
-    decision: updated,
+    decision: updated, revisionId,
     ...(executedGithub ? { executed: executedGithub } : {}),
     ...(executedCommerce ? { executed: executedCommerce } : {}),
   })
