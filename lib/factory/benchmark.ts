@@ -57,6 +57,11 @@ function dashboard(deals: Deal[], variant: Variant, revision: boolean) {
   }
 }
 
+export function syntheticDraft(revision: boolean) {
+  const view = dashboard(suite.cases[0].deals, "mock-v2", revision)
+  return { ...view, filter: view.filter("lead") }
+}
+
 export function fixture(variant: Variant, index: 0 | 1) {
   const start = performance.now()
   const task = suite.cases[index]

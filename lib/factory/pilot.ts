@@ -4,15 +4,22 @@ import { bind, type Receipt } from "./blueprint"
 import { artifactHash } from "../decisions"
 
 // Deliberately no HTTP enrollment or production adapter. The test harness must supply
-// the specific in-memory client and a trusted, independently scoped stage adapter.
+// the specific disposable client and a trusted, independently scoped stage adapter.
+type StageOutput = Pick<Receipt, "evidence" | "model" | "checks" | "critique"> & {
+  cents: number | null
+  meter?: { model: string | null; costUsd: number | null; status: number | null }[]
+}
 type Adapter = {
+  engine?: "nanocode-ts/405c3b6"
   owner: string
   workspace: string
   snapshot: string
   prompt: string
   capabilities: Parameters<typeof bind>[0]["capabilities"]
   estimate(stage: Receipt["stage"]): number
-  perform(stage: Receipt["stage"], revision: number): Pick<Receipt, "evidence" | "model" | "checks" | "critique" | "cents">
+  perform(stage: Receipt["stage"], revision: number, context: {
+    binding: string; previous: string; remainingCents: number
+  }): StageOutput | Promise<StageOutput>
 }
 const adapters = new WeakMap<SupabaseClient, Adapter>()
 export function registerPilot(db: SupabaseClient, adapter: Adapter) {
@@ -29,5 +36,5 @@ export function pilotContext(db: SupabaseClient, run: Pick<TaskRun, "id" | "owne
     throw Error("Invalid or disabled Builder pilot")
   const scope = bind({ owner: run.ownerId, workspace: run.workspaceId, run: run.id,
     initialCommit: adapter.snapshot, capabilities: adapter.capabilities, budgetCents: run.budgetCents })
-  return { adapter, scope, pin: artifactHash({ scope, payload: run.payload }) }
+  return { adapter, scope, pin: artifactHash({ scope, payload: run.payload, engine: adapter.engine }) }
 }

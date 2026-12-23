@@ -121,6 +121,73 @@ Synthetic initialCommit is the first 40 hex characters of the case suite digest,
 Every receipt references its predecessor. Replay identical IDs once and reject divergent reuse.
 Fixture IDs and actor/model labels are simulated. No persistent queue state, money actions or real approvals change.
 
+### Follow-up pilot · Nanocode WASM and disposable PostgreSQL
+
+Base `f8b5e399e282a3c592591828ab6ec813fa7fe8c2` includes the default-off replay in PR #45.
+The separate `codex/builder-adapter` worktree adds the following offline checks.
+
+- [x] Pin the optional [TypeScript/WASM release](https://github.com/nanocodexyz/nanocode-ts/releases/tag/build-405c3b6)
+  by SHA-256 in `scripts/builder-adapter/runtime.mjs`. Verify before extraction or import. The ordinary
+  Dock install, CLI benchmark, server build and live worker never install or invoke it.
+- [x] Bind the engine version to the queue pin. Only the build stage enters WASM. A synthetic provider
+  returns one read-only tool request and a canned dashboard JSON draft. The host accepts only the pinned
+  fixture read. No code mode, hands, workspace tools, search, connectors, credentials or payment calls.
+  Deterministic draft hashes must match the existing mock-v2 baseline and revision.
+- [x] Preserve the scope, predecessor and revision across SQLite reopen. On a completed turn the SDK
+  can omit its short-lived message. Recover the assistant response from that request's bounded event log.
+  Capture simulated Shipyard headers using the existing fetch wrapper with an injected offline transport.
+  Retain call receipts separately from the result so a replay without dispatch still accounts for cost.
+  Unknown prices prevent staging and leave known partial spend visible.
+- [x] Exercise real PostgreSQL 17.12 on a disposable loopback-only cluster with a temporary random
+  password. Load the queue and decisions SQL against minimal identity tables, emulated auth.uid and
+  attribution columns. The test adapter maps the small Supabase query surface to parameterized SQL.
+  Check rollback and retry, owner visibility, denied owner event writes, competing leases, concurrent
+  votes, expired or substituted gates, wrong workspace, engine substitution and exhausted budgets.
+- [ ] Before any real model request, validate protocol translation through an authorized Inference
+  deployment, host timeouts, model identity, partial failures and live usage reconciliation.
+  Verify production-equivalent RLS, revocation and service-role grants in isolated Supabase. The
+  disposable test explicitly wraps selected operations in transactions. Hosted PostgREST does not
+  inherit these transactions. Require an atomic lease-checked commit and crash reconciliation there.
+  Never hold database locks across a live model call. Remove the adapter registration to roll back.
+
+#### Review evidence
+
+The Node 26.15.1 run passed 195 tests, with zero failures or skips, including Chromium tracker checks.
+The deployment and PR #45 checks apply to the preceding base commit only.
+
+| Probe | Observed result |
+| --- | --- |
+| Real SDK, fake SSE model and fixture host | Two model requests and one read per draft. The initial and revised JSON hashed to the two expected fixture artifacts. |
+| Interrupted submit and reopened session | A pending request resumed. A subsequent reopen returned the same output and receipts without a new dispatch. |
+| PostgreSQL rollback after both drafts | Retrying the same run reused both local journals. Zero new model or tool calls. Ten distinct accepted steps and two artifact-bound verdicts reached a single local preview. |
+| Accounting | Four simulated responses priced at $0.007 each. Each two-response turn rounds up to two cents, yielding four test cents. Actual incurred model spend was zero. |
+| Missing second price | A single known test cent survived. Total cost remained unknown and no preview approval was created. |
+| Rejection controls | A one-cent cap blocked the two-cent stage. Old spec hash, wrong workspace and swapped engine were rejected. Concurrent owner requests yielded HTTP 200 and 409. |
+| Database controls | Two clients contending for a lease produced one winner. An unrelated owner read zero rows across four tables. An authenticated event insert failed with PostgreSQL 42501. |
+
+The rollback test simulates failure by aborting a transaction and reopening the WASM runtime and SQLite files.
+It does not kill the OS process mid-dispatch. A missing receipt requires reconciliation. No real provider
+quality comparison or production database durability claim is implied.
+
+#### Reproduce on Linux x64 with Node 26
+
+Run the root and agency install commands above first. Download this specific SDK release into a local
+cache outside the checkout. Package installation and the download are the only network steps.
+
+```sh
+npm ci --prefix scripts/builder-adapter --ignore-scripts --no-audit --no-fund
+node scripts/builder-adapter/node_modules/@embedded-postgres/linux-x64/scripts/hydrate-symlinks.js
+export NANOCODE_ARCHIVE="$(mktemp)"
+curl -fLsS https://github.com/nanocodexyz/nanocode-ts/releases/download/build-405c3b6/nanocode-ts-405c3b6.tgz -o "$NANOCODE_ARCHIVE"
+node --test scripts/builder-adapter/adapter.test.mjs
+```
+
+The SDK source and PostgreSQL binaries are excluded from this review. Runtime extraction, SQLite
+sessions and PostgreSQL state live in a test-owned temporary directory. No production migration is needed.
+The Projects and CLI benchmark still report Nanocode missing in their normal runtime. This isolated
+harness demonstrates execution and replay mechanics only. Both agent replies and prices are simulated,
+so no model leaderboard, quality gain, measured bill or live availability follows from this test.
+
 ## 2 · Comparable replay
 
 - [x] After phase 1 replay passes, run `lib/factory/benchmark.ts` against two fictional portfolios.

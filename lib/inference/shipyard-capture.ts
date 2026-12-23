@@ -162,11 +162,11 @@ type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Respo
  * A fetch that behaves like the global fetch for every URL, and additionally
  * records a ShipyardCallRecord for each request under `baseUrl`.
  */
-export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture): FetchLike {
+export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture, transport: FetchLike = fetch): FetchLike {
   const prefix = baseUrl.replace(/\/+$/, "")
   return async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-    if (!url.startsWith(prefix)) return fetch(input, init)
+    if (!url.startsWith(prefix)) return transport(input, init)
 
     const record: ShipyardCallRecord = {
       startedAt: new Date().toISOString(),
@@ -242,7 +242,7 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
       }
     }
 
-    let res = await fetch(input, nextInit)
+    let res = await transport(input, nextInit)
     if ((res.status === 404 || res.status >= 500) && autoBodyObj && init) {
       try {
         const fallbackBody = {
@@ -252,7 +252,7 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture):
             providers: ["openai", "hopscotch"],
           },
         }
-        res = await fetch(input, { ...init, body: JSON.stringify(fallbackBody) })
+        res = await transport(input, { ...init, body: JSON.stringify(fallbackBody) })
         record.failover = true
       } catch {
         // Keep original response if fallback attempt throws
