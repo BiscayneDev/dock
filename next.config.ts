@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
     "/*": ["./data/**/*", "./.data/**/*", "./.config/**/*", "./.env*"],
   },
   outputFileTracingIncludes: {
-    "/tinker": ["./app/tinker/canvas.html"],
+    "/tinker": ["./app/tinker/canvas.html","./app/tinker/sync.mjs"],
     "/tinker/agency": ["./lib/tinker/scene.txt", "./lib/tinker/aex.txt"],
     "/api/worker/tick": ["./node_modules/@sparticuz/chromium/bin/**/*"],
   },

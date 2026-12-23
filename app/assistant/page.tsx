@@ -7,7 +7,7 @@ import { Plus, RotateCcw } from "lucide-react"
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
 import { ChatThread } from "@/components/assistant/ChatThread"
 import { TinkerToggle, useTinkerEnabled } from "@/components/assistant/Tinker"
-import { AgentPicker, Composer, type IntegrationStatus } from "@/components/assistant/Composer"
+import { Composer, type IntegrationStatus } from "@/components/assistant/Composer"
 import { ProjectPicker } from "@/components/assistant/ProjectPicker"
 import {
   readStoredModel,
@@ -298,17 +298,13 @@ function HomeView({
         </p>
 
         <div className="mt-10 w-full">
-          {tinkerEnabled && <TinkerToggle open={sketch} change={setSketch} />}
-          {sketch ? <form onSubmit={e=>{e.preventDefault();void start(text)}} className="flex items-center gap-2 rounded-2xl bg-[var(--surface-2)] p-3">
-            <AgentPicker agents={agents} value={selected} onChange={a=>setAgentId(a.id)} />
-            <input className="min-w-0 flex-1" aria-label="Experiment" placeholder="Describe a little experiment…" value={text} onChange={e=>setText(e.target.value)} maxLength={1400}/>
-            <button disabled={sending} className="rounded-full bg-white px-3 py-2 text-sm text-black">Open canvas</button>
-          </form> : (
+          {tinkerEnabled && <div className="mb-4"><TinkerToggle open={sketch} change={setSketch}/></div>}
           <Composer
             value={text}
             onChange={setText}
             onSubmit={() => start(text)}
-            placeholder="Ask anything, or hand a task to an agent…"
+            tinker={sketch ? {home:true} : undefined}
+            placeholder={sketch?"Describe an experiment…":"Ask anything…"}
             agents={agents}
             agent={selected}
             onAgentChange={(a) => setAgentId(a.id)}
@@ -323,7 +319,7 @@ function HomeView({
             projects={projects}
             projectId={projectId}
             onProjectChange={setProjectId}
-          />)}
+          />
         </div>
 
         <div className="mt-5 flex flex-wrap justify-center gap-2">

@@ -1,0 +1,38 @@
+import {adminClient} from "@/lib/tenancy"
+import {publisherContext} from "@/lib/tinker/access"
+import {maxBoardBytes,validBoard} from "@/lib/tinker/board"
+import {isUuid} from "@/lib/mcp-protocol"
+
+const json=(body:object,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store"}})
+export async function POST(request:Request){
+  if(request.headers.get("x-tinker")!=="1" || request.headers.get("origin")!==new URL(request.url).origin)
+    return json({},403)
+  if(Number(request.headers.get("content-length"))>maxBoardBytes)return json({},413)
+  const raw=await request.text()
+  if(Buffer.byteLength(raw)>maxBoardBytes)return json({},413)
+  let input
+  try{input=JSON.parse(raw)}catch{return json({},400)}
+  if(!isUuid(input?.conversationId)||!Number.isSafeInteger(input.revision)||input.revision<0)return json({},400)
+  const ctx=await publisherContext()
+  if(!ctx)return json({},403)
+  const {conversationId,revision,snapshot}=input
+  const {data:thread}=await ctx.supabase.from("conversations").select("id")
+    .eq("workspace_id",ctx.workspaceId).eq("id",conversationId).maybeSingle()
+  if(!thread)return json({},404)
+  const db=adminClient()
+  const scope={workspace_id:ctx.workspaceId,owner_id:ctx.userId,conversation_id:conversationId}
+  if(input.action==="read"){
+    const {data,error}=await db.from("tinker_boards").select("revision,snapshot").match(scope).maybeSingle()
+    if(error)return json({},503)
+    if(!data)return json({revision:0})
+    return json(data.revision===revision?{revision}:data)
+  }
+  if(input.action!=="save"||!validBoard(snapshot))return json({},400)
+  // Compare and swap. Concurrent initial inserts collide on the conversation key.
+  const row={revision:revision+1,snapshot,updated_at:new Date().toISOString()}
+  const write=revision===0?db.from("tinker_boards").insert({...scope,...row}):
+    db.from("tinker_boards").update(row).match({...scope,revision})
+  const {data,error}=await write.select("revision").maybeSingle()
+  if(error && error.code!=="23505")return json({},503)
+  return data?json(data):json({},409)
+}

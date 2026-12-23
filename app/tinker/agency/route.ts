@@ -1,7 +1,7 @@
 import {randomBytes} from "node:crypto"
-import {adminClient} from "@/lib/tenancy"
+import {publisherStore} from "@/lib/tinker/agency-store"
 import {publisherContext} from "@/lib/tinker/access"
-import {agency,bucket,exchange,rpc,seal,unseal,verifyIdentity,type Login} from "@/lib/tinker/agency-auth"
+import {agency,ReconnectRequired,exchange,rpc,seal,unseal,verifyIdentity,type Login} from "@/lib/tinker/agency-auth"
 import {digest,pack,snapshot} from "@/lib/tinker/package"
 import {readRevision} from "@/lib/tinker/runs"
 import {isUuid} from "@/lib/mcp-protocol"
@@ -21,23 +21,7 @@ export async function POST(request:Request){
   const body=await request.json().catch(()=>null)
   if(!body || typeof body.action!=="string")return fail("Invalid request",400)
   const {action,runId}=body
-  const store=adminClient().storage.from(bucket)
-  const root=ctx.workspaceId+"/"+ctx.userId+"/"
-  async function save(name:string,value:object){
-    const path=root+name
-    const {error}=await store.upload(path,seal(value,path,key!),{contentType:"application/octet-stream",cacheControl:"0",upsert:true})
-    if(error)throw Error("Storage write failed")
-  }
-  async function load<T>(name:string):Promise<T|null>{
-    const path=root+name
-    const {data,error}=await store.download(path)
-    if(error){
-      if(/not found|does not exist/i.test(error.message)||String((error as {statusCode?:string}).statusCode)==="404")return null
-      throw Error("Storage unavailable")
-    }
-    return unseal(Buffer.from(await data.arrayBuffer()),path,key!)
-  }
-
+  const {root,acquire,release,load,save,validate}=publisherStore(ctx,key,handle)
   if(action==="connect"){
     const verifier=randomBytes(40).toString("base64url"),state=randomBytes(24).toString("base64url")
     const query=new URLSearchParams({client_id:"aex",response_type:"code",redirect_uri,
@@ -49,26 +33,13 @@ export async function POST(request:Request){
     return result
   }
   if(action!=="link"&&action!=="status"&&(!isUuid(runId)||!["review","publish"].includes(action)))return fail("Invalid action",400)
-  // Supabase rejects duplicate creates. Serialize token rotation and release creation.
-  const lock=root+"publisher.lock"
-  const {error}=await store.upload(lock,"busy",{upsert:false})
-  if(error)return fail("Publisher busy or unavailable. Try again shortly.")
+  if(!await acquire())return fail("Publisher busy or unavailable. Try again shortly.")
   let stage="connecting to Agency"
-  async function validate(login:Login){
-    stage="refreshing the publisher login"
-    if(login.expires<Date.now()+120000){
-      login=await exchange({grant_type:"refresh_token",refresh_token:login.refresh})
-      await save("login",login)
-    }
-    stage="checking the Agency account"
-    await verifyIdentity(login,handle!)
-    return login
-  }
   try{
     if(action==="status"){
       const login=await load<Login>("login")
-      if(login)await validate(login)
-      return reply({connected:!!login,handle})
+      const verified=login?await validate(login):null
+      return reply({connected:!!verified,handle,renewedAt:verified?.renewedAt})
     }
     if(action==="link"){
       const cookie=request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-dock-agency=([\w-]+)/)?.[1]
@@ -99,9 +70,10 @@ export async function POST(request:Request){
       receipt=null
     }
     let login=await load<Login>("login")
-    if(!login)return reply({connect:true,handle})
+    if(!login||login.reconnect)return reply({connect:true,handle})
     if(action==="review")return reply({name,handle,verifyUrl:receipt?.verifyUrl})
     if(body.confirm!=="private")return fail("Confirm a private release.",400)
+    stage="checking your Agency connection"
     login=await validate(login)
     if(!receipt){
       stage="packaging the scene"
@@ -131,10 +103,14 @@ export async function POST(request:Request){
     const url=agency+"/@"+handle+"/"+name
     await save(path,{hash,publishId:receipt.publishId,url,version})
     return reply({url,version})
-  }catch{
+  }catch(err){
+    if(err instanceof ReconnectRequired){
+      if(action==="link")return fail("This code expired. Start over to request a new code.")
+      return reply({connected:false,connect:true,expired:true,handle})
+    }
     if(action==="status")return fail("Could not verify Agency. Retry the check or reconnect if your grant expired.",502)
     return fail("Could not finish "+stage+". Check Agency before retrying.",502)
   }finally{
-    await store.remove([lock])
+    await release()
   }
 }

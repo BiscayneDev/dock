@@ -487,6 +487,7 @@ function initDock(){
   if(d.action==='hello')return notifyDock('ready',{selection:selectionName()})
   if(d.action==='stop')return controller?.abort()
   if(building)return
+  if(d.action==='tools')return pick()
   if(d.action==='clear')return newIdea()
   if(d.action==='focus'){
    const a=board.items.find(a=>a.id===d.experiment)
@@ -834,12 +835,13 @@ async function submitChief(e){
    const experiment=job.runId
    const finish=text=>notifyDock('done',{experiment,text})
    for(let i=0;i<60;i++){
-     statusLine('Chief → '+job.agentKey+' · '+(i?'Building':'Queued')+' · '+experiment.slice(0,8))
+     if(!i)statusLine('Queued for Chief')
      await new Promise(resolve=>setTimeout(resolve,5000))
      if(controller.signal.aborted)break
      const result=await runRequest('list').catch(()=>null)
      const run=result?.runs.find(r=>r.id===experiment)
      if(!run)continue
+     if(run.status==='running')statusLine('Building with '+job.agentKey)
      if(run.status==='succeeded'){
        try{
          const draft=await openRun(experiment)
@@ -887,12 +889,14 @@ const token=location.hash.slice(1),session=token.startsWith('snapshot'),key='tin
 function toast(t){$('#hint').textContent=t;$('#hint').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#hint').hidden=true,3200)}
 function item(kind,left,top,angle=0){let [name,,w]=catalog[kind];return {id:uid(),kind,name,left,top,angle,w,version:1,theme:0,bpm:112,seed:6,pattern:'01000100001000101010101010001010',text:'',...(kind==='table'?{spec:structuredClone(example)}:{})}}
 function initial(){return {items:[item('radio',50,113,-5),item('orbit',860,73,5),item('beat',462,334,-2),{...item('note',487,64,4),text:'What if you could hear a place before you go?',w:256}],lines:['M470 122 Q402 58 335 110 M347 86 L333 111 361 109','M749 205 Q783 246 820 179 M801 191 L821 178 819 200','M829 507 Q847 442 873 493 Q910 546 869 540 Q825 528 867 499 Q916 465 970 518','M1020 464 l5 22 19 -12 -14 19 21 5 -23 1 7 21 -15 -17 -13 18 5 -21 -20 -4 20 -5 -6 -23z']}}
+let boardChanged
 let board=embedded?{items:[],lines:[]}:initial()
 if(session)board={items:[],lines:[]}
-else try{board=JSON.parse(localStorage.getItem(key))||board}catch{storage=false}
+else try{board=(embedded&&JSON.parse(localStorage.getItem(key+'/sync'))?.board)||JSON.parse(localStorage.getItem(key))||board}catch{storage=false}
 function save(){
  window.reveal?.()
- if(!session)try{localStorage.setItem(key,JSON.stringify(board));storage=true}catch{storage=false}
+ if(embedded)boardChanged?.()
+ else if(!session)try{localStorage.setItem(key,JSON.stringify(board));storage=true}catch{storage=false}
  $('#status').textContent=(session?'Session only':storage?'Saved locally':'Unsaved')+'  ·  '+board.items.filter(a=>a.kind!=='note').length+' experiments'
  $('#undo').disabled=!undo.length;refreshPick()
 }
@@ -1126,7 +1130,7 @@ $('#sketch').onclick=sketch;$('#scale').onclick=()=>zoom(1);$('#out').onclick=()
 $('#undo').onclick=revert;$('#agency').onclick=()=>parts().length===1?review(parts()[0]):active&&active.kind!=='note'?review(active):pick(true)
 $('#list').onclick=()=>pick();$('#new').ariaLabel='New test';$('#new').title='New test';$('#new').onclick=newTest;$('#note').onclick=()=>create('note');$('#import').onclick=()=>$('#file').click()
 for(const m of ['pointer','hand','pen'])$('#'+m).onclick=()=>use(m)
-$('#help').onclick=()=>panel('A private space to tinker','<p>Drag titles to move experiments. Use the corner of a selected piece to resize. Double-click a title to focus. Use ••• to fork, remix or download.</p><p>Scroll to move. Pinch on a trackpad to zoom. Use H to pan over experiments, P to draw and V to select. Press F to find everything or ⌘Z to undo. Arrange tidies the layout and clears drawings.</p><p>Beat edits and notes stay in this browser. Versions sent directly from Dock are session-only. Table filters and playback reset when reopened. Use trusted imports only.</p><p>Try in Agency checks a saved build and asks you to confirm before publishing a private snapshot.</p>')
+$('#help').onclick=()=>panel('A private space to tinker','<p>Drag titles to move experiments. Use the corner of a selected piece to resize. Double-click a title to focus. Use ••• to fork, remix or download.</p><p>Scroll to move. Pinch on a trackpad to zoom. Use H to pan over experiments, P to draw and V to select. Press F to find everything or ⌘Z to undo. Arrange tidies the layout and clears drawings.</p><p>Your canvas, notes and sketches sync to this conversation. Zoom and app inputs stay on this device. Versions sent directly from Dock are session-only. Table filters and playback reset when reopened. Use trusted imports only.</p><p>Try in Agency checks a saved build and asks you to confirm before publishing a private snapshot.</p>')
 window.onkeydown=e=>{if(D.open||chat||e.target.matches('textarea,input,select'))return
  let k=e.key.toLowerCase()
  if((e.metaKey||e.ctrlKey)&&k==='z'){e.preventDefault();return revert()}
@@ -1142,4 +1146,5 @@ else if(innerWidth<700&&board.items.length)center(board.items[0])
 setupChief();initDock()
 
 /*BOARD*/
+if(embedded && typeof syncCanvas==="function")boardChanged=syncCanvas()
 </script></html>

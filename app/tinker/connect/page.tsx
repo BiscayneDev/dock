@@ -4,7 +4,7 @@ import {useEffect, useState} from "react"
 import {ArrowUpRight, CheckCircle2, LockKeyhole} from "lucide-react"
 
 type Step = "checking" | "start" | "approve" | "paste" | "connected" | "unknown"
-type Result = {connected?: boolean; handle: string; url?: string; error?: string}
+type Result = {renewedAt?: number; expired?: boolean; connected?: boolean; handle: string; url?: string; error?: string}
 
 async function request(action: "status" | "connect" | "link", code?: string): Promise<Result> {
   const res = await fetch("/tinker/agency", {
@@ -23,11 +23,14 @@ export default function Connect(){
   const [link,setLink] = useState("")
   const [handle,setHandle] = useState("")
   const [error,setError] = useState("")
+  const [checked,setChecked]=useState<number>()
   const [busy,setBusy] = useState(false)
   useEffect(()=>{
     let active = true
     request("status").then(data=>{
       if (!active) return
+      setChecked(data.renewedAt)
+      if(data.expired)setError("Agency needs your approval again. Your saved releases are unchanged.")
       setHandle(data.handle)
       setStep(data.connected ? "connected" : "start")
     }).catch(err=>{
@@ -44,6 +47,8 @@ export default function Connect(){
     setError("")
     try {
       const data = await request(code ? "link" : "connect",code)
+      setChecked(data.renewedAt)
+      if(data.expired)setError("Agency needs your approval again. Your saved releases are unchanged.")
       setHandle(data.handle)
       setLink(data.url || "")
       setStep(data.connected ? "connected" : "approve")
@@ -60,6 +65,7 @@ export default function Connect(){
       {connected && <>
         <p className="flex items-center gap-2 font-medium"><CheckCircle2 className="text-emerald-500" size={20}/> @{handle}</p>
         <p>In a Chief conversation, switch to Tinker, select a saved build and choose Try in Agency. You’ll review the snapshot before publishing privately.</p>
+        {checked && <p className="text-sm text-[var(--ink-2)]">Last token refresh · {new Date(checked).toLocaleString()}</p>}
         <a className={primary} href="/assistant">Open Chief</a>
       </>}
       {step==="start" && <>
@@ -90,7 +96,7 @@ export default function Connect(){
       </>}
       {error && <p role="alert" className="font-medium">{error}</p>}
       {step==="unknown" && <a href="/tinker/connect" className="block underline">Check connection again</a>}
-      <p className="text-sm text-[var(--ink-2)]">Agency grants access for up to seven days. You can renew it here.</p>
+      <p className="text-sm text-[var(--ink-2)]">Dock refreshes access automatically while Agency permits it. If Agency asks for approval again, reconnect here.</p>
       <div className="flex gap-5 text-sm">
         {!connected && <a href="/assistant" className="underline">Back to Dock</a>}
         {(connected || link || step==="unknown") && <button disabled={busy} className="underline" onClick={()=>connect()}>{link?"Start over":"Reconnect Agency"}</button>}

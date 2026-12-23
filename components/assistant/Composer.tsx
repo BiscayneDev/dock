@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { ChevronDown, Plus, ArrowUp, Paperclip, X, Sparkles, Plug } from "lucide-react"
+import { ChevronDown, Plus, ArrowUp, Paperclip, X, Sparkles, Plug, Square, Layers, SlidersHorizontal } from "lucide-react"
 import type { AgentDef, ProjectOption } from "./shared"
 import { ModelPicker, type ModelRef, type ProviderModels } from "./ModelPicker"
 import { ProjectPicker } from "./ProjectPicker"
@@ -159,7 +159,13 @@ const QUICK_ACTIONS = [
   { label: "Draft reply", prompt: "Draft a reply to this:\n\n" },
 ]
 
+export type CanvasControls = {
+  home?:boolean; selection?:string; send?:()=>void; clear?:()=>void
+  busy?:boolean; stop?:()=>void; tools?:()=>void
+}
+
 export function Composer({
+  tinker, onStop,
   value,
   onChange,
   onSubmit,
@@ -185,6 +191,8 @@ export function Composer({
   runTarget = "cloud",
   onRunTargetChange,
 }: {
+  tinker?: CanvasControls
+  onStop?: ()=>void
   value: string
   onChange: (v: string) => void
   onSubmit: () => void
@@ -214,10 +222,18 @@ export function Composer({
   runTarget?: "cloud" | "home"
   onRunTargetChange?: (value: "cloud" | "home") => void
 }) {
+  const [expanded,setExpanded]=useState(false)
+  const field=useRef<HTMLTextAreaElement>(null)
+  useEffect(()=>{
+    const el=field.current
+    if(!el)return
+    el.style.height="auto"
+    el.style.height=Math.min(el.scrollHeight,164)+"px"
+  },[value,tinker?.selection])
   const fileInput = useRef<HTMLInputElement>(null)
   // "@" tagging: an open mention is the text from "@" to the caret. Choosing a project removes it.
   const [mention, setMention] = useState<{ query: string; start: number; end: number } | null>(null)
-  const canTag = Boolean(onProjectChange) && projectEditable
+  const canTag = !tinker && Boolean(onProjectChange) && projectEditable
   const matches = mention
     ? projects.filter((p) => p.name.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 8)
     : []
@@ -240,12 +256,16 @@ export function Composer({
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        onSubmit()
+        if(!busy)onSubmit()
       }}
-      className="w-full rounded-[18px] p-2"
-      style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}
+      className="relative w-full rounded-[26px] border border-[var(--line-strong)] bg-[var(--surface-2)] p-2 shadow-[0_3px_14px_#00000009] transition-shadow focus-within:shadow-[0_0_0_2px_#729b881f,0_5px_20px_#0000000c]"
     >
-      <div className="relative rounded-[14px] px-4 pb-3 pt-4" style={{ background: "var(--surface-0)", border: "1px solid var(--line)" }}>
+      <div className="relative">
+        {tinker?.selection && <button type="button" disabled={busy} title="Clear selection" onClick={tinker.clear}
+          className="ml-2 mt-1 inline-flex max-w-[94%] items-center gap-2 rounded-full bg-[var(--surface-3)] px-3 py-1.5 text-xs">
+          <Layers size={13}/><span className="truncate">{tinker.selection}</span><X size={12}/>
+        </button>}
+        {tinker && attachments.length>0 && <p className="px-3 pt-1 text-xs">Attachments stay in Chat</p>}
         {mention && canTag && (
           <div className={`${pop} bottom-full left-2 right-2 mb-2 p-1`} style={popStyle} data-testid="mention-list">
             <p className="px-3 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wide" style={{ color: "var(--ink-3)" }}>
@@ -273,7 +293,7 @@ export function Composer({
             )}
           </div>
         )}
-        {attachments.length > 0 && (
+        {!tinker && attachments.length > 0 && (
           <div className="mb-3 flex flex-wrap gap-2">
             {attachments.map((a, i) => (
               <span
@@ -290,12 +310,16 @@ export function Composer({
           </div>
         )}
         <textarea
+          ref={field}
+          aria-label={tinker?"Tinker message":placeholder}
+          maxLength={tinker?1400:undefined}
           value={value}
           onChange={(e) => {
             onChange(e.target.value)
             detectMention(e.target.value, e.target.selectionStart ?? e.target.value.length)
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || busy) return
             if (mention && canTag) {
               if (e.key === "Escape") {
                 e.preventDefault()
@@ -314,11 +338,11 @@ export function Composer({
             }
           }}
           placeholder={placeholder}
-          rows={2}
-          className="w-full resize-none bg-transparent text-[15px] leading-relaxed outline-none"
+          rows={1}
+          className="block min-h-[52px] w-full resize-none bg-transparent px-3 py-3 text-[15px] leading-6 outline-none"
           style={{ color: "var(--ink)" }}
         />
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="mt-1 flex items-center justify-between gap-1">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             <input
               ref={fileInput}
@@ -331,16 +355,25 @@ export function Composer({
                 e.target.value = ""
               }}
             />
-            <button
-              type="button"
-              onClick={() => fileInput.current?.click()}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/5 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10"
-              style={{ color: "var(--ink-2)" }}
-              aria-label="Attach text files"
-            >
-              <Plus size={16} />
-            </button>
-            <AgentPicker agents={agents} value={agent} onChange={onAgentChange} />
+            {(tinker?.tools || showQuickActions) && <button type="button" onClick={()=>tinker?tinker.tools?.():fileInput.current?.click()}
+              disabled={!!tinker&&busy} aria-label={tinker?"Canvas and recent experiments":"Attach text files"}
+              className="grid size-9 place-items-center rounded-full bg-[var(--surface-3)] hover:opacity-80"><Plus size={19}/></button>}
+            <AgentPicker agents={agents} value={agent} onChange={onAgentChange}/>
+          </div>
+          {!tinker && <button aria-label="Chat controls" title="Chat controls" type="button" aria-expanded={expanded}
+            className="grid size-9 place-items-center rounded-full hover:bg-[var(--surface-3)]" onClick={()=>setExpanded(!expanded)}>
+            <SlidersHorizontal size={17}/>
+          </button>}
+          {tinker && value.length>1200 && <small>{value.length}/1400</small>}
+          <button type={onStop?"button":"submit"} onClick={onStop} disabled={!onStop&&(busy||(!value.trim()&&!attachments.length&&!tinker?.home))}
+            aria-label={onStop?(tinker?"Stop waiting for build":"Stop response"):tinker?(tinker.home?"Open canvas":"Send to Tinker"):"Send"}
+            title={tinker?.home?"Open canvas":undefined}
+            className="grid size-9 shrink-0 place-items-center rounded-full transition-opacity disabled:opacity-30"
+            style={{background:"var(--ink)",color:"var(--surface-0)"}}>
+            {onStop?<Square size={14} fill="currentColor"/>:<ArrowUp size={20}/>}
+          </button>
+        </div>
+        {!tinker && (expanded || background) && <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--line)] pt-2">
             <ModelPicker providers={models} value={model} onChange={onModelChange} />
             {onBackgroundChange && (
               <>
@@ -389,20 +422,10 @@ export function Composer({
                 disabledHint="Older chats stay under No project"
               />
             )}
-          </div>
-          <button
-            type="submit"
-            disabled={busy || !value.trim()}
-            aria-label="Send"
-            className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full disabled:opacity-30 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10"
-            style={{ background: "var(--ink)", color: "var(--surface-0)" }}
-          >
-            <ArrowUp size={16} />
-          </button>
-        </div>
+        </div>}
       </div>
-      <div className="flex items-center justify-between gap-3 px-3 pb-1 pt-2">
-        <div className="flex items-center gap-1">
+      {!tinker && expanded && <div className="flex flex-wrap items-center justify-between gap-1 px-1 pb-1 pt-2">
+        <div className="flex flex-wrap items-center gap-1">
           {showQuickActions &&
             QUICK_ACTIONS.map((q) => (
               <button
@@ -417,7 +440,7 @@ export function Composer({
             ))}
         </div>
         <IntegrationPicker integrations={integrations} />
-      </div>
+      </div>}
     </form>
   )
 }

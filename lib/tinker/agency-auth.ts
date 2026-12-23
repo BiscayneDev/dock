@@ -2,7 +2,7 @@ import {createCipheriv,createDecipheriv,randomBytes} from "node:crypto"
 
 export const agency="https://app.agency"
 export const bucket="dock-agency-private"
-export type Login={access:string; refresh:string; expires:number}
+export type Login={access:string; refresh:string; expires:number; renewedAt?:number; reconnect?:boolean}
 
 export function seal(value:unknown,path:string,key:string){
   const iv=randomBytes(12)
@@ -17,15 +17,20 @@ export function unseal(data:Buffer,path:string,key:string){
   cipher.setAuthTag(data.subarray(12,28))
   return JSON.parse(Buffer.concat([cipher.update(data.subarray(28)),cipher.final()]).toString())
 }
+export class ReconnectRequired extends Error {}
 export async function exchange(params:Record<string,string>):Promise<Login>{
   const response=await fetch(agency+"/api/auth/oauth2/token",{
     method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
     body:new URLSearchParams({...params,client_id:"aex",resource:"urn:agency:aex"})
   })
-  if(!response.ok)throw Error("Token exchange failed "+response.status)
+  if(!response.ok){
+    const reason=await response.json().catch(()=>null)
+    if(reason?.error==="invalid_grant")throw new ReconnectRequired()
+    throw Error("Token exchange failed "+response.status)
+  }
   const t=await response.json()
   if(!t.access_token||!t.refresh_token||!(Number(t.expires_in)>0))throw Error("Incomplete login")
-  return {access:t.access_token,refresh:t.refresh_token,expires:Date.now()+Number(t.expires_in)*1000}
+  return {renewedAt:Date.now(),access:t.access_token,refresh:t.refresh_token,expires:Date.now()+Number(t.expires_in)*1000}
 }
 export async function rpc(login:Login,method:string,body:object={}){
   const response=await fetch(agency+"/api/v1/rpc/silver.v1.AppService/"+method,{

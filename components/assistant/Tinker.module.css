@@ -1,8 +1,8 @@
-.switcher,.switcher button,.choice,.go,.actions,.ideas{display:flex;align-items:center;gap:6px}
+.switcher,.switcher button{display:flex;align-items:center;gap:6px}
 .switcher{margin:0 auto;flex:none;background:var(--surface-0);border:1px solid var(--line-strong);border-radius:26px;padding:3px;gap:2px;width:max-content}
 .switcher button{border-radius:20px;font-size:13px;font-weight:500;color:var(--ink-2);padding:6px 14px;transition:background .25s,color .25s}
 .switcher button[aria-pressed=true]{background:var(--surface-3);color:var(--ink)}
-.switcher button:last-child[aria-pressed=true],.go{background:#baf8d7;color:#0b211b}
+.switcher button:last-child[aria-pressed=true]{background:#baf8d7;color:#0b211b}
 .closed,.split,.thread{display:flex;flex:1;min-height:0;min-width:0}
 .closed,.thread{flex-direction:column}
 .split{container-type:size;gap:8px;padding:0 10px 10px}
@@ -12,27 +12,13 @@
 .split .thread p{font-size:14px;line-height:1.55}
 .canvas{border:none;border-radius:20px;min-width:0;flex:1;background:#0c1316;animation:unfold .45s cubic-bezier(.15,.7,.3,1)}
 @keyframes unfold{from{opacity:.2;transform:scale(.97) translateX(12px)}}
-.base{padding:8px;position:relative}
-.base small{font-size:11px;display:block;text-align:center;margin-top:9px;color:var(--ink-2)}
-.base p[role=alert]{color:#ffc09e}
-.composer{border-radius:21px;background:var(--surface-2);border:1px solid var(--line-strong);padding:10px 12px;transition:border .25s}
-.composer:focus-within{border-color:#507b6e}
-.composer textarea{width:100%;display:block;padding:5px 4px;resize:none;font-size:14px;outline:none}
-.actions{justify-content:space-between;margin-top:5px}
-.actions>div>button{padding-left:4px}
-.go{justify-content:center;border-radius:50%;width:34px;height:34px}
-.go:disabled{opacity:.4}
-.choice,.ideas button{color:#aff1d3;background:#9ae4bf10;border-radius:19px;padding:5px 9px;font-size:12px;max-width:100%;overflow-wrap:anywhere}
-.ideas{margin:0 0 10px;flex-wrap:wrap}
-.ideas button{color:var(--ink-2);background:var(--surface-2);border:1px solid var(--line-strong);font-size:11px}
-.ideas button:hover{color:#aff1d3;border-color:#507b6e}
 .status{font-size:13px;margin:12px 6px;overflow-wrap:anywhere}
 .status span{display:block;max-height:60px;overflow:auto}
-.status b{display:block;color:#aff1d3;margin-top:8px;font-weight:450}
+.status b{display:block;color:var(--ink-2);margin-top:8px;font-weight:450}
 @container (max-width:690px){
 .split .thread{flex:0 1 36%;min-height:138px;order:2}
-.base{padding:0}.base small{display:none}.composer textarea{height:35px}.canvas{min-height:150px}
-.ideas{margin-bottom:4px}.status{margin:0}.status span{display:none}
+.canvas{min-height:150px}
+.status{margin:0}.status span{display:none}
 }
 @media(max-width:780px){.switcher button{padding:5px 9px}.switcher svg{display:none}}
 @media(prefers-reduced-motion:reduce){.canvas{animation:none}}
@@ -46,3 +32,7 @@
   :global([data-tinkering])>section>div:first-child>div:first-child{display:none}
   :global([data-tinkering])>section>div:first-child>button{display:none}
 }
+.sync{display:flex;align-items:center;justify-content:space-between;padding:5px 16px 3px;color:var(--ink-2);font-size:12px}
+.sync button{display:flex;align-items:center;gap:6px}
+.sync button[data-warning=true]{color:#cb8540}
+.sync a:hover,.sync button:hover{color:var(--ink)}

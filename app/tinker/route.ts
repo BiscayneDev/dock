@@ -6,9 +6,10 @@ export async function GET(request:Request) {
   if(!await publisherContext())return new Response(null,{status:404})
   if(new URL(request.url).searchParams.has("access"))return new Response(null,{status:204,headers:{"Cache-Control":"no-store"}})
   const canvas=await readFile(path.join(process.cwd(), "app/tinker/canvas.html"), "utf8")
+  const sync=await readFile(path.join(process.cwd(),"app/tinker/sync.mjs"),"utf8")
   const budget=Number(process.env.DOCK_TINKER_BUDGET_CENTS || 100)
   const queued=process.env.DOCK_TINKER_QUEUE==="1" && Number.isInteger(budget) && budget>0 && budget<=2000
-  return new Response(canvas.replace("const queuedBuilds=0", "const queuedBuilds="+(queued?budget:0)), {
+  return new Response(canvas.replace("/*BOARD*/",()=>sync.replace("export function syncCanvas","function syncCanvas")).replace("const queuedBuilds=0", "const queuedBuilds="+(queued?budget:0)), {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",

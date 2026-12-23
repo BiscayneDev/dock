@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "crypto"
+import { authorized } from "@/lib/cron-auth"
 import { NextResponse } from "next/server"
 import { adminClient } from "@/lib/tenancy"
 import { runTick } from "@/lib/worker"
@@ -10,16 +10,6 @@ export const maxDuration = 300
 
 const WORK_BUDGET_MS = 240_000
 const DEFAULT_MAX_RUNS = 3
-
-function authorized(request: Request): boolean | "unconfigured" {
-  const secret = process.env.CRON_SECRET
-  if (!secret) return "unconfigured"
-  const header = request.headers.get("authorization") ?? ""
-  const expected = `Bearer ${secret}`
-  const a = Buffer.from(header)
-  const b = Buffer.from(expected)
-  return a.length === b.length && timingSafeEqual(a, b)
-}
 
 async function tick(request: Request) {
   const auth = authorized(request)

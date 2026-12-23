@@ -272,7 +272,7 @@ export function ChatThread({
   const [background, setBackground] = useState(false)
   const [runTarget, setRunTarget] = useState<"cloud" | "home">("cloud")
   const [queuedNote, setQueuedNote] = useState<string | null>(null)
-  const { messages, sendMessage, status, setMessages, regenerate } = useChat({
+  const { messages, sendMessage, status, setMessages, regenerate, stop } = useChat({
     id: `chat-${conversationId}-${agent.id}`,
     messages: initialMessages,
     transport: new DefaultChatTransport({
@@ -380,7 +380,55 @@ export function ChatThread({
     : undefined
 
   return (
-    <Tinker model={model} open={tinkering} conversationId={conversationId} agent={agent} agents={agents} changeAgent={onAgentChange}
+    <Tinker model={model} open={tinkering} conversationId={conversationId} agent={agent}
+      composer={canvas => (
+      <div ref={composer} className={tinkering ? "px-2 pt-2 pb-1" : "mx-auto w-full max-w-[740px] px-3 pb-5 pt-2 md:px-6"}>
+        {!tinkering && attachError && (
+          <p className="mb-2 text-[12px]" style={{ color: "#f59e0b" }}>
+            {attachError}
+          </p>
+        )}
+        <Composer
+          value={input}
+          onChange={setInput}
+          onSubmit={canvas?.send ?? submit}
+          tinker={canvas}
+          onStop={canvas ? canvas.stop : busy ? stop : undefined}
+          placeholder={canvas?.selection ? "What should change?" : canvas ? "Describe an experiment…" : `Message ${agent.name}…`}
+          agents={agents}
+          agent={agent}
+          onAgentChange={onAgentChange}
+          busy={busy || Boolean(canvas?.busy)}
+          integrations={integrations}
+          attachments={attachments}
+          onAttach={(files) => attach(files).catch(() => null)}
+          onRemoveAttachment={(i) => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
+          showQuickActions
+          models={catalog.providers}
+          model={model}
+          onModelChange={setModel}
+          projects={projects}
+          projectId={projectId}
+          onProjectChange={onProjectChange}
+          projectEditable={projectEditable}
+          background={background}
+          onBackgroundChange={(value) => {
+            setBackground(value)
+            setQueuedNote(null)
+          }}
+          runTarget={runTarget}
+          onRunTargetChange={(value) => {
+            setRunTarget(value)
+            setQueuedNote(null)
+          }}
+        />
+        {!tinkering && queuedNote && (
+          <p className="px-3 pt-1 text-[12px]" style={{ color: "var(--ink-3)" }} role="status">
+            {queuedNote}
+          </p>
+        )}
+      </div>
+      )}
       jump={jump} input={input} setInput={setInput} busy={busy} messages={messages} refresh={onRefresh} scroll={scrollThread}>
       <div ref={log} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-[680px] flex-col gap-7 px-6 py-8">
@@ -452,50 +500,6 @@ export function ChatThread({
         </div>
       )}
 
-      <div hidden={tinkering} ref={composer} className="mx-auto w-full max-w-[680px] px-6 pb-5 pt-2">
-        {attachError && (
-          <p className="mb-2 text-[12px]" style={{ color: "#f59e0b" }}>
-            {attachError}
-          </p>
-        )}
-        <Composer
-          value={input}
-          onChange={setInput}
-          onSubmit={submit}
-          placeholder={`Message ${agent.name}…`}
-          agents={agents}
-          agent={agent}
-          onAgentChange={onAgentChange}
-          busy={busy}
-          integrations={integrations}
-          attachments={attachments}
-          onAttach={(files) => attach(files).catch(() => null)}
-          onRemoveAttachment={(i) => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
-          showQuickActions
-          models={catalog.providers}
-          model={model}
-          onModelChange={setModel}
-          projects={projects}
-          projectId={projectId}
-          onProjectChange={onProjectChange}
-          projectEditable={projectEditable}
-          background={background}
-          onBackgroundChange={(value) => {
-            setBackground(value)
-            setQueuedNote(null)
-          }}
-          runTarget={runTarget}
-          onRunTargetChange={(value) => {
-            setRunTarget(value)
-            setQueuedNote(null)
-          }}
-        />
-        {queuedNote && (
-          <p className="px-3 pt-1 text-[12px]" style={{ color: "var(--ink-3)" }} role="status">
-            {queuedNote}
-          </p>
-        )}
-      </div>
     </Tinker>
   )
 }
