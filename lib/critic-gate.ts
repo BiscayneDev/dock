@@ -20,7 +20,7 @@ export type CriticModelFamily =
   | "other"
 
 export interface CrossModelCritique {
-  verdict: "pass" | "revise"
+  verdict: "pass" | "revise" | "unavailable"
   authorModel: string | null
   authorFamily: CriticModelFamily
   criticModel: string | null
@@ -314,6 +314,29 @@ function extractFirstJsonObject(raw: string): Record<string, unknown> | null {
   return null
 }
 
+// Approval policy can tolerate an outage. A positive quality signal requires
+// affirmative, well-formed evidence. Never infer a pass by dropping bad fields.
+function validPass(value: Record<string, unknown>): boolean {
+  return value.verdict === "pass" &&
+    Array.isArray(value.p0) && value.p0.length === 0 &&
+    Array.isArray(value.p1) && value.p1.every(item => !!cleanItemText(item, 320)) &&
+    !!cleanItemText(value.summary, 240) &&
+    (value.unavailable === undefined || value.unavailable === false) &&
+    value.rawSample === undefined &&
+    !/^(?:critique unavailable|critic output (?:unavailable|could not be parsed))|failed open/i.test(String(value.summary).trim())
+}
+
+function strictReview(raw: string): Record<string, unknown> | null {
+  const text = raw.trim()
+  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text)
+  try {
+    const parsed = JSON.parse(fence ? fence[1] : text)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 export function parseCrossModelCriticJson(
   raw: string,
   meta: {
@@ -331,7 +354,7 @@ export function parseCrossModelCriticJson(
   const createdAt = normalizeIso(meta.nowIso)
 
   const failOpen = (summary: string): CrossModelCritique => ({
-    verdict: "pass",
+    verdict: "unavailable",
     authorModel,
     authorFamily,
     criticModel,
@@ -346,17 +369,23 @@ export function parseCrossModelCriticJson(
   })
 
   if (typeof raw !== "string" || !raw.trim()) {
-    return failOpen("Critic output unavailable; failed open with zero blocking findings.")
+    return failOpen("Critic output unavailable.")
   }
 
-  const parsed = extractFirstJsonObject(raw)
+  const strict = strictReview(raw)
+  // Preserve concrete blockers from otherwise nonconforming replies.
+  const parsed = strict ?? extractFirstJsonObject(raw)
   if (!parsed) {
-    return failOpen("Critic output could not be parsed as JSON; failed open.")
+    return failOpen("Critic output could not be parsed as JSON.")
   }
 
   const p0 = cleanStringList(parsed.p0, 6, 320)
   const p1 = cleanStringList(parsed.p1, 6, 320)
-  const verdict: "pass" | "revise" = p0.length > 0 ? "revise" : "pass"
+  if (!p0.length && (!strict || !validPass(strict) ||
+      Object.keys(strict).some(key => !["verdict", "summary", "p0", "p1"].includes(key)))) {
+    return failOpen("Critique unavailable. The review did not match the required format.")
+  }
+  const verdict = p0.length > 0 ? "revise" : "pass"
 
   const defaultSummary =
     verdict === "revise"
@@ -365,7 +394,8 @@ export function parseCrossModelCriticJson(
         ? `No P0 blockers; ${p1.length} P1 gap${p1.length === 1 ? "" : "s"} noted.`
         : "No P0 or P1 defects found."
 
-  const summary = cleanItemText(parsed.summary, 240) || defaultSummary
+  const summary = p0.length && parsed.verdict !== "revise"
+    ? defaultSummary : cleanItemText(parsed.summary, 240) || defaultSummary
 
   return {
     verdict,
@@ -414,8 +444,7 @@ export function formatCritiqueRevisionPrompt(
 export function readStoredCrossModelCritique(raw: unknown): CrossModelCritique | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
-  if (obj.verdict !== "pass" && obj.verdict !== "revise") return null
-  if (!Array.isArray(obj.p0) || !Array.isArray(obj.p1)) return null
+  if (!("verdict" in obj || "p0" in obj || "unavailable" in obj || "preRevisionP0" in obj)) return null
 
   const authorModel = normalizeModelId(typeof obj.authorModel === "string" ? obj.authorModel : null)
   const criticModel = normalizeModelId(typeof obj.criticModel === "string" ? obj.criticModel : null)
@@ -428,12 +457,20 @@ export function readStoredCrossModelCritique(raw: unknown): CrossModelCritique |
       ? (obj.criticFamily as CriticModelFamily)
       : inferCriticModelFamily(criticModel)
 
-  const p0 = cleanStringList(obj.p0, 6, 320)
+  const revised = obj.revised === true
+  const validRevision = revised ? obj.reverified === true :
+    (obj.revised === false || obj.revised === undefined) && obj.reverified === undefined && obj.preRevisionP0 === undefined
+  const preRevisionP0 = cleanStringList(obj.preRevisionP0, 6, 320)
+  const passed = validPass(obj) && validRevision
+  const current = cleanStringList(obj.p0, 6, 320)
+  const p0 = current.length || passed ? current : preRevisionP0
   const p1 = cleanStringList(obj.p1, 6, 320)
-  const verdict: "pass" | "revise" = p0.length > 0 ? "revise" : obj.verdict
-  const summary =
-    cleanItemText(obj.summary, 240) ||
-    (p0.length > 0 ? `${p0.length} P0 blocker(s) flagged.` : "No P0 blockers found.")
+  const verdict = p0.length ? "revise" : passed ? "pass" : "unavailable"
+  const summary = verdict === "unavailable"
+    ? (/^Critic(?: output| request| gateway| unavailable)|^Critique unavailable/i.test(String(obj.summary)) && cleanItemText(obj.summary, 240)) || "Critique unavailable"
+    : p0.length && (!current.length || obj.verdict !== "revise")
+      ? `${p0.length} unresolved P0 blocker(s).`
+      : cleanItemText(obj.summary, 240) || `${p0.length} P0 blocker(s) flagged.`
 
   return {
     verdict,
@@ -444,12 +481,12 @@ export function readStoredCrossModelCritique(raw: unknown): CrossModelCritique |
     p0,
     p1,
     summary,
-    revised: Boolean(obj.revised),
+    revised,
     costUsd: normalizeCostUsd(typeof obj.costUsd === "number" ? obj.costUsd : null),
     createdAt: normalizeIso(typeof obj.createdAt === "string" ? obj.createdAt : undefined),
-    ...(obj.unavailable === true && p0.length === 0 ? { unavailable: true } : {}),
-    ...(typeof obj.reverified === "boolean" ? { reverified: obj.reverified } : {}),
-    ...(Array.isArray(obj.preRevisionP0) ? { preRevisionP0: cleanStringList(obj.preRevisionP0, 6, 320) } : {}),
+    ...(verdict === "unavailable" ? { unavailable: true } : {}),
+    ...(revised ? { reverified: obj.reverified === true && (passed || current.length > 0) } : {}),
+    ...(Array.isArray(obj.preRevisionP0) ? { preRevisionP0 } : {}),
   }
 }
 
@@ -457,7 +494,7 @@ export function readStoredCrossModelCritique(raw: unknown): CrossModelCritique |
 export function unavailableCritique(meta: { authorModel: string | null; nowIso?: string; reason?: string }): CrossModelCritique {
   const authorModel = normalizeModelId(meta.authorModel)
   return {
-    verdict: "pass",
+    verdict: "unavailable",
     authorModel,
     authorFamily: inferCriticModelFamily(authorModel),
     criticModel: null,
@@ -483,19 +520,17 @@ export function applyReverifiedCritique(
   original: CrossModelCritique,
   reverify: CrossModelCritique | null,
 ): CrossModelCritique {
-  if (!reverify || reverify.unavailable) {
-    return { ...original, revised: true, reverified: false }
+  const checked = readStoredCrossModelCritique(reverify)
+  const costUsd = original.costUsd == null && checked?.costUsd == null
+    ? null : (original.costUsd ?? 0) + (checked?.costUsd ?? 0)
+  if (!checked || checked.verdict === "unavailable") {
+    return {
+      ...original, revised: true, reverified: false, costUsd,
+      verdict: original.p0.length ? "revise" : "unavailable",
+      ...(original.p0.length ? {} : { unavailable: true, summary: "Revised output could not be verified." }),
+    }
   }
-  return {
-    ...reverify,
-    revised: true,
-    reverified: true,
-    preRevisionP0: original.p0,
-    costUsd:
-      original.costUsd === null && reverify.costUsd === null
-        ? null
-        : (original.costUsd ?? 0) + (reverify.costUsd ?? 0),
-  }
+  return { ...checked, revised: true, reverified: true, preRevisionP0: original.p0, costUsd }
 }
 
 export interface CriticHardGateResult {
@@ -515,7 +550,7 @@ export function evaluateCriticHardGate(
   opts: { overrideCritique?: boolean } = {},
 ): CriticHardGateResult {
   if (!critique) return { blocked: false, reason: null, p0: [], unavailable: false, overridden: false }
-  const unavailable = Boolean(critique.unavailable) && critique.p0.length === 0
+  const unavailable = (critique.verdict === "unavailable" || !!critique.unavailable) && critique.p0.length === 0
   if (critique.p0.length === 0) {
     return { blocked: false, reason: null, p0: [], unavailable, overridden: false }
   }
@@ -584,11 +619,11 @@ export function decideCriticGate(input: {
  * `Critic: openai-main/gpt-5 vs claude-sonnet-4-6 · 0 P0`
  */
 export function formatCritiqueProvenanceBadge(critique: CrossModelCritique): string {
-  if (critique.unavailable && critique.p0.length === 0) return "Critique unavailable"
+  if ((critique.verdict === "unavailable" || critique.unavailable) && critique.p0.length === 0) return "Critique unavailable"
   const criticLabel = critique.criticModel ?? critique.criticFamily
   const authorLabel = critique.authorModel ?? critique.authorFamily
   const p0Part = `${critique.p0.length} P0`
   const p1Part = critique.p1.length > 0 ? ` · ${critique.p1.length} P1` : ""
-  const revPart = critique.revised ? (critique.reverified ? " · revised, re-verified" : " · revised") : ""
+  const revPart = critique.revised ? (critique.reverified ? " · revised, re-verified" : " · revised, unverified") : ""
   return `Critic: ${criticLabel} vs ${authorLabel} · ${p0Part}${p1Part}${revPart}`
 }

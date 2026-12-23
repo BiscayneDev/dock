@@ -1,5 +1,6 @@
 // Comparisons run on the dashboard only, outside the agents' inference path.
-export type Observation = {
+import type { Assessment } from "./beacon-quality.ts"
+export type Observation = Assessment & {
   id: string
   agent: string
   surface: string
@@ -21,6 +22,7 @@ export function matchRuns(rows: Observation[], guidance = "") {
   const seen = new Set<string>()
   for (const row of rows) {
     if (
+      row.excluded ||
       row.status === "cancelled" ||
       !Number.isFinite(Date.parse(row.at)) ||
       !Number.isInteger(row.cohort) ||
@@ -87,12 +89,16 @@ export function compareRuns(pairs: Pair[]) {
   const cost = metric(pairs, (r) => (r.status === "succeeded" ? r.usd : null))
   const quality = metric(pairs, (r) => (r.useful === null ? null : Number(r.useful)))
   const reliability = metric(pairs, (r) => Number(r.clean))
-  // A joint claim requires the same pairs, with both outputs rated and priced.
-  const both = pairs.filter((pair) =>
-    pair.every((r) => r.status === "succeeded" && r.useful !== null && r.usd !== null),
+  const checked = pairs.filter(
+    (pair) =>
+      pair[0].check === pair[1].check &&
+      pair.every((r) => !r.excluded && (r.auto === "pass" || r.auto === "fail")),
   )
+  const pass = (r: Observation) => Number(r.auto === "pass")
+  const automatic = metric(checked, pass)
+  const both = checked.filter((pair) => pair.every((r) => r.status === "succeeded" && r.usd !== null))
   const price = metric(both, (r) => r.usd),
-    rating = metric(both, (r) => Number(r.useful))
+    rating = metric(both, pass)
   const improving = !!price?.interval && !!rating?.interval && price.interval[1] < 0 && rating.interval[0] > 0
-  return { cost, quality, reliability, improving, joint: both.length }
+  return { cost, quality, automatic, reliability, improving, joint: both.length }
 }

@@ -768,12 +768,28 @@ function requiredButtons(prompt){
  const list=prompt.match(/always (?:show|display) (?:these )?(?:\w+ )?buttons?:\s*([^.!?\n]+)/i)?.[1]
  return list?Array.from(list.matchAll(/["“]([^"”]{1,50})["”]/g),m=>m[1].toLowerCase()):[]
 }
+async function htmlDigest(html){
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(html))
+ return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('')
+}
+// Only actual sandbox checks are evidence. Opening an existing card, a cancelled
+// build, or a failing network request must not manufacture a test result.
+async function reportPreview(revision,passed){
+ const conversationId=new URLSearchParams(location.search).get('thread')
+ if(!conversationId)return
+ const body=JSON.stringify({conversationId,runId:revision.runId,htmlHash:await htmlDigest(revision.html),passed})
+ for(let attempt=0;attempt<2;attempt++){
+   const res=await fetch('/tinker/preview-check',{method:'POST',keepalive:true,
+     headers:{'Content-Type':'application/json','x-tinker':'1'},body}).catch(()=>null)
+   if(res&&res.status<500)return
+ }
+}
 function checkHTML(a,signal,prompt=''){
  return new Promise((resolve,reject)=>{
  const f=document.createElement('iframe'),tag=uid()
  f.style.cssText='position:fixed;left:-2000px;width:670px;height:440px;visibility:hidden'
  const stop=err=>{clearTimeout(timer);window.removeEventListener('message',receive);f.remove();if(err)reject(new Error(err));else resolve()}
- const receive=e=>{if(e.source===f.contentWindow&&e.data?.tag===tag)stop(e.data.issue)}
+ const receive=e=>{if(e.source===f.contentWindow&&e.data?.tag===tag&&typeof e.data.issue==='string')stop(e.data.issue)}
  const timer=setTimeout(()=>stop('Preview timed out. The original is unchanged.'),11000)
  window.addEventListener('message',receive)
  signal.addEventListener('abort',()=>stop('Stopped'),{once:true})
@@ -842,6 +858,7 @@ async function submitChief(e){
        await checkHTML({html:prepared.html},controller.signal)
        const revision=await runRequest('commit',{prompt})
        if(!revision.runId || revision.html!==prepared.html)throw Error('The preview changed. Please try again.')
+       void reportPreview(revision,true).catch(()=>{})
        const draft=await openRun(revision.runId,revision)
        return notifyDock('done',{experiment:revision.runId,text:draft.name+' is ready. '+(draft.name.includes('Accelerator pipeline')?'I added three programs to research, with official sites in Notes. Check eligibility and deadlines before applying.':'Try changing a stage or adding a company. The examples are fictional.')+' Edits sync with this canvas.'})
      }
@@ -1048,8 +1065,14 @@ async function openRun(runId,verified){
       const name=revision.html.match(/<title>([^<]+)<\/title>/i)?.[1]?.slice(0,50)||'Experiment'
       const draft=versioned(parent?[parent]:[],{...revision,name,brief:'Dock run '+runId})
       if(parent?.trackerState && isTracker(parent) && isTracker(draft))draft.trackerState=parent.trackerState
-      if(!verified)try{await checkHTML(draft,new AbortController().signal)}
-      catch{throw Error('This version couldn’t start. Send the original request again to rebuild it.')}
+      if(!verified){
+        try{await checkHTML(draft,new AbortController().signal)}
+        catch{
+          void reportPreview(revision,false).catch(()=>{})
+          throw Error('This version couldn’t start. Send the original request again to rebuild it.')
+        }
+        void reportPreview(revision,true).catch(()=>{})
+      }
       showResult(draft);return draft
 }
 async function recentRuns(){
@@ -1092,7 +1115,7 @@ async function review(a){
  panel('Private Agency release','<b>'+esc(a.name)+'</b><p>Only this saved HTML snapshot goes to Agency. Review the source for private information before publishing.</p><details><summary>Review HTML</summary><pre style="max-height:220px;overflow:auto"></pre></details><p role=status></p><a hidden target=_blank rel=noreferrer></a><button class="ink full" disabled>Publish privately</button>')
  const button=D.querySelector('.ink'),status=D.querySelector('[role=status]'),link=D.querySelector('a')
  D.querySelector('pre').textContent=a.html
- const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(a.html))),v=>v.toString(16).padStart(2,'0')).join('')
+ const hash=await htmlDigest(a.html)
  async function submit(action,upgrade){
    status.textContent=action==='review'?'Checking saved revision…':'Publishing privately…'
    button.disabled=true

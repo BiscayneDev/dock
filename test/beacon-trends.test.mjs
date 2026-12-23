@@ -24,14 +24,14 @@ test("Missing prices and failed runs cannot make work look cheaper",()=>{
  assert.equal(x.reliability.later,.5)
  assert.equal(x.improving,false)
 })
-test("Declining price and improving ratings must clear both paired intervals on the same sample",()=>{
- const pairs=Array.from({length:10},(_,i)=>[row(i,{useful:false}),row(i+10,{usd:.005,useful:true})])
+test("Declining price and improving automatic checks must clear both paired intervals on the same sample",()=>{
+ const pairs=Array.from({length:10},(_,i)=>[row(i,{auto:"fail",check:"Preview"}),row(i+10,{usd:.005,auto:"pass",check:"Preview"})])
  const x=compareRuns(pairs)
  assert.ok(x.improving)
  assert.deepEqual(x,compareRuns(pairs))
  assert.equal(compareRuns(pairs.slice(0,7)).improving,false)
- assert.equal(compareRuns(pairs.map(([a,b])=>[a,{...b,useful:false}])).improving,false)
- assert.equal(compareRuns([...pairs.map(([a,b])=>[a,{...b,useful:null}]),...pairs.map(([a,b])=>[a,{...b,usd:null}])]).improving,false)
+ assert.equal(compareRuns(pairs.map(([a,b])=>[a,{...b,auto:"fail"}])).improving,false)
+ assert.equal(compareRuns([...pairs.map(([a,b])=>[a,{...b,auto:"unknown"}]),...pairs.map(([a,b])=>[a,{...b,usd:null}])]).improving,false)
 })
 test("Loft projection validates shared reviews, keeps notes out of reports, excludes estimates and counts repairs",()=>{
  const review={revision:1,output_hash:"a".repeat(64),lesson:"Check the details",rating:"useful"}

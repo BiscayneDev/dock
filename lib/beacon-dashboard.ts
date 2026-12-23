@@ -1,9 +1,11 @@
+import { assess, type Signals } from "./beacon-quality.ts"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { projectWorkReview, type WorkReviewRow } from "./loft/work-review.ts"
 import { beaconReport, type Evidence } from "./beacon.ts"
 import type { Observation } from "./beacon-trends.ts"
 
 type Row = Evidence & {
+  signals?: Signals
   task: string
   cohort: number
   review: Pick<WorkReviewRow, "revision" | "rating" | "lesson" | "output_hash"> | null
@@ -23,8 +25,14 @@ function evaluate(row: Row, workspace: string, owner: string) {
 
 export function dashboard(rows: Row[], workspace: string, owner: string) {
   const ratings = rows.map((r) => evaluate(r, workspace, owner))
+  const checks = rows.map((row, i) => assess(row, row.signals ?? {}, ratings[i]))
   const report = beaconReport(
-    rows.map((r, i) => ({ ...r, negative: ratings[i] === false })),
+    rows.map((r, i) => ({
+      ...r,
+      assessment: checks[i],
+      positive: ratings[i] === true,
+      negative: ratings[i] === false,
+    })),
     rows.length,
   )
   const observations: Observation[] = report.recent.map((run, i) => {
@@ -34,6 +42,7 @@ export function dashboard(rows: Row[], workspace: string, owner: string) {
       row.surface === "Tinker" &&
       events.filter((e) => e.kind === "model_call" && e.data?.role === "builder").length > 1
     return {
+      ...checks[i],
       id: run.id,
       agent: run.agent,
       at: run.at,
@@ -54,7 +63,7 @@ export function dashboard(rows: Row[], workspace: string, owner: string) {
 }
 export async function dashboardFor(db: SupabaseClient, workspace: string, owner: string) {
   const { data, error } = await db
-    .rpc("beacon_comparisons", { p_workspace: workspace, p_owner: owner })
+    .rpc("beacon_outcomes", { p_workspace: workspace, p_owner: owner })
     .abortSignal(AbortSignal.timeout(6000))
   if (error || !Array.isArray(data)) throw Error("Comparison data unavailable")
   return dashboard(data, workspace, owner)

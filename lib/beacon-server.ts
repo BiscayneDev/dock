@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { beaconReport, guide, type Evidence } from "./beacon.ts"
+import { dashboardFor } from "./beacon-dashboard.ts"
+import { guide } from "./beacon.ts"
 import { inferenceOrigin, resolveRuntimeShipyardKey } from "./shipyard-connect-server.ts"
 import { assignmentsFromSkills, externalSkillsFromSkills, listSkills } from "./workspace-skills-store.ts"
 import { matchesQuery, type ParsedSkill } from "./skills-skillmd.ts"
@@ -7,11 +8,8 @@ import { skillInjectionBlock } from "./agent-templates.ts"
 import { recallOrder } from "./beacon-recall.ts"
 
 export async function reportFor(db: SupabaseClient, workspaceId: string, ownerId: string) {
-  const { data, error } = await db
-    .rpc("beacon_evidence", { p_workspace: workspaceId, p_owner: ownerId })
-    .abortSignal(AbortSignal.timeout(2500))
-  if (error || !Array.isArray(data)) throw Error("Beacon history unavailable")
-  return beaconReport(data as Evidence[])
+  const { lessons } = await dashboardFor(db, workspaceId, ownerId)
+  return { lessons }
 }
 
 // Read the gateway's project-level counterfactual directly. Never send shared

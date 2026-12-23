@@ -1,7 +1,8 @@
+import {checkReply} from "@/lib/beacon-quality"
 import { prepareBeacon } from "@/lib/beacon-server"
 import { createUIMessageStream, createUIMessageStreamResponse, generateText } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
-import { randomUUID } from "crypto"
+import { createHash, randomUUID } from "crypto"
 import { after } from "next/server"
 import { runtime } from "@/lib/runtime"
 import {
@@ -289,6 +290,8 @@ export async function POST(request: Request) {
           ? await prepareBeacon(adminClient(), ctx.workspaceId, ctx.userId, agent, modelPrompt)
           : undefined
         let toolError = false
+        let evidenceForCheck: {toolName:string;output:unknown}[]=[]
+        let truncated=false
         const chiefToolBundle =
           isChiefWithWorkspace && ctx
             ? buildChiefExecutiveTools({
@@ -304,6 +307,7 @@ export async function POST(request: Request) {
         const systemParts = [
           base,
           beacon?.skillBlock,
+          beacon?.correction(),
           chiefToolBundle && beacon?.tools(chiefToolBundle.tools),
           chiefToolBundle ? CHIEF_EXECUTIVE_TOOLS_PROMPT : null,
           projectId ? buildProtocolPrompt(roster) : null,
@@ -340,6 +344,8 @@ export async function POST(request: Request) {
           let steps: Awaited<typeof result.steps> = []
           try {
             steps = await result.steps
+            evidenceForCheck=steps.flatMap(s=>s.toolResults.map(tr=>({toolName:tr.toolName,output:tr.output})))
+            truncated=["length","error","content-filter"].includes(steps.at(-1)?.finishReason??"")
             toolError = steps.some(step => step.content.some(c => c.type === "tool-error") ||
               step.toolResults.some(tr => {
                 const out = tr.output as {ok?:boolean; staged?:boolean; error?:unknown} | null
@@ -536,7 +542,10 @@ export async function POST(request: Request) {
               ...(artifact && { artifactId: artifact.id, artifactTitle: artifact.title, artifactVersion: 1 }),
               ...(allBriefIds.length > 0 ? { briefIds: allBriefIds } : {}),
               ...(toolsUsed.length > 0 ? { toolsUsed } : {}),
-              ...(beacon && { beacon: beacon.snapshot(toolError) }),
+              ...(beacon && { beacon: {...beacon.snapshot(toolError),
+                digest:createHash("sha256").update(storedText).digest("hex"),
+                assessment:checkReply(modelPrompt,storedText,evidenceForCheck,truncated||!!upstreamStreamError),
+              } }),
               trace: { run: traceRun, events: traceEvents },
             },
           })
@@ -577,6 +586,12 @@ export async function POST(request: Request) {
           }).catch(() => null)
         }
       } catch (error) {
+        if(assistantChat && ctx?.role==="owner"){
+          try{
+            await ctx.supabase.rpc("beacon_chat_failure",{p_workspace:ctx.workspaceId,p_conversation:conversationId,p_run:runId})
+              .abortSignal(AbortSignal.timeout(1500))
+          }catch{ /* Preserve the original stream error. */ }
+        }
         const message = error instanceof Error ? error.message : "Failed to process message"
         if (allowFileShadow) {
           await finishRun(conversationId, runId, { status: "failed", error: message }).catch(() => null)

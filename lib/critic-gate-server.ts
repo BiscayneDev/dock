@@ -83,12 +83,11 @@ function extractChatContent(bodyObj: Record<string, unknown> | null): string {
  * (`model: "auto"`, `shipyard.exclude_families: [authorFamily]`, `min_tier: "standard"`).
  *
  * Reads real `x-shipyard-model` and `x-shipyard-cost-usd` headers from the gateway response.
- * Never throws — returns `null` on timeout, network failure, or missing credentials so the
- * worker run fails open cleanly.
+ * Failed attempts return an explicit unavailable verdict, never a pass.
  */
 export async function executeCrossModelCriticPass(
   params: ExecuteCrossModelCriticParams,
-): Promise<CrossModelCritique | null> {
+): Promise<CrossModelCritique> {
   try {
     let apiKey = typeof params.shipyardKey === "string" ? params.shipyardKey.trim() : ""
     if (!apiKey) {
@@ -101,7 +100,7 @@ export async function executeCrossModelCriticPass(
         apiKey = resolved.key.trim()
       }
     }
-    if (!apiKey) return null
+    if (!apiKey) return unavailableCritique({ authorModel: params.authorModel, reason: "missing credentials" })
 
     const baseURL = (
       params.baseUrlOverride?.trim() ||
@@ -151,14 +150,13 @@ export async function executeCrossModelCriticPass(
           },
         }),
         signal: AbortSignal.timeout(60_000),
-      }).catch((e: unknown) => {
-        failures.push(e instanceof Error ? `${e.name}: ${e.message}` : "network error")
+      }).catch(() => {
+        failures.push("network error or timeout")
         return null
       })
       if (!res) return null
       if (!res.ok) {
-        const text = await res.text().catch(() => "")
-        failures.push(`HTTP ${res.status} ${text.slice(0, 160)}`)
+        failures.push(`HTTP ${res.status}`)
         return null
       }
       const bodyObj = (await res.json().catch(() => null)) as Record<string, unknown> | null
@@ -168,22 +166,24 @@ export async function executeCrossModelCriticPass(
         criticModel: parseServedModel(res, bodyObj),
         costUsd: parseHeaderCostUsd(res, bodyObj),
       })
-      return { parsed, rawContent }
+      const finish = Array.isArray(bodyObj?.choices) ? bodyObj.choices[0]?.finish_reason : null
+      if (parsed.verdict === "pass" && finish != null && finish !== "stop") {
+        return { ...parsed, verdict: "unavailable" as const, unavailable: true, summary: "Critique unavailable. Incomplete response." }
+      }
+      return parsed
     }
 
     const first = await callOnce(false)
-    if (first && !first.parsed.unavailable) return first.parsed
-    // One strict retry: an unreadable review must not silently become a pass.
+    if (first && first.verdict !== "unavailable") return first
+    // Retry once. Retain known spend even if neither response was usable.
     const second = await callOnce(true)
-    if (second && !second.parsed.unavailable) {
-      const priorCost = first?.parsed.costUsd ?? 0
-      return { ...second.parsed, costUsd: (second.parsed.costUsd ?? 0) + (priorCost ?? 0) }
-    }
     const last = second ?? first
     if (!last) return unavailableCritique({ authorModel: params.authorModel, reason: failures.join(" | ") || "no response" })
-    return { ...last.parsed, rawSample: last.rawContent.slice(0, 300) }
+    const costUsd = first?.costUsd == null && second?.costUsd == null
+      ? null : (first?.costUsd ?? 0) + (second?.costUsd ?? 0)
+    return { ...last, costUsd }
   } catch {
-    return null
+    return unavailableCritique({ authorModel: params.authorModel, reason: "critic request failed" })
   }
 }
 
@@ -205,7 +205,7 @@ export async function loadRunCritiqueForApproval(
     if (error) return { critique: null, loadError: true }
     const payload = ((run as { payload?: Record<string, unknown> } | null)?.payload ?? {}) as Record<string, unknown>
     const fromPayload = readStoredCrossModelCritique(payload.critique)
-    if (fromPayload) return { critique: fromPayload, loadError: false }
+    if (fromPayload && fromPayload.verdict !== "unavailable") return { critique: fromPayload, loadError: false }
     if (!run) return { critique: null, loadError: false }
     const { data: ev, error: evError } = await admin
       .from("task_run_events")
@@ -216,7 +216,9 @@ export async function loadRunCritiqueForApproval(
       .limit(1)
       .maybeSingle()
     if (evError) return { critique: null, loadError: true }
-    return { critique: readStoredCrossModelCritique((ev as { data?: unknown } | null)?.data), loadError: false }
+    const fromEvent = readStoredCrossModelCritique((ev as { data?: unknown } | null)?.data)
+    // A malformed payload must never hide a blocking event or revive an old pass.
+    return { critique: fromEvent?.p0.length ? fromEvent : fromPayload ?? fromEvent, loadError: false }
   } catch {
     return { critique: null, loadError: true }
   }

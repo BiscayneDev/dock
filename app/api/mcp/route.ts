@@ -157,7 +157,7 @@ async function callTool(
       if (error) throw new Error(error.message)
       if (!run) throw new Error("Run not found in this workspace")
 
-      const { data: critiqueEvent } = await admin
+      const { data: critiqueEvent, error: critiqueError } = await admin
         .from("task_run_events")
         .select("data, created_at")
         .eq("run_id", runId)
@@ -170,9 +170,12 @@ async function callTool(
         run.payload && typeof run.payload === "object" && !Array.isArray(run.payload)
           ? (run.payload as Record<string, unknown>)
           : {}
-      const critique =
-        readStoredCrossModelCritique(critiqueEvent?.data) ??
-        readStoredCrossModelCritique(payloadObj.critique)
+      const stored = readStoredCrossModelCritique(payloadObj.critique)
+      const event = readStoredCrossModelCritique(critiqueEvent?.data)
+      if (critiqueError && (!stored || stored.verdict === "unavailable")) throw new Error("Could not load critique")
+      // Neither source may turn an outstanding blocker or outage into a pass.
+      const critique = stored?.p0.length ? stored : event?.p0.length ? event :
+        stored?.verdict === "unavailable" ? stored : event ?? stored
 
       return {
         run: {

@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto"
 import { prepareBeacon, reportFor } from "@/lib/beacon-server"
 import { guide } from "@/lib/beacon"
 import { validJob } from "@/lib/tinker/contract"
@@ -704,6 +705,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   })
   const hasTools = Object.keys(tools).length > 0
   if (hasTools) systemParts.push(TOOL_DISCIPLINE_INSTRUCTION, beacon.tools(tools))
+  systemParts.push(beacon.correction(run.payload.requiresProposal===true))
   const finalSystem = systemParts.filter(Boolean).join("\n\n") || null
 
   const handleStepFinish = async (step: {
@@ -1057,7 +1059,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
                     isInstanceOwner: creatorPerms.isInstanceOwner,
                     shipyardKey: shipyardGateKey.key,
                     goal: prompt,
-                    deliverable: finalOutput,
+                    deliverable: stagedDiffs.length > 0
+                      ? finalOutput+"\n\n---\nSTAGED CHANGES (review these exact diffs):\n"+stagedDiffs.join("\n\n").slice(0,12000)
+                      : finalOutput,
                     mode,
                     authorModel,
                   })
@@ -1075,7 +1079,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
           admin,
           run.id,
           "cross_model_critique",
-          critique as unknown as Record<string, unknown>,
+          {...critique,outputHash:createHash("sha256").update(finalOutput).digest("hex")},
         ).catch(() => null)
       }
     }

@@ -6,7 +6,7 @@ import { recallOrder } from "../lib/beacon-recall.ts"
 
 const tool = (tool) => ({ kind: "tool_call", data: { tool } })
 const model = (data) => ({ kind: "model_call", data })
-const row = (events, opts = {}) => ({ agent: "builder", status: "succeeded", events, ...opts })
+const row = (events, opts = {}) => ({ agent: "builder", status: "succeeded", assessment:{auto:"pass",check:"Build review"}, events, ...opts })
 const read = tool("github_read_file")
 test("One vote per run, errors and shared corrections count against it", () => {
   const report = beaconReport([

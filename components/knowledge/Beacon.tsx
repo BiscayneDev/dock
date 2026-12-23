@@ -1,6 +1,6 @@
 "use client"
 
-import { BeaconTrends } from "./BeaconTrends"
+import { BeaconTrends, CheckResult } from "./BeaconTrends"
 import { BeaconReview } from "./BeaconReview"
 import type { Observation } from "@/lib/beacon-trends"
 import Link from "next/link"
@@ -17,6 +17,7 @@ type Lesson = {
   agent: string
   uses: number
   wins: number
+  unknown: number
   applied: number
   advice: string
 }
@@ -233,6 +234,8 @@ function Lessons({ lessons }: { lessons: Lesson[] }) {
         <ul className="divide-y divide-[var(--dock-line)]">
           {visible.map((lesson) => {
             const Icon = kinds[lesson.kind]
+            const unknown = lesson.unknown ?? 0
+            const judged = lesson.uses - unknown
             return (
               <li
                 key={[lesson.kind, lesson.agent, lesson.name].join("/")}
@@ -247,7 +250,10 @@ function Lessons({ lessons }: { lessons: Lesson[] }) {
                 </h4>
                 <p className="my-1.5 text-sm leading-relaxed">{lesson.advice}</p>
                 <p className={muted}>
-                  {lesson.wins} of {lesson.uses} successful · Guidance supplied to {runs(lesson.applied)}
+                  {judged ? lesson.wins + " of " + judged + " successful" : "No conclusive outcomes"} ·{" "}
+                  {unknown} inconclusive
+                  <br />
+                  Guidance supplied to {runs(lesson.applied)}
                 </p>
               </li>
             )
@@ -267,7 +273,16 @@ function Lessons({ lessons }: { lessons: Lesson[] }) {
   )
 }
 
-function Recent({ recent, onSaved }: { recent: Report["recent"]; onSaved: () => void }) {
+function Recent({
+  recent,
+  observations,
+  onSaved,
+}: {
+  recent: Report["recent"]
+  observations: Observation[]
+  onSaved: () => void
+}) {
+  const byId = new Map(observations.map((row) => [row.id, row]))
   return (
     <section className="min-w-0">
       <h3 className="mb-2 flex min-h-9 items-center text-base font-medium">Recent runs</h3>
@@ -292,6 +307,14 @@ function Recent({ recent, onSaved }: { recent: Report["recent"]; onSaved: () => 
                 {relativeTime(run.at)}
               </time>
             </div>
+            {byId.has(run.id) && (
+              <details className="mt-1 text-[13px]">
+                <summary className="w-fit cursor-pointer py-1 text-[var(--dock-ink-2)]">
+                  Check details
+                </summary>
+                <CheckResult row={byId.get(run.id)!} />
+              </details>
+            )}
             {run.status === "succeeded" && (
               <BeaconReview id={run.id} surface={run.surface} onSaved={onSaved} />
             )}
@@ -337,7 +360,9 @@ export function Beacon() {
           <h2 id="beacon-heading" className="text-xl font-semibold tracking-tight">
             Beacon
           </h2>
-          <p className={muted}>See what your agents learned and which suggestions they received.</p>
+          <p className={muted}>
+            See where agents improve, what needs a second look and how much the work costs.
+          </p>
         </div>
         <GhostButton onClick={() => setRevision((r) => r + 1)} disabled={loading}>
           <RefreshCw aria-hidden size={14} className={loading ? "motion-safe:animate-spin" : ""} />
@@ -350,14 +375,15 @@ export function Beacon() {
         </summary>
         <div className="mt-2 max-w-prose space-y-2">
           <p>
-            Beacon tracks which tools, skills and knowledge agents use. A success means the run finished
-            without a recorded tool error or a shared request for changes. Single-pass builds also have to
-            finish without a repair. A completed run can still fall short of your expectations.
+            Beacon checks the evidence each task leaves behind, such as a source match, a working preview or
+            an automated review. Passing a check only tells you what that check could verify. Human ratings
+            are optional and appear separately.
           </p>
           <p>
-            After two clean completions and at least 75% success, Beacon can suggest a relevant read tool or
-            favor a skill or document in a tie. Guidance received means the agent saw a suggestion or a
-            preferred match. It may have chosen another approach.
+            Beacon tracks outcomes for tools, skills and knowledge. Inconclusive runs are excluded from each
+            lesson’s success rate. After at least two successes and a 75% success rate, Beacon can suggest a
+            relevant tool or favor a skill or document in a tie. Receiving guidance doesn’t mean the agent
+            followed it.
           </p>
           <p>
             Workspace figures cover the latest 500 runs in 30 days. Reported costs and estimates are shown
@@ -381,7 +407,11 @@ export function Beacon() {
           <>
             <div className="grid gap-8 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:gap-12">
               <Lessons lessons={report.lessons} />
-              <Recent recent={report.recent} onSaved={() => setRevision((n) => n + 1)} />
+              <Recent
+                recent={report.recent}
+                observations={report.observations ?? []}
+                onSaved={() => setRevision((n) => n + 1)}
+              />
             </div>
           </>
         ) : (

@@ -81,7 +81,7 @@ test("parseCrossModelCriticJson parses fenced JSON, derives revise vs pass from 
     authorModel: "claude-sonnet-4-6",
     criticModel: "gpt-4.1",
   })
-  assert.equal(fallback.verdict, "pass")
+  assert.equal(fallback.verdict, "unavailable")
   assert.deepEqual(fallback.p0, [])
 
   const stored = readStoredCrossModelCritique(revise)
@@ -117,7 +117,7 @@ const withP0 = () =>
     costUsd: 0.01,
   })
 const clean = () =>
-  parseCrossModelCriticJson('{"p0":[],"p1":["edge"],"summary":"ok"}', {
+  parseCrossModelCriticJson('{"verdict":"pass","p0":[],"p1":["edge"],"summary":"ok"}', {
     authorModel: "anthropic/claude-opus-5.5",
     criticModel: "openai/gpt-5.4-mini",
     costUsd: 0.02,
@@ -193,4 +193,79 @@ test("decideCriticGate covers every PATCH branch: 409, override note, 503, kill 
     decideCriticGate({ ...base, status: "approved", critique: unavailableCritique({ authorModel: null }) }),
     { kind: "allow", auditNote: "Approved with critique unavailable" },
   )
+})
+
+test("only a complete affirmative critic reply can pass", () => {
+  const meta = { authorModel: "claude-haiku", criticModel: "gpt-5" }
+  const valid = { verdict:"pass", p0:[], p1:[], summary:"Reviewed" }
+  assert.equal(parseCrossModelCriticJson(JSON.stringify(valid), meta).verdict, "pass")
+  for (const value of [
+    {}, { verdict:"pass" }, {...valid, verdict:"revise"}, {...valid, verdict:undefined},
+    {...valid,p0:null}, {...valid,p0:[" "]}, {...valid,p0:[{}]}, {...valid,p1:[123]},
+    {...valid,summary:""}, {...valid,unavailable:true}, [valid],
+  ]) {
+    const result = parseCrossModelCriticJson(JSON.stringify(value),meta)
+    assert.equal(result.verdict,"unavailable")
+    assert.equal(result.unavailable,true)
+    assert.equal(evaluateCriticHardGate(result).blocked,false)
+  }
+  assert.equal(parseCrossModelCriticJson("partial "+JSON.stringify(valid),meta).verdict,"unavailable")
+  const conflict = parseCrossModelCriticJson(JSON.stringify({...valid,p0:["tenant leak"]}),meta)
+  assert.equal(conflict.verdict,"revise")
+  assert.equal(evaluateCriticHardGate(conflict).blocked,true)
+})
+
+test("legacy unavailable stamps and unverified revisions never clear earlier blockers", () => {
+  for (const legacy of [
+    {...clean(),unavailable:true},
+    {...clean(),summary:"Critic output could not be parsed as JSON; failed open."},
+    {...clean(),revised:true},
+    {...clean(),revised:true,reverified:false},
+    {...clean(),p0:[null]},
+    {...clean(),verdict:"unavailable"},
+  ]) {
+    const stored = readStoredCrossModelCritique(legacy)
+    assert.equal(stored.verdict,"unavailable")
+    assert.equal(formatCritiqueProvenanceBadge(stored),"Critique unavailable")
+    const merged = applyReverifiedCritique(withP0(),legacy)
+    assert.equal(merged.verdict,"revise")
+    assert.equal(merged.reverified,false)
+    assert.equal(evaluateCriticHardGate(merged).blocked,true)
+  }
+  const restored = readStoredCrossModelCritique({...clean(),revised:true,reverified:false,preRevisionP0:["tenant leak"]})
+  assert.deepEqual(restored.p0,["tenant leak"])
+  assert.equal(evaluateCriticHardGate(restored).blocked,true)
+  const checked = applyReverifiedCritique(withP0(),clean())
+  assert.equal(readStoredCrossModelCritique(checked).verdict,"pass")
+  assert.equal(applyReverifiedCritique(clean(),null).verdict,"unavailable")
+})
+
+test("gateway retry handles truncation, rejection and missing credentials without false passes", async () => {
+  const {registerHooks} = await import("node:module")
+  const hooks = registerHooks({
+    resolve(specifier,ctx,next) {
+      if (specifier === "@/lib/critic-gate") return {shortCircuit:true,url:new URL("../lib/critic-gate.ts",import.meta.url).href}
+      if (specifier === "@/lib/shipyard-connect-server") return {shortCircuit:true,url:"data:text/javascript,export const inferenceOrigin=()=>'',resolveRuntimeShipyardKey=async()=>({source:'none'})"}
+      return next(specifier,ctx)
+    },
+  })
+  let execute
+  try {
+    execute = (await import("../lib/critic-gate-server.ts")).executeCrossModelCriticPass
+  } finally { hooks.deregister() }
+  const content = JSON.stringify({verdict:"pass",p0:[],p1:[],summary:"Reviewed"})
+  const params = { authorModel:"claude-haiku",shipyardKey:"fixture",baseUrlOverride:"https://example.test" }
+  const reply = finish => Response.json({choices:[{message:{content},finish_reason:finish}]},{headers:{"x-shipyard-cost-usd":"0.02","x-shipyard-model":"gpt-5"}})
+  const missing = await execute({...params,shipyardKey:""})
+  assert.equal(missing.verdict,"unavailable")
+  const truncated = await execute({...params,fetchImpl:async()=>reply("length")})
+  assert.equal(truncated.verdict,"unavailable")
+  assert.equal(truncated.costUsd,0.04)
+  const failed = await execute({...params,fetchImpl:async()=>new Response("private upstream error",{status:429})})
+  assert.equal(failed.verdict,"unavailable")
+  assert.doesNotMatch(failed.summary,/private upstream/)
+  let calls=0
+  const recovered = await execute({...params,fetchImpl:async()=>reply(++calls===1?"length":"stop")})
+  assert.equal(recovered.verdict,"pass")
+  assert.equal(recovered.costUsd,0.04)
 })

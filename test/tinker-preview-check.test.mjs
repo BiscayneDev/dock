@@ -1,0 +1,151 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { runInNewContext } from "node:vm"
+import ts from "typescript"
+import { documentFrom, readRef } from "../lib/tinker/contract.ts"
+import { isUuid } from "../lib/mcp-protocol.ts"
+
+const read = name => readFileSync(new URL("../app/tinker/" + name, import.meta.url), "utf8")
+const hash = input => createHash("sha256").update(input).digest("hex")
+const runId = "e966bec6-4c90-47fd-a57e-5b9a71a56b01"
+const html = '<!doctype html><html><body><button data-smoke onclick="this.textContent=2">1</button><script>let x=0</script></body></html>'
+const body = { conversationId: "thread", runId, htmlHash: hash(html), passed: true }
+const row = { id:runId, workspace_id:"ws", owner_id:"owner", status:"succeeded", output:"\n" + html,
+  payload:{ tinker:{ version:1, chief:"chief", parentRunId:null } } }
+
+function harness() {
+  const writes = []
+  const reader = {
+    from(table) {
+      assert.equal(table, "task_runs")
+      const query = {}
+      return { select() { return this }, eq(k,v) { query[k]=v; return this },
+        maybeSingle() { return { data:Object.entries(query).every(([k,v]) => row[k]===v) ? row : null } } }
+    },
+  }
+  const adminClient = () => ({
+    from(table) {
+      assert.equal(table, "tinker_preview_checks")
+      return { upsert(data, options) {
+        assert.equal(options.onConflict, "workspace_id,owner_id,run_id,output_hash")
+        writes.push({...data})
+        return {error:null}
+      } }
+    },
+  })
+  const tinkerAccess = async (req, requiresThread) => {
+    assert.equal(requiresThread, true)
+    if(req.denied) return new Response(null,{status:403})
+    return {body:req.body,ctx:{supabase:reader,workspaceId:req.workspaceId,userId:req.userId}}
+  }
+  const exports = {}
+  const {outputText} = ts.transpileModule(read("preview-check/route.ts"), {
+    compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+  })
+  runInNewContext(outputText, { exports, Response, require:()=>({isUuid,documentFrom,readRef,createHash,adminClient,tinkerAccess}) })
+  const send = async (fields={},scope={}) => (await exports.POST({
+    workspaceId:"ws", userId:"owner", ...scope, body:{...body,...fields},
+  })).status
+  return {send,writes}
+}
+
+test("records only a boolean against the stored output fingerprint, including failed checks", async () => {
+  const {send,writes}=harness()
+  for (const passed of [false,true]) {
+    assert.equal(await send({passed}),204)
+    const {checked_at,...values}=writes.at(-1)
+    assert.ok(Number.isFinite(Date.parse(checked_at)))
+    assert.deepEqual(values,{workspace_id:"ws",owner_id:"owner",run_id:runId,output_hash:hash(row.output),passed})
+  }
+})
+
+test("rejects invalid checks and stale, foreign or unauthorized revisions", async () => {
+  const {send,writes}=harness()
+  assert.equal(await send({passed:"true"}),400)
+  assert.equal(await send({runId:[runId]}),400)
+  assert.equal(await send({message:"browser error"}),400)
+  assert.equal(await send({htmlHash:hash("old")}),409)
+  assert.equal(await send({}, {workspaceId:"other"}),404)
+  assert.equal(await send({}, {userId:"other"}),404)
+  assert.equal(await send({}, {denied:true}),403)
+  assert.equal(writes.length,0)
+})
+
+const canvas = read("canvas.html")
+const section = (a,b) => canvas.slice(canvas.indexOf(a),canvas.indexOf(b,canvas.indexOf(a)))
+const opening = section("async function openRun(", "async function recentRuns(")
+const reporting = section("async function htmlDigest(", "function checkHTML(")
+
+test("the canvas retries failed persistence without rechecking or leaking HTML", async () => {
+  const attempts = []
+  const context = {
+    crypto, TextEncoder, URLSearchParams, location:{search:"?thread=thread"},
+    fetch:async (url,opts) => {
+      assert.equal(url,"/tinker/preview-check")
+      assert.equal(opts.keepalive,true)
+      attempts.push(JSON.parse(opts.body))
+      return {status:attempts.length===1?503:204}
+    },
+  }
+  const report=runInNewContext(reporting+"\nreportPreview",context)
+  await report({runId,html},false)
+  assert.deepEqual(attempts,[{...body,passed:false},{...body,passed:false}])
+})
+
+test("existing cards do not manufacture passes and a failed check prevents opening", async () => {
+  const reports=[]
+  const board={items:[]}
+  const revision={runId,html}
+  const ctx={board,runRequest:async()=>revision,versioned:(_,d)=>d,AbortController,
+    selected:new Set(),refreshPick(){},center(){},showResult:d=>board.items.push(d),
+    reportPreview:async (_,pass)=>reports.push(pass),checkHTML:async()=>{throw Error("Broken")}}
+  const open=runInNewContext(opening+"\nopenRun",ctx)
+  await assert.rejects(open(runId),/couldn’t start/)
+  assert.equal(board.items.length,0)
+  ctx.checkHTML=async()=>{}
+  await open(runId)
+  await open(runId)
+  assert.deepEqual(reports,[false,true])
+})
+
+test("real sandbox smoke probe separates working and inert buttons", {skip:!process.env.CHROME_BIN}, async t=>{
+  const {default:puppeteer}=await import("puppeteer-core")
+  const browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN,headless:true,pipe:true})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  await page.setContent("<body></body>")
+  await page.addScriptTag({content:[
+    'const uid=()=>crypto.getRandomValues(new Uint32Array(2)).join("-"),scene=a=>a.html',
+    section("function isTracker(", "function card("),
+    section("function requiredButtons(", "async function submitChief("),
+  ].join("\n")})
+  const check=source=>page.evaluate(async doc=>{
+    try {await window.checkHTML({html:doc},new AbortController().signal); return true}
+    catch(e){return e.message}
+  },source)
+  assert.equal(await check(html),true)
+  assert.match(await check(html.replace("this.textContent=2","void 0")),/no visible feedback/)
+})
+
+test("instant previews count only after an identical saved commit", async () => {
+  const reports=[]
+  const ctx = {
+    building:false, controller:null, dockTurn:{fresh:true}, embedded:true, queuedBuilds:100,
+    $:selector=>({value:selector==="#ask"?"Build a CRM":"auto"}), AbortController,
+    statusLine(){}, refreshPick(){}, notifyDock(){}, checkHTML:async()=>{},
+    runRequest:async action=>action==="prepare"?{available:true,html}:{runId,html:"different"},
+    openRun:async()=>({name:"Tracker"}), reportPreview:async (revision,pass)=>reports.push([revision.runId,pass]),
+  }
+  const submit=runInNewContext(section("async function submitChief(", "function setupChief(")+"\nsubmitChief",ctx)
+  const event={preventDefault(){}}
+  await submit(event)
+  assert.equal(reports.length,0)
+  ctx.runRequest=async action=>action==="prepare"?{available:true,html}:{runId,html}
+  await submit(event)
+  assert.deepEqual(reports,[[runId,true]])
+  ctx.checkHTML=async()=>{throw Error("Failed")}
+  await submit(event)
+  assert.equal(reports.length,1)
+})

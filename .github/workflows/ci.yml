@@ -21,7 +21,7 @@ jobs:
       - run: npm run build
       - run: node --experimental-strip-types --test test/agency.test.mjs test/tinker-sync.test.mjs test/tinker-platform.test.mjs test/github-index.test.mjs test/inbox-build.test.mjs test/cloud-integrations.test.mjs test/tracker.test.mjs test/tinker-intent.test.mjs test/knowledge-graph.test.mjs
 
-      - run: node --experimental-strip-types --test test/beacon.test.mjs test/beacon-trends.test.mjs test/chat-learning.test.mjs test/run-learning.test.mjs test/source-recall.test.mjs test/knowledge-source-link.test.mjs
+      - run: node --experimental-strip-types --test test/critic-gate.test.mjs test/tinker-preview-check.test.mjs test/beacon-quality.test.mjs test/beacon.test.mjs test/beacon-trends.test.mjs test/chat-learning.test.mjs test/run-learning.test.mjs test/source-recall.test.mjs test/knowledge-source-link.test.mjs
       - run: |
           python3 -m venv "$RUNNER_TEMP/graphify"
           "$RUNNER_TEMP/graphify/bin/pip" install -r requirements.txt

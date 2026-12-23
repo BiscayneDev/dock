@@ -128,7 +128,7 @@ export const MCP_TOOLS: ToolDefinition[] = [
   {
     name: "dock_get_run",
     description:
-      "Read one task run by id, including status, deliverable output, spend, and any cross-model P0/P1 critique verdict.",
+      "Read one task run by id, including status, deliverable output, spend, and the cross-model critique. Verdict is pass, revise, or unavailable. A missing or unavailable critique is unverified.",
     inputSchema: {
       type: "object",
       properties: { runId: { type: "string" } },

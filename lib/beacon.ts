@@ -1,8 +1,9 @@
+import type { Assessment } from "./beacon-quality.ts"
 import { rollupRunEventsEconomics, type RunEventLike } from "./run-economics.ts"
 
 type Kind = "Tool" | "Skill" | "Knowledge"
 type Signal = { kind: Kind; name: string }
-type Lesson = Signal & { agent: string; uses: number; wins: number; applied: number }
+type Lesson = Signal & { agent: string; uses: number; unknown: number; wins: number; applied: number }
 export type Evidence = {
   id: string
   agent: string
@@ -10,6 +11,8 @@ export type Evidence = {
   at_time: string
   surface: string
   events: RunEventLike[] | null
+  assessment?: Assessment
+  positive?: boolean
   negative: boolean
 }
 
@@ -24,19 +27,27 @@ const intents = new Map([
   ["inspect_workspace", /\b(workspace|agents?|ventures?|runs?)\b/i],
   ["web_search", /\b(research|search|latest|competitors?)\b/i],
 ])
+const proposalCheck = "Verify proposal delivery"
+const jsonCheck = "Verify JSON format"
+const bulletCheck = "Verify bullet count"
+const checks = new Set([proposalCheck, jsonCheck, bulletCheck])
+const needsCheck = (s: Lesson) =>
+  s.kind === "Skill" && checks.has(s.name) && s.uses - s.unknown > s.wins && !eligible(s)
 export const draftSkill = "Single-pass Tinker build"
 export const keyOf = (s: Signal) => s.kind + "/" + s.name
 const valid = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0
 const list = (x: unknown): unknown[] => (Array.isArray(x) ? x.slice(0, 32) : [])
-const eligible = (s: Lesson) => s.wins >= 2 && s.wins / s.uses >= 0.75
+const eligible = (s: Lesson) => s.wins >= 2 && s.wins / (s.uses - s.unknown) >= 0.75
 const simplify = (s: Lesson) =>
-  s.kind === "Skill" && s.name === draftSkill && s.uses - s.wins >= 2 && !eligible(s)
+  s.kind === "Skill" && s.name === draftSkill && s.uses - s.unknown - s.wins >= 2 && !eligible(s)
 function advice(s: Lesson) {
+  if (needsCheck(s)) return "Ask the agent to double-check this requirement on the next matching request."
+  if (checks.has(s.name)) return "Track whether requested output requirements were met."
   if (simplify(s))
     return "Ask Chief and Builder for a smaller first draft after repeated repairs or failed builds."
   if (s.kind === "Tool" && !intents.has(s.name))
     return "Tracked for review only. Beacon cannot authorize this action."
-  if (!eligible(s)) return "Watching for at least two clean completions and a 75% success rate."
+  if (!eligible(s)) return "Watching for at least two verified successes and a 75% success rate."
   if (s.kind === "Tool") return "Suggest this tool for matching requests when it is available."
   if (s.name === draftSkill)
     return "Keep the standard build instructions while first drafts consistently pass."
@@ -62,7 +73,7 @@ function cost(events: RunEventLike[]) {
   return { usd: estimated ? estimates + (total ?? 0) : total, estimated }
 }
 
-export function beaconReport(rows: Evidence[], recentLimit=12) {
+export function beaconReport(rows: Evidence[], recentLimit = 12) {
   const stats = new Map<string, Lesson>()
   let reportedUsd = 0,
     estimatedUsd = 0,
@@ -92,11 +103,30 @@ export function beaconReport(rows: Evidence[], recentLimit=12) {
     }
     const drafts = events.filter((e) => e.kind === "model_call" && e.data?.role === "builder").length
     if (row.surface === "Tinker" && drafts) add("Skill", draftSkill)
+    const check = row.assessment?.check
+    const requirement =
+      check === "JSON format"
+        ? jsonCheck
+        : check === "Bullet count"
+          ? bulletCheck
+          : row.assessment?.proposal
+            ? proposalCheck
+            : null
+    if (requirement) add("Skill", requirement)
+    if (row.assessment?.excluded) signals.clear()
+    const quality = row.assessment?.auto ?? "unknown"
     for (const [key, s] of signals) {
       const id = JSON.stringify([row.agent, key])
-      const item = stats.get(id) ?? { ...s, agent: row.agent, uses: 0, wins: 0, applied: 0 }
+      const item = stats.get(id) ?? { ...s, agent: row.agent, uses: 0, unknown: 0, wins: 0, applied: 0 }
       item.uses++
-      if (clean && !(s.name === draftSkill && drafts > 1)) item.wins++
+      const repaired = s.name === draftSkill && drafts > 1
+      const unrelated = (requirement === jsonCheck || requirement === bulletCheck) && s.name !== requirement
+      if (unrelated && !row.negative && !row.positive) {
+        item.unknown++
+      } else if (clean && !repaired && quality !== "fail") {
+        if (quality === "pass" || row.positive) item.wins++
+        else item.unknown++
+      }
       stats.set(id, item)
     }
     const amount = cost(events)
@@ -144,7 +174,9 @@ export function guide(lessons: Lesson[], agent: string, request: string) {
   const history = lessons.filter((s) => s.agent === agent)
   const used = new Map<string, Signal>(),
     applied = new Set<string>()
-  const favorites = history.filter(eligible).filter((s) => s.kind !== "Tool" && s.name !== draftSkill)
+  const favorites = history
+    .filter(eligible)
+    .filter((s) => s.kind !== "Tool" && s.name !== draftSkill && !checks.has(s.name))
   const compact = history.find((s) => simplify(s))
   return {
     prefer: favorites.map((s) => s.name),
@@ -152,6 +184,22 @@ export function guide(lessons: Lesson[], agent: string, request: string) {
       const key = keyOf({ kind, name })
       if (used.size < 24 && name.length <= 160) used.set(key, { kind, name })
       if (favorites.some((s) => keyOf(s) === key)) applied.add(key)
+    },
+    correction(requiresProposal = false) {
+      const check = history.find(
+        (s) =>
+          needsCheck(s) &&
+          ((requiresProposal && s.name === proposalCheck) ||
+            (s.name === jsonCheck && /\bjson\b/i.test(request)) ||
+            (s.name === bulletCheck && /\bbullets?\b/i.test(request))),
+      )
+      if (!check) return ""
+      applied.add(keyOf(check))
+      if (check.name === proposalCheck)
+        return "Before claiming success, verify that the required proposal was staged. If blocked, say so. Never bypass approvals."
+      if (check.name === jsonCheck)
+        return "When JSON only is requested, verify the response parses without surrounding prose or fences."
+      return "Count the requested bullets before sending."
     },
     tools(available: object) {
       const match = history.find(

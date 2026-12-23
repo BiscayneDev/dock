@@ -91,7 +91,7 @@ export function DecisionCard({
     (typeof item.raw?.requested_by_run === "string" ? item.raw.requested_by_run : null)
 
   const inlineCritique = useMemo(() => {
-    if (critiqueProp) return critiqueProp
+    if (critiqueProp) return readStoredCrossModelCritique(critiqueProp)
     const fromRaw = readStoredCrossModelCritique(item.raw?.critique)
     if (fromRaw) return fromRaw
     const rawPayload =
