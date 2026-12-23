@@ -1,11 +1,12 @@
 "use client"
 
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useSearchParams } from "next/navigation"
 import { MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle } from "lucide-react"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
 import { getText, type AgentDef } from "./shared"
+import { isNewArtifact } from "./tinker-intent"
 import s from "./Tinker.module.css"
 
 export function useTinkerEnabled(){
@@ -31,9 +32,10 @@ type Props = {
   composer:(canvas?:CanvasControls)=>ReactNode; input:string; setInput:(value:string)=>void
   busy:boolean; messages:UIMessage[]; refresh:()=>Promise<void>; scroll:()=>void
   children:ReactNode; jump?:{id:string}
+  requested?:string; catalogReady:boolean; onConsume:()=>void
 }
 type Turn = {id:string; prompt:string; agent:string; name:string}
-export function Tinker({model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump}:Props) {
+export function Tinker({model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,requested,catalogReady,onConsume}:Props) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [ready,setReady] = useState(false)
   const [wasMounted,setWasMounted] = useState(open)
@@ -41,14 +43,14 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
   const [progress,setProgress] = useState("")
   const [error,setError] = useState("")
   const [turn,setTurn] = useState<Turn>()
-  const lastJump = useRef(jump)
+  const lastJump = useRef<Props["jump"]>(undefined)
   const build = useSearchParams().get("build")
   const focused = useRef<string | null>(null)
   const base=useRef<HTMLDivElement>(null)
   const [sync,setSync]=useState({text:"Syncing…",warning:false})
   const focus=()=>base.current?.querySelector("textarea")?.focus({preventScroll:true})
   const mounted = open || !!turn
-  if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setError("");setSelection("")}
+  if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
   function post(action:string, data:Record<string,unknown>={}) {
     frame.current?.contentWindow?.postMessage({action,...data},location.origin)
   }
@@ -84,10 +86,10 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     if(open){requestAnimationFrame(scroll);focus()}
   },[open,messages,scroll])
   useEffect(()=>{
-    if(ready && open && jump && lastJump.current!==jump){
+    if(ready && open && sync.text === "Synced" && jump && lastJump.current!==jump){
       lastJump.current=jump;post("focus",{experiment:jump.id})
     }
-  },[jump,open,ready])
+  },[jump,open,ready,sync.text])
   // Let the remote layout arrive before opening a revision on a new device.
   useEffect(()=>{
     if (ready && open && sync.text === "Synced" && build && /^[a-f0-9-]{36}$/.test(build) && focused.current !== build) {
@@ -95,6 +97,25 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
       post("focus", {experiment: build})
     }
   }, [ready, open, sync.text, build])
+  // Claim each handoff before posting. Repeated iframe ready messages and
+  // Strict Mode effects must never enqueue a second build.
+  const claimed = useRef(false)
+  const consume = useEffectEvent((submit: boolean) => {
+    onConsume()
+    if (submit) send()
+  })
+  useEffect(() => {
+    if (!requested) {
+      claimed.current = false
+      return
+    }
+    if (claimed.current) return
+    // Changing the prompt or switching back to Chat cancels a pending handoff.
+    const cancelled = !open || input !== requested
+    if (!cancelled && (!ready || sync.text !== "Synced" || !catalogReady || busy || turn)) return
+    claimed.current = true
+    consume(!cancelled)
+  }, [requested, open, input, ready, sync.text, catalogReady, busy, turn])
   function send(){
     if(turn){post("stop");return}
     const prompt=input.trim()
@@ -103,18 +124,23 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     const next={prompt,id:crypto.randomUUID(),agent:agent.id,name:agent.name}
     setTurn(next);setProgress("Reading your idea…");setError("");setInput("")
     const context=messages.slice(-6).map(m=>m.role+" · "+getText(m).split("--- Attached:")[0].slice(-650)).join("\n").slice(-1350)
-    post("create",{...next,context,conversationId,model})
+    post("create",{...next,context,conversationId,model,fresh:isNewArtifact(prompt)})
   }
   return <div className={open?s.split:s.closed}>
     <div className={s.thread}>
       {children}
       <div ref={base}>
         {open && error && <p role="alert" className="px-3 py-2 text-sm text-amber-600">{error}</p>}
+        {open && requested && !error && (
+          <p role="status" className="px-3 py-2 text-sm text-[var(--ink-2)]">
+            {sync.warning ? "Your idea is still here. Resolve the sync issue below to start building." : "Getting your canvas ready…"}
+          </p>
+        )}
         {open && turn && <div className={s.status} role="status">
           <span>{turn.prompt}</span><b>{progress}</b>
         </div>}
         {composer(open ? {send,selection,clear:()=>post("clear"),tools:()=>post("tools"),fit:()=>post("fit"),recent:()=>post("recent"),
-          busy:!ready||!!turn,stop:turn?()=>post("stop"):undefined} : undefined)}
+          busy:!ready||!!turn||!!requested,stop:turn?()=>post("stop"):undefined} : undefined)}
         {open && <div className={s.sync}>
           <button type="button" onClick={()=>post("sync")} data-warning={sync.warning} aria-live="polite">
             {sync.warning?<CloudOff size={14}/>:sync.text==="Synced"?<CloudCheck size={14}/>:<LoaderCircle size={14}/>}

@@ -7,6 +7,7 @@ import { Copy, Check, RotateCcw, ChevronRight } from "lucide-react"
 import { getText, type AgentDef, type ProjectOption } from "./shared"
 import { TraceWaterfall } from "@/components/runs/TraceWaterfall"
 import type { ConversationEvent, ConversationRun } from "@/lib/conversations"
+import { tinkerIntent } from "./tinker-intent"
 import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
@@ -221,7 +222,7 @@ function AnswerMessage({
 const sentInitialPrompts = new Set<string>()
 
 export function ChatThread({
-  tinkering = false, sketchDraft, onTinker,
+  tinkering = false, sketchDraft, onTinker, autoTinker, onSketchConsumed,
   conversationId,
   agent,
   agents,
@@ -239,6 +240,8 @@ export function ChatThread({
 }: {
   tinkering?: boolean
   sketchDraft?: string
+  autoTinker?: boolean
+  onSketchConsumed?: () => void
   onTinker?: () => void
   conversationId: string
   agent: AgentDef
@@ -256,6 +259,7 @@ export function ChatThread({
   projectEditable?: boolean
 }) {
   const [input, setInput] = useState(initialMessages.length ? "" : sketchDraft ?? "")
+  const [requested, setRequested] = useState(initialMessages.length ? undefined : sketchDraft || undefined)
   const [jump,setJump] = useState<{id:string}>()
   const log = useRef<HTMLDivElement>(null)
   const scrollThread = useCallback(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[])
@@ -353,9 +357,30 @@ export function ChatThread({
     }
   }
 
-  function submit() {
+  function submit(sendToCanvas?: () => void) {
     const text = input.trim()
     if ((!text && attachments.length === 0) || busy) return
+    if (onTinker && (sendToCanvas || (autoTinker && !background && !attachments.length))) {
+      const intent = tinkerIntent(text, messages.slice(-20).map(message => ({
+        role: message.role,
+        text: message.role === "user" ? getText(message) : "",
+        experiment: (message.metadata as { experiment?: string } | undefined)?.experiment,
+      })))
+      // The canvas already handles normal build and revision prompts. Resolve
+      // navigation requests here too so they never become a literal build.
+      if (intent && (!sendToCanvas || intent.action === "open" || intent.prompt !== text)) {
+        if (intent.action === "create") {
+          setInput(intent.prompt)
+          setRequested(intent.prompt)
+        } else {
+          setInput("")
+          if (intent.experiment) setJump({ id: intent.experiment })
+        }
+        onTinker()
+        return
+      }
+    }
+    if (sendToCanvas) return sendToCanvas()
     const body = attachments.map((a) => `\n\n--- Attached: ${a.name} ---\n${a.content}`).join("")
     setInput("")
     setAttachments([])
@@ -380,7 +405,9 @@ export function ChatThread({
     : undefined
 
   return (
-    <Tinker model={model} open={tinkering} conversationId={conversationId} agent={agent}
+    <Tinker requested={requested} catalogReady={catalog.loaded}
+      onConsume={() => { setRequested(undefined); onSketchConsumed?.() }}
+      model={model} open={tinkering} conversationId={conversationId} agent={agent}
       composer={canvas => (
       <div ref={composer} className={tinkering ? "px-2 pt-2 pb-1" : "mx-auto w-full max-w-[740px] px-3 pb-5 pt-2 md:px-6"}>
         {!tinkering && attachError && (
@@ -391,7 +418,7 @@ export function ChatThread({
         <Composer
           value={input}
           onChange={setInput}
-          onSubmit={canvas?.send ?? submit}
+          onSubmit={() => submit(canvas?.send)}
           tinker={canvas}
           onStop={canvas ? canvas.stop : busy ? stop : undefined}
           placeholder={canvas?.selection ? "What should change?" : canvas ? "Describe an experiment…" : `Message ${agent.name}…`}

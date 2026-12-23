@@ -6,9 +6,11 @@ import { createCapturingFetch, createShipyardCapture } from '../inference/shipya
 import { inferenceOrigin, resolveRuntimeShipyardKey } from '../shipyard-connect-server'
 import { addEvent, addSpend, heartbeat, type TaskRun } from '../queue'
 import { canSpend, centsFromUsd, EVENT } from '../task-runs'
-import { orchestrateExperiment, readRef } from './contract'
+import { orchestrateExperiment, readRef, builderInstruction } from './contract'
 import { loadRoster } from '../briefs-store'
 import { codingAgent } from './delegate'
+import { checkedDocument } from './validate'
+import { trackerDocument } from './tracker'
 import { readRevision } from './runs'
 
 // Executed only after the queue has claimed the run and checked its budget.
@@ -24,7 +26,10 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
   const previous=ref.parentRunId?await readRevision(db,run,ref.parentRunId):null
   const builderModel=run.model
   let spentCents=run.spentCents
-  const output=await orchestrateExperiment(String(run.payload.prompt),previous?.html,async step=>{
+  const request = String(run.payload.prompt)
+  const instant = !previous && trackerDocument(request)
+  if (instant) return { output: checkedDocument(instant), spentCents }
+  const generate: Parameters<typeof orchestrateExperiment>[2] = async step=>{
     if(!canSpend(spentCents,estimate,run.budgetCents))throw Error('Budget exhausted')
     const capture=createShipyardCapture()
     const resolved=buildModel(step.role==='chief'?process.env.DOCK_TINKER_MODEL||resolveModelRef(ref.chief)||builderModel:builderModel,capture)
@@ -52,6 +57,15 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
       costUsd:telemetry?.costUsd??null,estimated:reported===null})
     if(reported===null)await addEvent(db,run.id,EVENT.costUnknown,{chargedCents:cost})
     return result.text
-  })
+  }
+  const draft=await orchestrateExperiment(request,previous?.html,generate)
+  let output=draft && checkedDocument(draft)
+  if(!output && canSpend(spentCents,estimate,run.budgetCents) && deadline-Date.now()>20000){
+    output=checkedDocument(await generate({
+      role:'builder',maxOutputTokens:6500,
+      system:builderInstruction+' Your first draft was incomplete or invalid. Rebuild a smaller complete document. Use plain classic scripts and check string quoting.',
+      prompt:JSON.stringify({request,source:previous?.html,invalidDraft:draft?.slice(0,12000)}),
+    }))
+  }
   return {output,spentCents}
 }

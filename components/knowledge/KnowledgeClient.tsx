@@ -25,12 +25,13 @@ import {
   typeBadge,
 } from "./format"
 import { GhostButton } from "./badges"
+import { Connections } from "./Connections"
 import { GithubSync } from "./GithubSync"
 import { DocViewer } from "./DocViewer"
 import { FlagsQueue } from "./FlagsQueue"
 import { ProposalQueue } from "./ProposalCard"
 
-type KnowledgeTab = "library" | "curation"
+type KnowledgeTab = "library" | "curation" | "connections"
 
 const TYPE_TABS: Array<{ id: TypeFilter; label: string }> = [
   { id: "all", label: "All" },
@@ -48,6 +49,7 @@ const STATUS_TABS: Array<{ id: StatusFilter; label: string }> = [
 ]
 
 function normalizeKnowledgeTab(raw: string | null): KnowledgeTab {
+  if (raw === "connections") return raw
   if (raw === "curation" || raw === "flags" || raw === "proposals") return "curation"
   return "library"
 }
@@ -109,6 +111,7 @@ function KnowledgeInner() {
   const [docs, setDocs] = useState<KnowledgeDocument[]>([])
   const [docsLoading, setDocsLoading] = useState(true)
   const [docsError, setDocsError] = useState<string | null>(null)
+  const [graphVersion, setGraphVersion] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const [flags, setFlags] = useState<KnowledgeFlag[]>([])
@@ -359,7 +362,7 @@ function KnowledgeInner() {
           </div>
         </div>
 
-        <GithubSync refresh={loadDocs} />
+        <GithubSync refresh={async () => { setGraphVersion(v => v + 1); await loadDocs() }} />
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div
             role="tablist"
@@ -388,6 +391,11 @@ function KnowledgeInner() {
                   {docs.length}
                 </span>
               )}
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === "connections"}
+              onClick={() => setTab("connections")}
+              className="min-h-8 rounded-md px-3 text-[13px] text-[var(--dock-ink-2)] aria-selected:bg-[var(--dock-selection)] aria-selected:text-[var(--dock-ink)]">
+              Connections
             </button>
             <button
               type="button"
@@ -426,7 +434,15 @@ function KnowledgeInner() {
         </div>
       </header>
 
-      {activeTab === "library" ? (
+      {activeTab === "connections" ? (
+        <Connections key={graphVersion} read={docId => {
+          setSearchInput(docId)
+          setDebouncedQuery(docId)
+          setStatusFilter("all")
+          setSelectedId(null)
+          router.replace("/knowledge?type=github", { scroll: false })
+        }} />
+      ) : activeTab === "library" ? (
         <section className="flex flex-col gap-3">
           {/* Compact single-row filter + live search toolbar */}
           <div className="flex flex-wrap items-center gap-2">

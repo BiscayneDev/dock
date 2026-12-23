@@ -500,7 +500,7 @@ function initDock(){
   dockTurn=d;$('#ask').value=d.prompt
   const ask=/^(?:what|why|how|which|who|where|tell me|explain|suggest|brainstorm|do you|could we|can we|is there|give me (?:ideas|suggestions))/i.test(d.prompt)
   const edit=/^(?:can|could) we (?:add|remove|update|change|make|build|try|give|replace|turn|move|switch|create|redesign|use)\b/i.test(d.prompt)
-  $('#intent').value=ask&&!edit?'talk':'auto'
+  $('#intent').value=ask&&!edit&&!d.fresh?'talk':'auto'
   welcome.hidden=true
   try{await submitChief({preventDefault(){}})}catch(err){notifyDock('failed',{text:err.message})}
   finally{dockTurn=null;window.reveal()}
@@ -827,19 +827,32 @@ function checkHTML(a,signal,prompt=''){
 async function submitChief(e){
  e.preventDefault()
  if(building){controller.abort();return}
- const prompt=$('#ask').value.trim(),s=structuredClone(parts())
+ const prompt=$('#ask').value.trim(),s=dockTurn?.fresh?[]:structuredClone(parts())
  if(!prompt)return
  if(!embedded||!queuedBuilds)return notifyDock('failed',{text:'Build queue unavailable.'})
  if($('#intent').value==='talk')return notifyDock('failed',{text:'Switch to Chat for questions, or describe a change to build.'})
  building=true;controller=new AbortController()
  try{
+   statusLine('Preparing your canvas…')
+   if(!s.length){
+     const prepared=await runRequest('prepare',{prompt})
+     if(controller.signal.aborted)throw Error('Stopped')
+     if(prepared.available){
+       statusLine('Checking your tracker…')
+       await checkHTML({html:prepared.html},controller.signal)
+       const revision=await runRequest('commit',{prompt})
+       if(!revision.runId || revision.html!==prepared.html)throw Error('The preview changed. Please try again.')
+       const draft=await openRun(revision.runId,revision)
+       return notifyDock('done',{experiment:revision.runId,text:draft.name+' is ready. '+(draft.name.includes('Accelerator pipeline')?'I added three programs to research, with official sites in Notes. Check eligibility and deadlines before applying.':'Try changing a stage or adding a company. The examples are fictional.')+' Edits sync with this canvas.'})
+     }
+   }
    const job=await queueBuild(prompt,s)
    const experiment=job.runId
    const finish=text=>notifyDock('done',{experiment,text})
    for(let i=0;i<60;i++){
      if(!i)statusLine('Queued for Chief')
      await new Promise(resolve=>setTimeout(resolve,5000))
-     if(controller.signal.aborted)break
+     if(controller.signal.aborted)throw Error('Stopped watching this build. It may still finish in Recent experiments.')
      const result=await runRequest('list').catch(()=>null)
      const run=result?.runs.find(r=>r.id===experiment)
      if(!run)continue
@@ -848,12 +861,12 @@ async function submitChief(e){
        try{
          const draft=await openRun(experiment)
          return finish(draft.name+' is ready. Try it on the canvas or select it to make another revision.')
-       }catch{return finish('Build saved. Reopen it from Canvas → Recent experiments to check the preview.')}
+       }catch{return notifyDock('failed',{text:'The preview didn’t open. Your request is still here. Send it again to rebuild.'})}
      }
      if(['failed','cancelled','canceled','blocked'].includes(run.status))
-       return notifyDock('done',{text:'Build '+run.status+' · '+experiment.slice(0,8)+'. Check the run before retrying.'})
+       return notifyDock('failed',{text:'Builder couldn’t finish this version. Your canvas is unchanged. Try again or simplify the request.'})
    }
-   finish('Run '+experiment.slice(0,8)+' was submitted. Check Canvas → Recent experiments for the result.')
+   notifyDock('failed',{text:'Still waiting for Builder. Check Recent experiments before sending another request.'})
  }catch(err){notifyDock('failed',{text:err.message})}
  finally{building=false;refreshPick();statusLine('')}
 }
@@ -904,7 +917,12 @@ function save(){
 }
 function keep(){undo.push(JSON.stringify(board));if(undo.length>25)undo.shift()}
 function revert(){if(!undo.length)return;board=JSON.parse(undo.pop());active=null;render();fit()}
+function isTracker(a){return a?.kind==='html' && a.html.includes('<meta name="dock-tracker" content="1">')}
 function frame(f,a){f.setAttribute('sandbox','allow-scripts');f.title=a.name
+ if(isTracker(a))f.onload=()=>{
+   f.contentWindow?.postMessage({action:'tracker-connected'},'*')
+   if(a.trackerState)f.contentWindow?.postMessage({action:'tracker-load',state:a.trackerState},'*')
+ }
  f.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src blob: data:; font-src data:; base-uri \'none\'; form-action \'none\'">'+scene(a)}
 function card(a){return document.getElementById(a.id)}
 function position(a){
@@ -1022,14 +1040,16 @@ async function runRequest(action,options={}){
  if(!res.ok)throw Error('Run unavailable. Check your workspace and recent runs.')
  return res.json()
 }
-async function openRun(runId){
-      const revision=await runRequest('open',{runId:runId})
+async function openRun(runId,verified){
+      const revision=verified||await runRequest('open',{runId:runId})
       const existing=board.items.find(a=>a.runId===runId&&a.html===revision.html)
       if(existing){selected.clear();selected.add(existing.id);refreshPick();center(existing);return existing}
       const parent=board.items.find(a=>a.runId===revision.parentRunId)
       const name=revision.html.match(/<title>([^<]+)<\/title>/i)?.[1]?.slice(0,50)||'Experiment'
       const draft=versioned(parent?[parent]:[],{...revision,name,brief:'Dock run '+runId})
-      await checkHTML(draft,new AbortController().signal)
+      if(parent?.trackerState && isTracker(parent) && isTracker(draft))draft.trackerState=parent.trackerState
+      if(!verified)try{await checkHTML(draft,new AbortController().signal)}
+      catch{throw Error('This version couldn’t start. Send the original request again to rebuild it.')}
       showResult(draft);return draft
 }
 async function recentRuns(){
@@ -1123,6 +1143,16 @@ $('#file').onchange=async e=>{let f=e.target.files[0];if(!f)return;e.target.valu
 window.addEventListener('message',e=>{
  if(session&&window.opener&&e.origin===location.origin&&e.source===window.opener&&e.data?.target==='tinker'){
  window.opener=null;try{loadFile(e.data.kind==='table'?e.data.spec:e.data.html,'Dock artifact',e.data.version)}catch(err){toast(err.message)}return}
+ if(e.data?.action==='tracker-save'){
+   const a=board.items.find(v=>isTracker(v)&&card(v)?.querySelector('iframe')?.contentWindow===e.source)
+     ||(isTracker(focused)&&$('dialog iframe')?.contentWindow===e.source?focused:null)
+   const state=e.data.state
+   if(!a||typeof state!=='string'||state.length>120000)return
+   try{if(!Array.isArray(JSON.parse(state)))return}catch{return}
+   a.trackerState=state;save()
+   if(storage)e.source.postMessage({action:'tracker-saved'},'*')
+   return
+ }
  if(e.data?.action!=='edit')return
  const a=board.items.find(v=>v.kind==='beat'&&card(v).querySelector('iframe').contentWindow===e.source)||(focused?.kind==='beat'&&$('dialog iframe')?.contentWindow===e.source?focused:null)
  if(!a)return;const {tempo,pattern}=e.data.values||{}
@@ -1133,7 +1163,7 @@ $('#sketch').onclick=sketch;$('#scale').onclick=()=>zoom(1);$('#out').onclick=()
 $('#undo').onclick=revert;$('#agency').onclick=()=>parts().length===1?review(parts()[0]):active&&active.kind!=='note'?review(active):pick(true)
 $('#list').onclick=()=>pick();$('#new').ariaLabel='New test';$('#new').title='New test';$('#new').onclick=newTest;$('#note').onclick=()=>create('note');$('#import').onclick=()=>$('#file').click()
 for(const m of ['pointer','hand','pen'])$('#'+m).onclick=()=>use(m)
-$('#help').onclick=()=>panel('A private space to tinker','<p>Drag titles to move experiments. Use the corner of a selected piece to resize. Double-click a title to focus. Use ••• to fork, remix or download.</p><p>Scroll to move. Pinch on a trackpad to zoom. Use H to pan over experiments, P to draw and V to select. Press F to find everything or ⌘Z to undo. Arrange tidies the layout and clears drawings.</p><p>Your canvas, notes and sketches sync to this conversation. Zoom and app inputs stay on this device. Versions sent directly from Dock are session-only. Table filters and playback reset when reopened. Use trusted imports only.</p><p>Try in Agency checks a saved build and asks you to confirm before publishing a private snapshot.</p>')
+$('#help').onclick=()=>panel('A private space to tinker','<p>Drag titles to move experiments. Use the corner of a selected piece to resize. Double-click a title to focus. Use ••• to fork, remix or download.</p><p>Scroll to move. Pinch on a trackpad to zoom. Use H to pan over experiments, P to draw and V to select. Press F to find everything or ⌘Z to undo. Arrange tidies the layout and clears drawings.</p><p>Your canvas, notes and sketches sync to this conversation. Tracker records sync here. Zoom and other app inputs stay on this device. Agency snapshots exclude your tracker records. Versions sent directly from Dock are session-only. Table filters and playback reset when reopened. Use trusted imports only.</p><p>Try in Agency checks a saved build and asks you to confirm before publishing a private snapshot.</p>')
 window.onkeydown=e=>{if(D.open||chat||e.target.matches('textarea,input,select'))return
  let k=e.key.toLowerCase()
  if((e.metaKey||e.ctrlKey)&&k==='z'){e.preventDefault();return revert()}

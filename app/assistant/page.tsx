@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { Plus, RotateCcw } from "lucide-react"
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
 import { ChatThread } from "@/components/assistant/ChatThread"
+import { tinkerIntent } from "@/components/assistant/tinker-intent"
 import { TinkerToggle, useTinkerEnabled } from "@/components/assistant/Tinker"
 import { Composer, type IntegrationStatus } from "@/components/assistant/Composer"
 import {
@@ -267,6 +268,8 @@ function HomeView({
     async (message: string) => {
       const trimmed = message.trim()
       if ((!sketch && !trimmed) || sending) return
+      const intent = tinkerEnabled && selected.id === defaultAgent(agents).id ? tinkerIntent(trimmed) : null
+      const canvas = sketch || !!intent
       setSending(true)
       try {
         const res = await fetch("/api/conversations", {
@@ -277,13 +280,13 @@ function HomeView({
         if (!res.ok) throw new Error("create failed")
         const conversation = (await res.json()) as { id: string }
         // Only an explicit Send hands text to the thread. Keep it out of browser history.
-        onFirstMessage({ conversationId: conversation.id, text: trimmed, tinker: sketch ? selected.id : undefined })
+        onFirstMessage({ conversationId: conversation.id, text: intent?.action === "open" ? "" : trimmed, tinker: canvas ? selected.id : undefined })
         router.push(`/assistant?id=${encodeURIComponent(conversation.id)}`)
       } catch {
         setSending(false)
       }
     },
-    [sketch, router, selected.id, sending, projectId, onFirstMessage],
+    [sketch, router, selected.id, sending, projectId, onFirstMessage, agents, tinkerEnabled],
   )
 
   return (
@@ -396,12 +399,12 @@ function ThreadView({
   const searchParams = useSearchParams()
   const tinkerEnabled = useTinkerEnabled()
   const [tinker, setTinker] = useState(!!sketch || searchParams.has("build"))
-  const [seed] = useState(sketch)
+  const [seed, setSeed] = useState(sketch)
   const pendingQuery = searchParams.get("q")
   const [pending, setPending] = useState<string | null>(pendingQuery)
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
-  const [agentId, setAgentId] = useState<string | null>(null)
+  const [agentId, setAgentId] = useState<string | null>(sketch?.tinker ?? null)
   // Sidebar filter: "all", "none" (No project) or a project id.
   const [filter, setFilter] = useState<string>("all")
   const [notice, setNotice] = useState<string | null>(null)
@@ -554,7 +557,9 @@ function ThreadView({
           </p>
         )}
         <ChatThread tinkering={tinker} sketchDraft={seed?.text} onTinker={()=>setTinker(true)}
-          key={`${conversationId}-${agent.id}-${detail?.messages.length ?? 0}`}
+          autoTinker={tinkerEnabled && agent.id === defaultAgent(agents).id}
+          onSketchConsumed={() => setSeed(undefined)}
+          key={`${conversationId}-${agent.id}`}
           conversationId={conversationId}
           agent={agent}
           agents={agents}
@@ -651,6 +656,7 @@ function AssistantInner() {
         {searchParams.has("missingBuild") && <p role="status" className="p-4 text-sm" style={dim}>The original canvas is unavailable. You can still preview this update in your <a className="underline" href="/inbox">Inbox</a>.</p>}
         {id ? (
           <ThreadView
+            key={id}
             agents={agents}
             roster={roster}
             integrations={integrations}

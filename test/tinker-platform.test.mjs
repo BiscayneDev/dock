@@ -8,6 +8,7 @@ import {workspaceTool} from '../bin/mcp-client.js'
 import * as protocol from '../lib/mcp-protocol.ts'
 import * as rules from '../lib/agent-token-rules.ts'
 import * as contract from '../lib/tinker/contract.ts'
+import {checkedDocument} from '../lib/tinker/validate.ts'
 import * as delegation from '../lib/tinker/delegate.ts'
 
 const id='fc9b5a32-a709-4ad1-be16-073231d63ca9'
@@ -89,7 +90,7 @@ test('worker meters both stages and provides no tools or external side effects',
  const h=harness()
  await h.send(build)
  const calls=[],charges=[]
- const worker=load('lib/tinker/worker',{...contract,...delegation,...h.service,
+ const worker=load('lib/tinker/worker',{checkedDocument,trackerDocument:()=>null,...contract,...delegation,...h.service,
    loadRoster:async()=>[{key:'lead',isChief:true},{key:'builder',isChief:false}],canSpend:(s,e,b)=>s+e<=b,
    createShipyardCapture:()=>({}),buildModel:()=>({provider:'ollama',model:{},label:'test'}),
    resolveModelRef:()=>null,heartbeat:()=>true,addEvent:()=>{},EVENT:{modelCall:'usage'},
@@ -127,4 +128,11 @@ test('real worker dispatcher keeps Tinker separate from ordinary and managed run
  await processRun(h.db,{...job,payload:{...job.payload,proposedAction:{}}},opts)
  await processRun(h.db,{...job,budgetCents:1},opts)
  assert.deepEqual(calls,['build','succeeded','failed','failed'])
+})
+
+test('invalid generated scripts are rejected before completion without executing user code',()=>{
+ assert.equal(checkedDocument(html),html)
+ assert.equal(checkedDocument(html.replace('let count=0','const broken="unfinished')),null)
+ assert.equal(checkedDocument(html.replace('</body>','<script>let bad=;</script></body>')),null)
+ assert.ok(checkedDocument(html.replace('let count=0','throw Error("must never execute")')))
 })

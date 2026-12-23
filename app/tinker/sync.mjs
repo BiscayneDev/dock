@@ -34,7 +34,7 @@ export function syncCanvas(){
        for(const [index,c] of board.items.entries()){
          const old=existing.get(c.id)
          existing.delete(c.id)
-         if(old && c.kind==='html' && old.kind==='html' && c.html===old.html && c.name===old.name && c.version===old.version){
+         if(old && c.kind==='html' && old.kind==='html' && c.html===old.html && c.trackerState===old.trackerState && c.name===old.name && c.version===old.version){
            for(const k of Object.keys(old))if(!(k in c))delete old[k]
            board.items[index]=Object.assign(old,c)
            position(old)
