@@ -29,6 +29,7 @@ const PUBLIC_EXACT_PATHS = [
   "/api/agents/signup",
   "/api/notify",
   "/api/health",
+  "/api/beacon_graphify",
   "/api/x402/directory",
 ]
 

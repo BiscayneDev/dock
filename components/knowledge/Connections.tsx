@@ -2,9 +2,17 @@
 
 import { useEffect, useState } from "react"
 import { ArrowRight, BookOpen, Network } from "lucide-react"
+import { SourceIndex, SourceLink } from "./SourceIndex"
 import type { KnowledgeGraph } from "@/lib/knowledge-graph"
 
 export function Connections({ read }: { read: (docId: string) => void }) {
+  return <>
+    <SourceIndex/>
+    <ProjectConnections read={read}/>
+  </>
+}
+
+function ProjectConnections({ read }: { read: (docId: string) => void }) {
   const [graph, setGraph] = useState<KnowledgeGraph>()
   const [failed, setFailed] = useState(false)
   const [query, setQuery] = useState("")
@@ -53,22 +61,25 @@ export function Connections({ read }: { read: (docId: string) => void }) {
         {current.docId && <button onClick={() => read(current.docId!)} className="dock-action">Read overview</button>}
       </div>
       <p className="my-3 text-sm text-[var(--dock-ink-2)]">Follow a connection to explore it, or check the passages behind it. Shared topics suggest overlap but don’t prove a dependency.</p>
-      <label className="mb-4 flex items-center gap-2 text-sm"><input className="accent-teal-300" type="checkbox" checked={direct} onChange={e => setDirect(e.target.checked)}/>Only show direct mentions</label>
+      <label className="mb-4 flex items-center gap-2 text-sm"><input className="accent-teal-300" type="checkbox" checked={direct} onChange={e => setDirect(e.target.checked)}/>Only show direct mentions and package matches</label>
       {links.length === 0 && <p className="text-sm">No matching links in the indexed documents.</p>}
       {links.map(edge => {
         const other = byId.get(edge.source === current.id ? edge.target : edge.source)!
         const inferred = edge.confidence === "INFERRED"
-        const label = inferred ? "Possible overlap" : edge.relation === "mentions" ? current.kind === "topic" ? "Mentioned by" : "Mentions" : edge.source === current.id ? "References" : "Referenced by"
-        return <article key={edge.source + "|" + edge.target} className="border-t border-[var(--dock-line)] py-3">
+        const label = edge.relation === "imports" ? "Package match" : inferred ? "Possible overlap" : edge.relation === "mentions" ? current.kind === "topic" ? "Mentioned by" : "Mentions" : edge.source === current.id ? "References" : "Referenced by"
+        return <article key={edge.source + "|" + edge.target + "|" + edge.relation} className="border-t border-[var(--dock-line)] py-3">
           <button onClick={() => jump(other.id)} className="flex w-full flex-wrap items-center gap-2 text-left text-sm hover:underline">
             <span className={inferred ? "text-amber-200" : "text-teal-200"}>{label}</span>
             <span className="font-medium [overflow-wrap:anywhere]">{other.label}</span><ArrowRight size={15}/>
           </button>
           <details className="mt-1 text-xs text-[var(--dock-ink-2)]">
             <summary className="cursor-pointer py-1">{inferred ? "Why these projects may be related" : "See source"}</summary>
+            {edge.relation === "imports" && <p className="mt-1">The package names match. Dock hasn’t verified which version is installed or whether it runs in this project.</p>}
             {edge.evidence.map((ev,i) => <blockquote key={i} className="my-2 border-l border-[var(--dock-line)] pl-3 text-sm leading-relaxed [overflow-wrap:anywhere]">
               {ev.quote}
-              <button onClick={() => read(ev.docId)} className="mt-1 block text-xs underline">{byId.get(ev.docId)?.label}</button>
+              {ev.repo && ev.sha ?
+                <div className="mt-1 text-xs"><SourceLink repo={ev.repo} sha={ev.sha}>View {ev.repo} at {ev.sha.slice(0, 7)}</SourceLink></div> :
+                <button onClick={() => read(ev.docId)} className="mt-1 block text-xs underline">{byId.get(ev.docId)?.label}</button>}
             </blockquote>)}
           </details>
         </article>

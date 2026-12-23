@@ -90,7 +90,7 @@ test('worker meters both stages and provides no tools or external side effects',
  const h=harness()
  await h.send(build)
  const calls=[],charges=[]
- const worker=load('lib/tinker/worker',{checkedDocument,trackerDocument:()=>null,...contract,...delegation,...h.service,
+ const worker=load('lib/tinker/worker',{sourceContext:async()=>'',checkedDocument,trackerDocument:()=>null,...contract,...delegation,...h.service,
    loadRoster:async()=>[{key:'lead',isChief:true},{key:'builder',isChief:false}],canSpend:(s,e,b)=>s+e<=b,
    createShipyardCapture:()=>({}),buildModel:()=>({provider:'ollama',model:{},label:'test'}),
    resolveModelRef:()=>null,heartbeat:()=>true,addEvent:()=>{},EVENT:{modelCall:'usage'},

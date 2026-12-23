@@ -1,5 +1,7 @@
 import type { DocRow } from "./knowledge-store.ts"
 
+import type { SourceRepo } from "./source-recall.ts"
+
 type Overview = Pick<DocRow, "doc_id" | "status" | "title" | "body">
 export interface GraphNode {
   id: string
@@ -7,12 +9,19 @@ export interface GraphNode {
   kind: "repo" | "topic"
   docId: string | null
   degree: number
+  sourceIndex?: {
+    sha: string; indexedAt: string; files: number; parsed: number
+    skipped: number; symbols: number; edges: number
+  }
 }
-type Evidence = { docId: string; quote: string }
+type Evidence = {
+  docId: string; quote: string
+  repo?: string; sha?: string; packageName?: string; origin?: "import" | "package"
+}
 export interface GraphEdge {
   source: string
   target: string
-  relation: "mentions" | "references" | "similar"
+  relation: "mentions" | "references" | "similar" | "imports"
   confidence: "EXTRACTED" | "INFERRED"
   score: number
   evidence: Evidence[]
@@ -39,7 +48,54 @@ function excerpt(text: string, at: number, length: number) {
   return text.slice(Math.max(0, at - 52), at + length + 72).trim()
 }
 
-export function buildKnowledgeGraph(docs: Overview[]): KnowledgeGraph {
+// An exact name match proves neither which version was installed nor which
+// repository supplied it. Multiple indexed providers make even attribution
+// ambiguous, including providers without a visible overview.
+function packageMatches(nodes: GraphNode[], indexed: SourceRepo[]) {
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const owners = new Map<string, Set<string>>()
+  const visible = new Map<string, SourceRepo>()
+  for (const row of indexed) {
+    const id = `repo/github-${row.repo_id}/overview`
+    for (const name of row.packages ?? []) {
+      if (!name || name !== name.trim()) continue
+      const providers = owners.get(name) ?? new Set<string>()
+      providers.add(id)
+      owners.set(name, providers)
+    }
+    const node = byId.get(id)
+    if (!node || node.label.toLowerCase() !== row.repo.toLowerCase() || !row.sha) continue
+    node.sourceIndex = {
+      sha: row.sha, indexedAt: row.indexed_at, files: row.files, parsed: row.parsed,
+      skipped: row.skipped, symbols: row.symbol_count, edges: row.edge_count,
+    }
+    visible.set(id, row)
+  }
+  const pairs = new Map<string, GraphEdge>()
+  for (const [source, row] of visible) {
+    for (const name of new Set(row.imports ?? [])) {
+      const providers = owners.get(name)
+      if (providers?.size !== 1 || providers.has(source)) continue
+      const [target] = providers
+      const provider = visible.get(target)
+      if (!provider) continue
+      const key = source + ":" + target
+      const edge: GraphEdge = pairs.get(key) ?? {
+        source, target, relation: "imports", confidence: "EXTRACTED", score: 1, evidence: [],
+      }
+      edge.evidence.push(
+        { docId: source, repo: row.repo, sha: row.sha, packageName: name, origin: "import",
+          quote: `${row.repo}@${row.sha.slice(0, 12)} lists ${name} as an import or manifest dependency.` },
+        { docId: target, repo: provider.repo, sha: provider.sha, packageName: name, origin: "package",
+          quote: `${provider.repo}@${provider.sha.slice(0, 12)} declares a package named ${name}.` },
+      )
+      pairs.set(key, edge)
+    }
+  }
+  return [...pairs.values()]
+}
+
+export function buildKnowledgeGraph(docs: Overview[], indexed: SourceRepo[] = []): KnowledgeGraph {
   const repos = new Map<string, GraphNode>()
   const terms = new Map(vocabulary.map(label => [label.toLowerCase(), label]))
   const bodies = new Map<string, string>()
@@ -59,7 +115,7 @@ export function buildKnowledgeGraph(docs: Overview[]): KnowledgeGraph {
     bodies.set(doc.doc_id, doc.body.replace(/^# [\w-]+\//, ""))
   }
   const nodes = [...repos.values()].sort((a, b) => a.id.localeCompare(b.id))
-  const edges: GraphEdge[] = []
+  const edges = packageMatches(nodes, indexed)
   const links = new Set<string>()
   const topicHits = new Map<string, Map<string, Evidence>>()
   for (const repo of nodes) {
@@ -95,6 +151,7 @@ export function buildKnowledgeGraph(docs: Overview[]): KnowledgeGraph {
   }
   // Similarity is a heuristic, never a dependency. Require multiple shared
   // terms and retain only each repository's strongest candidate.
+  for (const edge of edges) if (edge.relation === "imports") links.add(edge.source + ":" + edge.target)
   const ids = [...topics.keys()]
   const inferred = new Set<string>()
   for (const source of ids) {
@@ -151,7 +208,7 @@ export function searchKnowledgeGraph(graph: KnowledgeGraph, query: string, seeds
     for (const edge of neighbors.get(id) ?? []) {
       const next = edge.source === id ? edge.target : edge.source
       const node = nodes.get(next)!
-      const weight = edge.relation === "references" ? 0.9 : edge.relation === "similar" ? 0.7 * edge.score : 0.75
+      const weight = edge.relation === "imports" ? 0.95 : edge.relation === "references" ? 0.9 : edge.relation === "similar" ? 0.7 * edge.score : 0.75
       const score = value * weight
       if (node.kind === "topic") {
         if (!path.length) visit(next, score / Math.sqrt(node.degree), [edge])

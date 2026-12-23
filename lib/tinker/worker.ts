@@ -1,3 +1,4 @@
+import { sourceContext } from "../source-recall"
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateText } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
@@ -29,6 +30,7 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
   const request = String(run.payload.prompt)
   const instant = !previous && trackerDocument(request)
   if (instant) return { output: checkedDocument(instant), spentCents }
+  const context=await sourceContext(db,run.workspaceId,request,run.ownerId)
   const generate: Parameters<typeof orchestrateExperiment>[2] = async step=>{
     if(!canSpend(spentCents,estimate,run.budgetCents))throw Error('Budget exhausted')
     const capture=createShipyardCapture()
@@ -46,7 +48,7 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
     await addEvent(db,run.id,'tinker_build',{stage:step.role,chief:ref.chief,coder:run.agentKey,parentRunId:ref.parentRunId})
     const timeout=AbortSignal.timeout(ms)
     const result=await generateText({
-      model,system:step.system,prompt:step.prompt,
+      model,system:step.system,prompt:context ? JSON.stringify({brief:step.prompt,context}) : step.prompt,
       maxRetries:0,maxOutputTokens:step.maxOutputTokens,abortSignal:signal?AbortSignal.any([signal,timeout]):timeout,
     })
     const telemetry=collectRunTelemetry(result.steps,capture)

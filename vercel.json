@@ -1,5 +1,7 @@
 {
+  "functions": {"api/beacon_graphify.py":{"maxDuration":300,"includeFiles":"scripts/{beacon/**,graphify_index.py}"}},
   "crons": [
+    { "path": "/api/worker/tick/source", "schedule": "*/15 * * * *" },
     { "path": "/api/worker/tick/github", "schedule": "*/5 * * * *" },
     { "path": "/api/worker/tick/agency", "schedule": "17 3,15 * * *" },
     { "path": "/api/worker/tick", "schedule": "* * * * *" },

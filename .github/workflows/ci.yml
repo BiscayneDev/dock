@@ -20,3 +20,9 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node --experimental-strip-types --test test/agency.test.mjs test/tinker-sync.test.mjs test/tinker-platform.test.mjs test/github-index.test.mjs test/inbox-build.test.mjs test/cloud-integrations.test.mjs test/tracker.test.mjs test/tinker-intent.test.mjs test/knowledge-graph.test.mjs
+
+      - run: node --experimental-strip-types --test test/source-recall.test.mjs test/knowledge-source-link.test.mjs test/knowledge-graph.test.mjs
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/graphify"
+          "$RUNNER_TEMP/graphify/bin/pip" install -r requirements.txt
+          "$RUNNER_TEMP/graphify/bin/python" -B -m unittest discover -s test -p 'test_*.py'
