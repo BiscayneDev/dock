@@ -23,6 +23,29 @@ export type Signals = {
   published?: boolean
 }
 
+function citationUrls(text: string): string[] {
+  const urls: string[] = []
+  const re = /https?:\/\//gi
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text))) {
+    let i = re.lastIndex
+    let depth = 0
+    while (i < text.length) {
+      const c = text[i]
+      if (c === "(") depth++
+      else if (c === ")") {
+        if (depth === 0) break
+        else depth--
+      } else if (/[\s<>"'\]]/.test(c)) break
+      i++
+    }
+    let url = text.slice(match.index, i).replace(/[.,;:]+$/, "")
+    if (url.length > match[0].length) urls.push(url)
+    re.lastIndex = i
+  }
+  return urls
+}
+
 // Only persist enumerated outcomes. Never put returned tool data into a lesson.
 type ToolResult = { toolName: string; output: unknown }
 export function checkReply(prompt: string, text: string, results: ToolResult[], incomplete: boolean) {
@@ -38,7 +61,7 @@ export function checkReply(prompt: string, text: string, results: ToolResult[], 
   const count = prompt.match(/\bexactly (\d{1,2}) (?:bullet points?|bullets)\b/i)
   if (count && Number(count[1]) !== text.split("\n").filter((l) => /^\s*[-*•+]\s+\S/.test(l)).length)
     return "wrong-count"
-  const urls = text.match(/https?:\/\/[^\s<>"'\])]+/gi)?.map((s) => s.replace(/[.,;:]+$/, "")) ?? []
+  const urls = citationUrls(text)
   const references = new Set<string>()
   const names = new Set<string>()
   for (const tr of results.slice(0, 24)) {
