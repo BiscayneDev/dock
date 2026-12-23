@@ -1,3 +1,4 @@
+import BuilderReplay from "@/components/work/BuilderReplay"
 import { redirect } from "next/navigation"
 import { currentUser, sessionClient } from "@/lib/tenancy"
 import WorkClient from "./WorkClient"
@@ -11,5 +12,5 @@ export default async function WorkPage() {
   const user = await sessionClient().then((c) => currentUser(c)).catch(() => null)
   if (!user) redirect("/login")
 
-  return <WorkClient />
+  return <WorkClient replay={process.env.DOCK_BUILDER_REPLAY === "1" ? <BuilderReplay /> : null} />
 }

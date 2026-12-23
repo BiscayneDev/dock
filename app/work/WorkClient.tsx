@@ -92,7 +92,7 @@ function hotRiskRepo(repos: Repo[]): Repo | undefined {
   )
 }
 
-function WorkInner() {
+function WorkInner({ replay }: { replay?: React.ReactNode }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const activeTab = normalizeWorkTab(searchParams.get("tab"))
@@ -681,6 +681,7 @@ function WorkInner() {
       {/* Tab 3: Projects */}
       {activeTab === "projects" && (
         <section aria-label="Projects and CI health" className="mt-6">
+          {replay}
           <WeeklyReview key={searchParams.get("review") ?? "new"} id={searchParams.get("review")} />
           <div className="mb-6">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -804,7 +805,7 @@ function WorkInner() {
   )
 }
 
-export default function WorkClient() {
+export default function WorkClient({ replay }: { replay?: React.ReactNode }) {
   return (
     <Suspense
       fallback={
@@ -816,7 +817,7 @@ export default function WorkClient() {
         </div>
       }
     >
-      <WorkInner />
+      <WorkInner replay={replay} />
     </Suspense>
   )
 }

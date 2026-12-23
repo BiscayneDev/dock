@@ -119,7 +119,8 @@ export async function PATCH(request: Request, context: Context) {
   // Task 6 hard gate: unresolved cross-model P0s on the producing run block approval unless the
   // owner explicitly passes `overrideCritique: true`. Evaluated before any claim or execution so a
   // 409 never leaves a half-claimed row. Kill switch: DOCK_CRITIC_HARD_GATE=off.
-  const overrideCritique = body.overrideCritique === true
+  const isPilot = decision.artifactRef.startsWith("builder-pilot:")
+  const overrideCritique = !isPilot && body.overrideCritique === true
   const criticGate = decideCriticGate({
     status: plan.status,
     ...(plan.status === "approved" || plan.status === "edited_accepted"
@@ -165,6 +166,16 @@ export async function PATCH(request: Request, context: Context) {
   if (refusal) {
     const status = refusal === "not_pending" ? 409 : refusal === "expired" ? 410 : 409
     return NextResponse.json({ error: refusal }, { status })
+  }
+
+  if (isPilot) {
+    const run = decision.requestedByRun ? await getRun(ctx.supabase, decision.requestedByRun) : null
+    const { decidePilot } = await import("@/lib/factory/worker")
+    if (!run || !(await decidePilot(ctx.supabase, run, decision, ctx.userId, ctx.workspaceId,
+        clientHash, plan.status, plan.reason).catch(() => false))) {
+      return NextResponse.json({ error: "changed" }, { status: 409 })
+    }
+    return NextResponse.json({ decision: await getDecision(ctx.supabase, decision.id) })
   }
 
   let executedGithub: ExecutedGithubArtifact | null = null
