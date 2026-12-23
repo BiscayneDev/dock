@@ -93,6 +93,7 @@ test("source-only test drafts resolve TypeScript without rewriting ambiguous imp
   const fixed = github.pinpointDraft(draft)
   assert.ok(fixed.includes("node:assert/strict"))
   assert.ok(fixed.includes("../lib/a.ts"))
+  assert.equal(github.pinpointDraft(draft.replace("../lib/a.js", "../lib/a")), fixed)
   assert.equal(github.pinpointDraft(fixed),fixed)
   assert.ok(github.pinpointDraft(draft.replace("lib/b.ts","lib/a.js")).includes("../lib/a.js"))
   const other = draft.replace("@pinpoint","other")

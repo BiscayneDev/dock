@@ -609,7 +609,10 @@ export function pinpointDraft(text: string) {
   const paths = new Set(lists[0][1].trim().split(/\s+/))
   return text
     .replace(/^import \{\s*strict as assert\s*\} from ["']node:assert["']/gm, 'import assert from "node:assert/strict"')
-    .replace(/^(import [^;\n]+ from ["']\.\.\/)([\w./-]+)\.js(["'])/gm,
-      (original, prefix, stem, quote) => paths.has(stem + ".ts") && !paths.has(stem + ".js")
-        ? prefix + stem + ".ts" + quote : original)
+    .replace(/^(import [^;\n]+ from ["']\.\.\/)([\w./-]+)(["'])/gm, (original, prefix, path, quote) => {
+      if (paths.has(path)) return original
+      const stem = path.replace(/\.js$/, "")
+      const matches = [stem + ".ts", stem + ".js", stem + ".mjs"].filter(candidate => paths.has(candidate))
+      return matches.length === 1 ? prefix + matches[0] + quote : original
+    })
 }
