@@ -82,6 +82,7 @@ export function DecisionCard({
   const [mode, setMode] = useState<"" | "changes" | "answer" | "reassign" | "escalate" | "snooze">("")
   const [text, setText] = useState("")
   const [snoozeMs, setSnoozeMs] = useState(SNOOZE_CHOICES[1].ms)
+  const [checking,setChecking]=useState(false)
   const [loadedCritique, setLoadedCritique] = useState<CrossModelCritique | null>(null)
 
   const id = String(item.raw?.id ?? item.key.split(":")[1] ?? "")
@@ -117,10 +118,14 @@ export function DecisionCard({
   useEffect(() => {
     if (inlineCritique || !runId) return
     let cancelled = false
-    void fetch(`/api/runs/${encodeURIComponent(runId)}`, { cache: "no-store" })
+    let poll: ReturnType<typeof setTimeout> | undefined
+    const check = () => void fetch(`/api/runs/${encodeURIComponent(runId)}`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((body: { run?: { payload?: Record<string, unknown> }; events?: Array<{ kind?: string; data?: unknown }> } | null) => {
+      .then((body: { run?: { status?:string; payload?: Record<string, unknown> }; events?: Array<{ kind?: string; data?: unknown }> } | null) => {
         if (cancelled || !body) return
+        const active = ["running","queued","leased"].includes(body.run?.status??"")
+        setChecking(active)
+        if(active)poll=setTimeout(check,3000)
         const fromRunPayload = readStoredCrossModelCritique(body.run?.payload?.critique)
         if (fromRunPayload) {
           setLoadedCritique(fromRunPayload)
@@ -139,8 +144,10 @@ export function DecisionCard({
           }
         }
       })
-      .catch(() => null)
+      .catch(() => {if(!cancelled)setChecking(false)})
+    check()
     return () => {
+      clearTimeout(poll)
       cancelled = true
     }
   }, [inlineCritique, runId])
@@ -266,14 +273,15 @@ export function DecisionCard({
           {item.title}
         </p>
         {isDraft && <div className="my-2 rounded-xl bg-[var(--dock-canvas)] p-4 text-sm leading-relaxed">
-          <strong>{needsCritiqueOverride ? "I’d send this back to the crew." : "Ready for your review"}</strong>
+          <strong>{needsCritiqueOverride ? "I’d send this back to the crew." : checking ? "The crew is still checking this draft." : effectiveCritique?.verdict==="pass" ? "Ready for your review" : "No completed review available"}</strong>
           {needsCritiqueOverride && <p>The reviewer flagged {unresolvedP0.length} serious {unresolvedP0.length===1?"concern":"concerns"}.
-            {/prompt/i.test(item.title) && unresolvedP0.some(p=>/once.per.week|week calculation/i.test(p)) && " People could see the prompt more than once a week."}
+            {unresolvedP0.some(p=>/test (file|uses|will fail|attempts)|jest\./i.test(p)) && " The proposed checks may not run, so we can’t rely on them yet."}
+            {unresolvedP0.some(p=>/truncated|not visible for verification/i.test(p)) && " The reviewer could only see part of the change."}
             {unresolvedP0.some(p=>/localStorage.*fail/i.test(p)) && " Some devices may not save changes."}
           </p>}
           <p className="mt-2">The crew can review the findings, choose the fix and bring you a new draft. You’ll see the budget before work starts.</p>
           <div className="my-3 flex flex-wrap items-center gap-3">
-            <button type="button" className="dock-action disabled:opacity-50" disabled={busy!==null}
+            <button type="button" className="dock-action disabled:opacity-50" disabled={busy!==null||checking}
               onClick={()=>void send("request_changes",{revise:true,reason:mode==="changes"?text:""})}>
               {busy==="request_changes"?"Preparing revision…":"Send back to crew"}
             </button>
@@ -413,7 +421,7 @@ export function DecisionCard({
               <button
                 type="button"
                 onClick={() => setConfirmOverride(true)}
-                disabled={busy !== null || confirmOverride}
+                disabled={busy !== null || confirmOverride || (!!isDraft && checking)}
                 className="min-h-[36px] rounded-[8px] border px-3 text-[12.5px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
                 style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
                 data-testid="decision-approve-despite-p0"
@@ -426,7 +434,7 @@ export function DecisionCard({
                 onClick={() =>
                   void send("approve")
                 }
-                disabled={busy !== null}
+                disabled={busy !== null || (!!isDraft && checking)}
                 className="dock-action disabled:opacity-50"
               >
                 {busy === "approve"

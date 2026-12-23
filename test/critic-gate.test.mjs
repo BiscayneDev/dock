@@ -311,3 +311,10 @@ test("review includes staged implementation and runner constraints within the co
   assert.match(system, /Node 26 native TypeScript/)
   assert.equal(stagedReviewInput("Fix", [{...file,content:"x".repeat(18000)}]), "PR: Fix\n+s.trim()")
 })
+
+test("large revisions include actual replacement logic in review instead of the clipped preview",()=>{
+  const file={path:"Home.tsx",content:"a".repeat(15000),diffPreview:"... truncated"}
+  const text=stagedReviewInput("Review",[file,{path:"test.mjs",content:"test()"}],new Map([[file.path,"const weeklyLimit = 7"]]))
+  assert.match(text,/weeklyLimit = 7/)
+  assert.match(text,/test\(\)/)
+})

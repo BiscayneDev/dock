@@ -81,6 +81,7 @@ export type StageGithubProposalCaller = (params: {
   ownerId: string
   runId: string
   proposal: GithubProposal
+  reviewEdits?: Map<string,string>
 }) => Promise<{ decisionId: string; artifactRef: string; artifactHash: string }>
 
 export type StageSwarmBriefCaller = (params: {
@@ -999,6 +1000,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         }
 
         try {
+          const reviewEdits = new Map<string,string>()
           const resolvedFiles: Array<{ path: string; content: string; diffPreview?: string }> = []
           for (const entry of input.files) {
             const pathCheck = validateRepoFilePath(entry?.path)
@@ -1025,6 +1027,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
                 content: patched.content,
                 diffPreview: patched.diffPreview,
               })
+              reviewEdits.set(pathCheck.path,entry.edits.map(edit=>edit.newString).join("\n"))
             } else if (typeof entry.content === "string") {
               resolvedFiles.push({
                 path: pathCheck.path,
@@ -1051,6 +1054,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
           if (!check.ok) return { staged: false, error: check.error }
 
           const staged = await stageFn({
+            reviewEdits,
             admin: ctx.admin,
             workspaceId: ctx.workspaceId,
             ownerId: ctx.ownerId,

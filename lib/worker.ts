@@ -652,7 +652,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       stagedProposalCount += 1
       const prop = proposalParams.proposal as { kind?: string; title?: string; files?: Array<{ path: string; content: string; diffPreview?: string }> }
       if (prop.kind === "pr" && Array.isArray(prop.files)) {
-        stagedDiffs.push(stagedReviewInput(prop.title ?? "", prop.files))
+        stagedDiffs.push(stagedReviewInput(prop.title ?? "", prop.files, proposalParams.reviewEdits))
       }
       return staged
     },

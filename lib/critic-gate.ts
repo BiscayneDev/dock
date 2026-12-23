@@ -219,10 +219,15 @@ export function shouldRunCrossModelCritique(input: {
   return qualifiesSurface && hasBudget && hasSubstantiveOutput
 }
 
-export function stagedReviewInput(title: string, files: Array<{path: string; content: string; diffPreview?: string}>) {
+export function stagedReviewInput(title: string, files: Array<{path: string; content: string; diffPreview?: string}>, edits?: Map<string,string>) {
   const header = "PR: " + title.slice(0, 240) + "\n"
   const sources = files.map(f => `--- ${f.path}\n${f.content}`).join("\n\n")
   const patches = files.map(f => f.diffPreview || `+++ b/${f.path}\n${f.content}`).join("\n\n")
+  if (sources.length > 12000 && edits?.size) {
+    // Stored previews are clipped for display. Prefer the replacement code when full files do not fit.
+    const changes = files.map(f => "File "+f.path+"\n"+(edits.get(f.path) || f.content)).join("\n\n")
+    if (changes.length <= 13000) return header+"Replacement code and new files:\n"+changes
+  }
   if (sources.length > 12000) return header + patches
   const context = files.filter(f => f.diffPreview && f.content.length > f.diffPreview.length)
     .map(f => f.diffPreview).join("\n\n")
