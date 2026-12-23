@@ -33,6 +33,14 @@ const regressionKey = "Skill/" + regressionSkill
 const regressionIntent = /\b(?:fix(?:es|ing)?|debug(?:ging)?|regressions?|bugfix(?:es)?|troubleshoot(?:ing)?|reproduce (?:a |the |this )?(?:bug|failure))\b/i
 const regressionHint =
   "Reproduce the issue with a focused failing test. Isolate the change, then rerun the same scenario with Pinpoint on both versions. Only report a verified fix if the evidence confirms it."
+const regressionFormat = [
+  "Dock uses this Pinpoint format for self-contained JS/TS repairs. Include one test/pinpoint-<slug>.mjs with the draft PR. In read-only mode, when asked for a test file, return its path and complete runnable contents in your reply.",
+  "The first two lines must be comments like the following. Substitute the real function name and all required relative source paths (1–8 existing files including the changed implementation).",
+  "// @pinpoint functionName",
+  "// @sources src/module.ts",
+  'Use node:assert/strict and import the real function by relative path. The first failing assertion must have the exact message "PINPOINT_REGRESSION". Use deterministic synthetic data only. No packages, network, subprocesses, secrets or file I/O.',
+  "The unchanged script must reproduce the bug on the base and pass on the fix. Never simulate failure or claim execution without evidence. Explain any unsupported case.",
+].join("\n")
 const proposalCheck = "Verify proposal delivery"
 const jsonCheck = "Verify JSON format"
 const bulletCheck = "Verify bullet count"
@@ -209,7 +217,7 @@ export function guide(lessons: Lesson[], agent: string, request: string) {
       if (used.size < 24 && name.length <= 160) used.set(key, { kind, name })
       if (favorites.some((s) => keyOf(s) === key)) applied.add(key)
     },
-    correction(requiresProposal = false) {
+    correction(requiresProposal = false, canStagePR = false) {
       const check = history.find(
         (s) =>
           needsCheck(s) &&
@@ -229,7 +237,9 @@ export function guide(lessons: Lesson[], agent: string, request: string) {
       if (agent === "builder" && regressionIntent.test(request) &&
           history.some((s) => keyOf(s) === regressionKey && eligible(s))) {
         applied.add(regressionKey)
-        reminders.push(regressionHint)
+        reminders.push(regressionHint, regressionFormat)
+      } else if (agent === "builder" && canStagePR) {
+        reminders.push(regressionFormat)
       }
       return reminders.join("\n")
     },

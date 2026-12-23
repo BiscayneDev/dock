@@ -188,3 +188,17 @@ test("A failing rerun lowers confidence while missing evidence never increases i
   assert.match(skill(report).advice, /75%/)
   assert.equal(guide(report.lessons, "builder", "Fix a regression").correction(), "")
 })
+
+test("learned read-only test plans use the same Pinpoint contract as PRs, exactly once", () => {
+  const prompt = "Fix a CSV parser regression"
+  const fresh = guide([], "builder", prompt)
+  assert.equal(fresh.correction(), "")
+  const contract = fresh.correction(false, true)
+  assert.match(contract, /@pinpoint .*\n\/\/ @sources/)
+  assert.match(contract, /PINPOINT_REGRESSION/)
+  assert.deepEqual(fresh.snapshot().applied, [])
+  const learned = guide(buildReport([event, cloud]).lessons, "builder", prompt)
+  for (const canStage of [true, false]) {
+    assert.equal(learned.correction(false, canStage).split(contract).length, 2)
+  }
+})
