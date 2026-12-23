@@ -1112,9 +1112,18 @@ async function main() {
       else console.log(JSON.stringify(await tinkerCommand(args.slice(1)), null, 2))
       break
 
-    case "run":
     case "runs":
-      await runRunsCommand(command === "run" ? ["", ...args.slice(1)] : args.slice(1))
+      if (subcommand === "benchmark" && process.env.DOCK_BUILDER_REPLAY === "1") {
+        if (restArgs.length) throw Error("Only the built-in synthetic benchmark is available")
+        const { benchmark } = await import("../lib/factory/benchmark.ts")
+        console.log(JSON.stringify(benchmark(), null, 2))
+        break
+      }
+      await runRunsCommand(args.slice(1))
+      break
+
+    case "run":
+      await runRunsCommand(["", ...args.slice(1)])
       break
 
     case "dev":

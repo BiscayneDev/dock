@@ -1,3 +1,4 @@
+import { pilotContext } from "./factory/pilot"
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import {
   EVENT,
@@ -134,6 +135,7 @@ function eventFromRow(r: Record<string, unknown>): RunEvent {
 export interface EnqueueInput {
   /** Server-generated idempotency key for a single tracker check. */
   trackerRunId?: string
+  builderPilot?: boolean
   workspaceId: string
   ownerId: string
   projectId: string | null
@@ -189,6 +191,11 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   if (input.connector) {
     payload.connector = { connection_id: input.connector.connectionId, client_message_id: input.connector.clientMessageId }
   }
+  if (input.builderPilot) {
+    payload.builderPilot = true
+    pilotContext(supabase, { id: "preflight", ownerId: input.ownerId, workspaceId: input.workspaceId,
+      actorKind, actingAs, agentKey: input.agentKey, target: input.target, payload, budgetCents: input.budgetCents })
+  }
   const { data, error } = await supabase
     .from("task_runs")
     .insert({
@@ -211,6 +218,12 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     .single()
   if (error || !data) throw new Error(`enqueue: ${error?.message ?? "insert failed"}`)
   const runId = (data as Record<string, unknown>).id as string
+  if (input.builderPilot) {
+    const run = fromRow(data as Record<string, unknown>)
+    const { pin, scope } = pilotContext(supabase, run)
+    await addEvent(supabase, runId, "queued", { target: input.target, builderPin: pin, scope })
+    return run
+  }
   try {
     await addEvent(supabase, runId, "queued", { target: input.target })
   } catch (eventErr) {
@@ -374,6 +387,7 @@ export async function decideApproval(
   runId: string,
   decision: "approve" | "reject",
   userId?: string | null,
+  pilotAction?: string,
 ): Promise<{ ok: true; run: TaskRun } | { ok: false; reason: string }> {
   const run = await getRun(supabase, runId)
   // Not-owner is reported as not_found so a run's existence is not revealed to other users.
@@ -382,6 +396,10 @@ export async function decideApproval(
   const plan = planDecision(run.status, events)
   if (!plan.ok) return { ok: false, reason: plan.reason }
   const actionId = plan.actionId
+  if (Object.hasOwn(run.payload, "builderPilot") || events.some(e => e.kind === "queued" && e.data.builderPin)) {
+    if (!userId || !pilotAction || pilotAction !== actionId) return { ok: false, reason: "bound_decision_required" }
+    pilotContext(supabase, run)
+  } else if (pilotAction) return { ok: false, reason: "changed" }
 
   const now = new Date().toISOString()
   if (decision === "approve") {

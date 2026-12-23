@@ -377,6 +377,12 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   emitStream({ kind: "running", runId: run.id, agentKey: run.agentKey })
   await addEvent(admin, run.id, EVENT.started, { worker: workerId, attempt: run.attempts })
 
+  const events = await listEvents(admin, run.id)
+  if (Object.hasOwn(run.payload, "builderPilot") || events.some(e => e.kind === "queued" && e.data.builderPin)) {
+    const { processPilot } = await import("./factory/worker")
+    return processPilot(admin, run, workerId)
+  }
+
   const tinker = Object.hasOwn(run.payload, "tinker")
   if (tinker && (!validJob(run.payload) || run.target !== "cloud" ||
       process.env.DOCK_TINKER_QUEUE !== "1")) {
@@ -384,7 +390,6 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     return "failed:unavailable"
   }
   // 1. Money gate. Nothing that moves money runs here; only an approved action reaches an executor.
-  const events = await listEvents(admin, run.id)
   const gate = decideMoneyGate(proposedActionFromPayload(run.payload), events)
   if (gate.kind === "request_approval") {
     const a = gate.action
