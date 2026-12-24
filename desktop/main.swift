@@ -51,6 +51,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     private let entry = Bundle.main.resourceURL!.appendingPathComponent("index.html")
     private let storage = URL.applicationSupportDirectory.appendingPathComponent("Dock Desktop", isDirectory: true)
     private var workspace: URL { storage.appendingPathComponent("workspace.json") }
+    private var parkedWorkspace: NSView?
     private var workspaceView: NSView?
     #if canImport(SwiftTerm)
     private var sessions: [UUID:CrewSession] = [:]
@@ -96,7 +97,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
             return event
         }
         loadPage()
-        if CommandLine.arguments.contains("--workspace") || UserDefaults.standard.bool(forKey: "reopenWorkspace") {
+        if !CommandLine.arguments.contains("--local") {
             openWorkspace(projectID: nil, briefID: nil)
         }
         showWindow()
@@ -129,7 +130,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === online {
-            if showingWorkspace { webView.reload() }
+            if showingWorkspace || parkedWorkspace != nil { webView.reload() }
             return
         }
         ollama.cancel()
@@ -168,15 +169,16 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         return WKWebView(frame:.zero,configuration:config)
     }
 
-    private func openWorkspace(projectID: UUID?, briefID: UUID?) {
+    private func openWorkspace(projectID: UUID?, briefID: UUID?, inbox: Bool = false, work: Bool = false) {
         // Separate configuration, cookie store and script controller. This view has no native bridge.
+        parkedWorkspace = nil
         let remote = online ?? makeHostedView()
         online = remote
         remote.navigationDelegate = self
         remote.allowsBackForwardNavigationGestures = true
         let shell = NSView(frame: window.contentView!.bounds)
-        let home = NSButton(title: "Local projects", target: self, action: #selector(returnToLocal))
-        home.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
+        let home = NSButton(title: "On this Mac", target: self, action: #selector(returnToLocal))
+        home.image = NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: nil)
         home.imagePosition = .imageLeading
         let back = NSButton(image: NSImage(systemSymbolName: "arrow.left", accessibilityDescription: "Back")!,
                             target: self, action: #selector(historyBack))
@@ -186,16 +188,16 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         location.textColor = .secondaryLabelColor
         location.lineBreakMode = .byTruncatingMiddle
         location.stringValue = "Connecting to Dock…"
-        let overview = NSButton(image: NSImage(systemSymbolName: "house", accessibilityDescription: "Home")!,
-                                target: self, action: #selector(showHome))
-        overview.toolTip = "Home (⌘1)"
         let power = NSButton(title:"Power your crew",target:self,action:#selector(powerCrew))
         power.image = NSImage(systemSymbolName:"sparkles",accessibilityDescription:nil)
         power.imagePosition = .imageLeading
         power.toolTip = "Set up AI or route your current brief (⌘⇧K)"
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow,for:.horizontal)
-        let header = NSStackView(views: [home, overview, back, refresh, location, spacer, power])
+        home.toolTip = "Local projects (⌘0)"
+        back.toolTip = "Back"
+        refresh.toolTip = "Reload"
+        let header = NSStackView(views: [back, refresh, location, spacer, home, power])
         header.spacing = 8
         for view in [header as NSView, remote as NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -211,10 +213,11 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
             remote.bottomAnchor.constraint(equalTo: shell.bottomAnchor)
         ])
         showingWorkspace = true
-        UserDefaults.standard.set(true, forKey: "reopenWorkspace")
         window.contentView = shell
         window.makeFirstResponder(remote)
         var url = projectID == nil && briefID == nil ? homeURL : onlineURL
+        if inbox { url = inboxURL }
+        if work { url = onlineURL }
         if let id = projectID { url.append(queryItems: [URLQueryItem(name: "venture", value: id.uuidString.lowercased())]) }
         if let id = briefID { url.append(queryItems: [URLQueryItem(name: "brief", value: id.uuidString.lowercased())]) }
         remote.load(URLRequest(url: url))
@@ -266,14 +269,42 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         }
     }
 
+    private var inboxURL: URL { onlineURL.deletingLastPathComponent().appendingPathComponent("inbox") }
+    @objc private func showInbox() {
+        guard workspaceView == nil else { showWindow(); return }
+        if showingWorkspace { online?.load(URLRequest(url: inboxURL)) }
+        else { openWorkspace(projectID: nil, briefID: nil, inbox: true) }
+        showWindow()
+    }
+    // Restore the existing page, including unsent text. Never construct a URL from local content.
+    @objc private func resumeWorkspace() {
+        guard workspaceView == nil, !showingWorkspace else { showWindow(); return }
+        if let shell = parkedWorkspace, let online {
+            parkedWorkspace = nil
+            window.contentView = shell
+            showingWorkspace = true
+            window.makeFirstResponder(online)
+            if online.url == nil && !online.isLoading { online.load(URLRequest(url: homeURL)) }
+            showWindow()
+        } else { showHome() }
+    }
+
     @objc private func historyBack() { online?.goBack() }
     @objc private func refreshWorkspace() {
         if online?.url == nil { online?.load(URLRequest(url: homeURL)) }
         else { online?.reload() }
     }
+    @objc private func showLocalChief() {
+        returnToLocal()
+        web.evaluateJavaScript("window.dispatchEvent(new Event('dock-local-chief'))")
+    }
+
     @objc private func returnToLocal() {
+        guard workspaceView == nil else { showWindow(); return }
+        showWindow()
+        guard showingWorkspace else { return }
+        parkedWorkspace = window.contentView
         showingWorkspace = false
-        UserDefaults.standard.set(false, forKey: "reopenWorkspace")
         window.contentView = web
         window.makeFirstResponder(web)
         web.evaluateJavaScript("window.dispatchEvent(new Event('dock-return'))")
@@ -440,6 +471,21 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
                     return reply(nil, "Select a project and enter a goal of up to 280 characters.")
                 }
                 workspaceAPI(project: id, goal: goal, reply: reply)
+            case "workspaceRoute":
+                guard window.contentView === web, workspaceView == nil,
+                      let path = body["path"] as? String else { return reply(false,nil) }
+                // Only fixed hosted destinations. Never use a supplied URL or local project data.
+                switch path {
+                case "/home": showHome()
+                case "/inbox": showInbox()
+                case "/work": openWorkspace(projectID: nil, briefID: nil, work: true)
+                default: return reply(nil,"Unknown workspace destination.")
+                }
+                reply(true,nil)
+            case "resumeWorkspace":
+                guard window.contentView === web, workspaceView == nil else { return reply(false,nil) }
+                resumeWorkspace()
+                reply(true,nil)
             case "workspace":
                 let id = (body["projectId"] as? String).flatMap { UUID(uuidString: $0) }
                 openWorkspace(projectID: id, briefID: (body["briefId"] as? String).flatMap { UUID(uuidString: $0) })
@@ -554,10 +600,14 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let windows = menu("Window")
+        windows.addItem(withTitle: "Workspace", action: #selector(resumeWorkspace), keyEquivalent: "4").target = self
         windows.addItem(withTitle: "Home", action: #selector(showHome), keyEquivalent: "1").target = self
         let power = windows.addItem(withTitle:"Power your crew",action:#selector(powerCrew),keyEquivalent:"k")
         power.target = self
         power.keyEquivalentModifierMask = [.command,.shift]
+        windows.addItem(withTitle: "Inbox", action: #selector(showInbox), keyEquivalent: "2").target = self
+        windows.addItem(withTitle: "Local Chief", action: #selector(showLocalChief), keyEquivalent: "3").target = self
+        windows.addItem(withTitle: "Local Projects", action: #selector(returnToLocal), keyEquivalent: "0").target = self
         windows.addItem(.separator())
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")

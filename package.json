@@ -9,7 +9,7 @@
   },
   "scripts": {
     "desktop:build": "bash desktop/build.sh build/Dock.app",
-    "desktop:test": "node --test test/desktop-crew.test.mjs test/desktop-routing.test.mjs",
+    "desktop:test": "node --test test/desktop-crew.test.mjs test/desktop-routing.test.mjs test/desktop-workstation.test.mjs test/desktop-parity.test.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

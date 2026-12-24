@@ -1,7 +1,8 @@
 "use client"
 
+import { readDeepLinkId } from "@/lib/dock-deep-links"
 import Link from "next/link"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ShieldCheck } from "lucide-react"
 import { APPROVAL_CONFIRM_CENTS, formatCents, needsSecondClick, type ApprovalCardView } from "@/lib/approval-card"
 import { previewReasonLabel } from "@/lib/preview-guard"
@@ -12,21 +13,27 @@ import { previewReasonLabel } from "@/lib/preview-guard"
 const POLL_MS = 4000
 
 export function ApprovalCards({ conversationId, refreshKey }: { conversationId: string; refreshKey?: number }) {
+  const [failed, setFailed] = useState(false)
   const [cards, setCards] = useState<ApprovalCardView[]>([])
 
+  const request = useRef(0)
   const load = useCallback(async () => {
+    const ticket = ++request.current
     try {
       const res = await fetch(`/api/approvals?conversation=${encodeURIComponent(conversationId)}`, { cache: "no-store" })
-      if (!res.ok) return
+      if (!res.ok) throw new Error()
       const data = (await res.json()) as { cards?: ApprovalCardView[] }
+      if (ticket !== request.current) return
+      if (!Array.isArray(data.cards)) throw new Error("Missing cards")
+      setFailed(false)
       setCards(data.cards ?? [])
     } catch {
-      // Keep the last good state. The next poll or refresh retries.
+      if(ticket===request.current)setFailed(true)
     }
   }, [conversationId])
 
   useEffect(() => {
-    load().catch(() => null)
+    void Promise.resolve().then(load)
   }, [load, refreshKey])
 
   const hasPending = cards.some((c) => c.status === "pending")
@@ -38,11 +45,12 @@ export function ApprovalCards({ conversationId, refreshKey }: { conversationId: 
     return () => window.clearInterval(timer)
   }, [hasPending, load])
 
+  if (failed) return <p role="alert">Can’t verify approvals. <button className="underline" onClick={load}>Retry</button></p>
   if (cards.length === 0) return null
   return (
     <div className="flex flex-col gap-4" aria-label="Approvals">
       {cards.map((card) => (
-        <ApprovalCard key={card.runId} card={card} onDecided={() => load().catch(() => null)} />
+        <ApprovalCard key={[card.runId,card.artifactHash,card.estimatedLabel,card.requiresConfirm,card.status,card.canDecide].join(":")} card={card} onDecided={() => load().catch(() => null)} />
       ))}
     </div>
   )
@@ -92,7 +100,7 @@ export function ApprovalCard({ card, onDecided }: { card: ApprovalCardView; onDe
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string }
         // already_decided and state_changed mean another click or tab got there first: show the current state.
-        setError(res.status === 409 ? "This was already decided." : (data.error ?? "Could not record the decision."))
+        setError(res.status === 409 ? "This request changed. Check the latest decision in Inbox." : (data.error ?? "Could not record the decision."))
       }
     } catch {
       setError("Could not reach the server. Try again.")
@@ -125,7 +133,7 @@ export function ApprovalCard({ card, onDecided }: { card: ApprovalCardView; onDe
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[13px] font-medium" style={{ color: "var(--ink-2)" }}>
           <ShieldCheck size={15} aria-hidden />
-          Approval needed
+          {card.status==="pending" ? "Approval needed" : "Decision"}
         </div>
         <span className="text-[12px] font-medium" style={{ color: statusColor }} role="status">
           {card.statusLabel}
@@ -152,7 +160,7 @@ export function ApprovalCard({ card, onDecided }: { card: ApprovalCardView; onDe
           />
         ) : (
           <div
-            className="flex h-[120px] items-center justify-center px-4 text-center text-[13px]"
+            className="flex min-h-[44px] items-center justify-center px-4 text-center text-[13px]"
             style={{ color: "var(--ink-3)" }}
             data-testid="no-preview"
           >
@@ -164,7 +172,7 @@ export function ApprovalCard({ card, onDecided }: { card: ApprovalCardView; onDe
         )}
       </div>
 
-      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 [overflow-wrap:anywhere]">
         <Field label="Target" value={card.target} mono />
         <Field label="Project" value={card.projectName} />
         {card.routeRows.map((row) => (
@@ -258,8 +266,8 @@ export function ApprovalCard({ card, onDecided }: { card: ApprovalCardView; onDe
       <footer className="flex flex-wrap items-center justify-between gap-2 text-[12px]" style={{ color: "var(--ink-3)" }}>
         <span>{card.footer}</span>
         {card.decisionId && (
-          <Link href="/inbox" className="tabular-nums hover:underline">
-            Ledger decision {card.decisionId.slice(0, 8)}… · artifact {card.artifactHash ? card.artifactHash.slice(0, 12) : "unknown"}
+          <Link href={readDeepLinkId(card.decisionId) ? `/inbox?d=${card.decisionId}` : "/inbox"} className="tabular-nums hover:underline">
+            Inbox · decision {card.decisionId.slice(0, 8)}… · artifact {card.artifactHash ? card.artifactHash.slice(0, 12) : "unknown"}
           </Link>
         )}
       </footer>

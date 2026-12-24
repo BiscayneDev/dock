@@ -163,6 +163,40 @@ details{margin-top:13px}summary{font-size:13px;color:var(--dim);padding:6px}
  .home h1{margin-block:9px 6px}
  .home main{padding-top:13px;gap:13px}
 }
+/* Home brings the decision queue forward. The standalone tracker keeps its original layout. */
+.home main{grid-template-columns:minmax(0,1.6fr) minmax(288px,1fr);gap:20px 24px}
+.home aside{display:contents}
+.home #attention{grid-area:1/1}
+.home #team{grid-area:1/2/3/3}
+.home #projects{grid-area:2/1;min-width:0}
+.home aside .panel{max-height:none;padding:16px 18px}
+.home #attention .title{justify-content:flex-start}
+.home #inbox{margin-left:auto}
+.home .entry .arrow{color:var(--teal);font-size:13px;font-weight:600}
+.home #attention .entry b{font-weight:600;font-size:15px;line-height:1.4;color:#173542;-webkit-line-clamp:3}
+.home #attention .entry small{color:#8c451c}
+.home #team .entry b{font-size:14px;-webkit-line-clamp:2}
+.home #team .entry{padding:14px 0}
+.home .run{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.home .failure{color:#9a3316;background:#ffebe4}
+.home #team .live{color:var(--dim)}
+.home .summary button{min-height:30px}
+.home .summary button:last-child strong{color:inherit}
+.home .summary .urgent{font-weight:600;color:#953815}
+.home button:focus-visible{outline:3px solid #127776;outline-offset:-3px}
+@media(max-width:980px){.home main{gap:14px;grid-template-columns:minmax(0,1.4fr) minmax(255px,1fr)}}
+@media(max-width:769px){
+ .home main{display:flex;flex-direction:column;align-items:stretch}
+ .home aside .panel{padding:12px 14px}
+ .home #team .entry{padding:9px 0}
+ .home .controls select,.home .controls button,.home .subtle,.home #start{min-height:44px}
+ .home #attention .title{margin:0}
+ .home .summary{gap:6px 12px}
+ .home h1{margin-top:20px}
+ .home #attention .entry b{font-size:14px}
+ .home #team .title{margin-bottom:0}
+ .home #team .entry .avatar{display:none}
+}
 </style></head><body>
 <header>
 <svg viewBox="0 0 700 170" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
@@ -185,11 +219,11 @@ details{margin-top:13px}summary{font-size:13px;color:var(--dim);padding:6px}
 <path stroke="#315768" stroke-width="1.6" fill="none" d="M300 33q8-2 12 5 4-6 12-5m9-11q5-1 8 4 2-4 9-4m169 22q6-1 9 4 4-5 9-4"/>
 <path fill="#184852" d="M700 128l-58 9-26 14-41 2-52 17h177z"/>
 </svg>
-<div class="hero"><div id="week" class="eyebrow"></div><h1>Weekly overview</h1><div class="summary" id="summary"></div></div>
+<div class="hero"><div id="week" class="eyebrow"></div><h1 id="headline">Weekly overview</h1><div class="summary" id="summary"></div></div>
 <button hidden id="start"><span>✳</span> Brief crew</button>
 </header>
 <main>
-<section><nav><div class="flex"><h2>Projects</h2><button id="browse" class="subtle">View all →</button></div><div class="controls">
+<section id="projects"><nav><div class="flex"><h2>Projects</h2><button id="browse" class="subtle">View all →</button></div><div class="controls">
 <select id="project" aria-label="Project"></select><select id="filter" aria-label="Show actions"><option>All actions</option><option>Open</option><option>In progress</option><option>Done</option><option>Due today</option><option>Overdue</option></select>
 <button id="add" class="button primary" disabled>＋ Action</button></div></nav>
 <div class="panel" id="rows"></div>
@@ -198,8 +232,8 @@ details{margin-top:13px}summary{font-size:13px;color:var(--dim);padding:6px}
 <input id="find" type="search" aria-label="Search projects" placeholder="Find a project…" style="width:100%"><div id="otherRows"></div></dialog>
 </section>
 <aside>
-<section class="panel" id="attention"><div class="title"><h2>Needs you</h2><span id="pending" class="count">…</span></div>
-<div id="decisions" aria-live="polite">Checking Inbox…</div><button class="subtle" id="inbox">Open Inbox →</button></section>
+<section class="panel" id="attention"><div class="title"><h2>Needs you</h2><span id="pending" class="count">…</span><button class="subtle" id="inbox">Open Inbox →</button></div>
+<div id="decisions" aria-live="polite">Checking Inbox…</div></section>
 <section class="panel" id="team"><div class="title"><h2>Crew activity</h2><span class="live" id="active"></span></div>
 <div id="crew">Checking crew…</div></section>
 </aside></main>
@@ -238,16 +272,22 @@ function summary(){
  const sunday=new Date(monday);sunday.setDate(monday.getDate()+6)
  const fmt=d=>d.toLocaleDateString('en-US',{month:'short',day:'numeric'})
  el('week').textContent=fmt(monday)+' – '+fmt(sunday)+', '+sunday.getFullYear()
+ if(home)el('week').textContent=now.toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})
  const projects=home&&!editable?directory.length:new Set(rows.map(r=>r.project)).size
  const done=rows.filter(r=>r.status==='Done').length
  const progress=rows.filter(r=>r.status==='In progress').length
  for(const [n,label,filter] of [[projects,'projects','All actions'],[progress,'in progress','In progress'],[done+'/'+rows.length,'done','Done']]){
-   const b=button('',()=>{el('project').value='';el('filter').value=filter;draw()})
+   if(home&&!editable){
+     if(filter==='All actions')box.append(button('Browse projects →',()=>el('browse').click()))
+     continue
+   }
+   const b=button('',()=>{el('project').value='';el('filter').value=filter;draw();if(home)el('filter').focus()})
    b.append(node('strong',n),label);box.append(b)
  }
  const n=el('pending').textContent
  if(n!=='…'&&n!=='—'){
    const b=button('',()=>{el('attention').scrollIntoView({block:'nearest'});el('inbox').focus({preventScroll:true})})
+   if(Number(n)>0)b.classList.add('urgent')
    b.append(node('strong',n),n==='1'?'needs you':'need you');box.append(b)
  }
 }
@@ -313,27 +353,37 @@ function renderActivity(){
  el('pending').textContent=failed||overview?.partial?'—':overview?String(attention.length):'…'
  if(failed||overview?.partial)inbox.append(node('small','Inbox may be incomplete. Open Inbox to verify.','bad'))
  if(!attention.length&&!failed&&!overview?.partial)inbox.append(node('p',overview?'No approvals or actions due.':'Checking Inbox…','empty'))
+ if(home)attention.sort((a,b)=>Number(a.index!=null)-Number(b.index!=null))
  for(const d of attention.slice(0,more?undefined:3)){
    const b=button('',()=>d.index!=null?show(d.index):home&&d.brief?brief('','',d.brief):openInbox(d.id),'entry')
    const text=node('span','','copy')
    const m=/^Open draft PR in ([^:]+): (.+)/.exec(d.title)
    text.append(node('small',m?'Draft PR · '+m[1].split('/').pop():d.label),node('b',m?m[2]:d.title))
-   b.append(text,node('span','↗','arrow'));inbox.append(b)
+   b.append(text,node('span',home?(d.index!=null?'View →':'Review →'):'↗','arrow'));inbox.append(b)
  }
  if(attention.length>3)inbox.append(button(more?'Less':'Show all '+attention.length,()=>{more=!more;renderActivity()},'button'))
- const runs=overview?.crew||[],running=runs.filter(r=>r.status==='running').length
- el('active').textContent=failed||overview?.crewPartial?'Unavailable':overview?(running?running+' running':'No active runs'):''
+ const runs=[...overview?.crew||[]]
+ const priority={failed:0,awaiting_approval:1,running:2,leased:3,queued:4}
+ if(home)runs.sort((a,b)=>(priority[a.status]??5)-(priority[b.status]??5))
+ const running=runs.filter(r=>r.status==='running').length
+ const waiting=runs.filter(r=>['awaiting_approval','queued','leased'].includes(r.status)).length
+ el('active').textContent=failed||overview?.crewPartial?'Unavailable':overview?(running?running+' running':waiting?'Work pending':'No active runs'):''
  if(failed||overview?.crewPartial)crew.append(node('small','Crew activity may be incomplete.','bad'))
- if(!runs.length)crew.append(node('p',overview?'No crew runs in the last 7 days.':failed?'Could not reach Dock.':'Checking crew…','empty'))
+ if(!runs.length&&!failed&&!overview?.crewPartial)crew.append(node('p',overview?'No crew runs in the last 7 days.':failed?'Could not reach Dock.':'Checking crew…','empty'))
  const states={running:'Running',leased:'Starting',queued:'Queued',awaiting_approval:'Waiting',succeeded:'Completed',failed:'Failed',cancelled:'Cancelled'}
- for(const r of runs.slice(0,moreCrew?undefined:3)){
+ for(const r of runs.slice(0,moreCrew?undefined:home?4:3)){
    const line=home&&r.brief?button('',()=>brief('','',r.brief),'entry'):node('div','','entry'),text=node('span','','copy'),head=node('span','','flex'),avatar=node('span',r.name.slice(0,1).toUpperCase(),'avatar')
    tone(avatar,r.name.charCodeAt(0))
    head.append(node('strong',r.name),node('time',age(r.at)))
-   text.append(head,node('b',(states[r.status]||r.status)+' · '+r.task,r.status==='failed'?'bad':''))
+   if(home){
+     const color={running:'moving',failed:'failure',awaiting_approval:'waiting',succeeded:'done'}
+     head.classList.add('run')
+     head.append(node('span',states[r.status]||r.status,'pill '+(color[r.status]||'')))
+     text.append(head,node('b',r.task))
+   }else text.append(head,node('b',(states[r.status]||r.status)+' · '+r.task,r.status==='failed'?'bad':''))
    line.append(avatar,text);crew.append(line)
  }
- if(runs.length>3)crew.append(button(moreCrew?'Show less':'More activity ↓',()=>{moreCrew=!moreCrew;renderActivity()},'subtle'))
+ if(runs.length>(home?4:3))crew.append(button(moreCrew?'Show less':'More activity ↓',()=>{moreCrew=!moreCrew;renderActivity()},'subtle'))
  drawDirectory()
  el('asof').textContent=at?'GitHub synced '+age(at)+' · Commits in UTC':''
  summary()
@@ -421,6 +471,8 @@ el('csv').onclick=()=>{
 window.addEventListener('message',e=>{
  if(e.source!==parent)return
  if(e.data?.action==='home-ready'){
+   el('headline').textContent='Company overview'
+   el('projects').before?.(el('attention').parentElement)
    home=true;homeRevision=e.data.revision;editable=e.data.editable;document.body.classList.add('home')
    el('start').hidden=el('quick').hidden=false
    for(const id of ['tracker','add','csv','project','filter'])el(id).hidden=!editable

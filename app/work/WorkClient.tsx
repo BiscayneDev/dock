@@ -1,6 +1,7 @@
 "use client"
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { checkLabel, needsInspection } from "@/lib/work-check"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import TasksBoard from "@/app/tasks/TasksBoard"
@@ -74,24 +75,6 @@ function getFormattedDate(): string {
   })
 }
 
-function ciState(run: Repo["latestRun"]): { label: string; color: string } {
-  if (!run) return { label: "Idle", color: "var(--dock-ink-2)" }
-  if (run.status === "in_progress" || run.status === "queued") {
-    return { label: "Running", color: "var(--dock-ready)" }
-  }
-  if (run.conclusion === "success") {
-    return { label: "Passing", color: "var(--dock-ready)" }
-  }
-  return { label: "Failing", color: "#f0b9b9" }
-}
-
-function hotRiskRepo(repos: Repo[]): Repo | undefined {
-  return (
-    repos.find((repo) => repo.latestRun && repo.latestRun.status === "completed" && repo.latestRun.conclusion === "failure") ??
-    repos.find((repo) => repo.latestRun && repo.latestRun.status !== "in_progress" && repo.latestRun.conclusion !== "success")
-  )
-}
-
 function WorkInner({ replay }: { replay?: React.ReactNode }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -99,12 +82,14 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
 
   const [tasks, setTasks] = useState<Task[]>([])
   const [repos, setRepos] = useState<Repo[]>([])
+  const [unavailable, setUnavailable] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [arrival, setArrival] = useState<LaunchArrival | null>(null)
   const [readiness, setReadiness] = useState<WorkspaceReadinessSummary | null>(null)
   const [pnlSummary, setPnlSummary] = useState<VenturePnlSummaryPayload | null>(null)
   const [ventures, setVentures] = useState<VentureListItem[]>([])
   const [activeVenture, setActiveVenture] = useState<HydratedVenturePlaybook | null>(null)
+  const [ventureError, setVentureError] = useState(false)
   const [venturesLoading, setVenturesLoading] = useState(true)
   const [workshopOpen, setWorkshopOpen] = useState(false)
   const [stagingTaskId, setStagingTaskId] = useState<PlaybookTaskId | null>(null)
@@ -150,16 +135,18 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
       : ""
     return fetch(`/api/ventures${qs}`, { cache: "no-store", signal })
       .then(async response => {
-        if (!response.ok) return
+        if (!response.ok) throw Error("Workspace unavailable")
         const data = (await response.json()) as {
           ventures?: VentureListItem[]
           activeVenture?: HydratedVenturePlaybook | null
         }
         if (signal?.aborted) return
-        setVentures(Array.isArray(data.ventures) ? data.ventures : [])
+        if (!Array.isArray(data.ventures)) throw Error("Missing project list")
+        setVentureError(false)
+        setVentures(data.ventures)
         setActiveVenture(requestedId === "__all__" ? null : (data.activeVenture ?? null))
       })
-      .catch(() => { /* Keep the current projects when offline. */ })
+      .catch(() => { if (!signal?.aborted) setVentureError(true) })
   }, [])
 
   const selectVenture = useCallback(
@@ -383,13 +370,20 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
     })
   }, [])
 
+  const latestRefresh = useRef(0)
   const fetchMeta = useCallback(async () => {
+    const refresh = ++latestRefresh.current
     const [taskRes, projRes, readyRes, pnlRes] = await Promise.allSettled([
-      fetch("/api/tasks", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])),
-      fetch("/api/projects", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])),
+      fetch("/api/tasks", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/projects", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
       fetch("/api/connect/readiness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
       fetch("/api/pnl", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
     ])
+    if (refresh !== latestRefresh.current) return
+    const missing: string[] = []
+    if (taskRes.status !== "fulfilled" || !Array.isArray(taskRes.value)) missing.push("tasks")
+    if (projRes.status !== "fulfilled" || !Array.isArray(projRes.value)) missing.push("projects")
+    setUnavailable(missing)
     if (taskRes.status === "fulfilled" && Array.isArray(taskRes.value)) {
       setTasks(taskRes.value as Task[])
     }
@@ -429,11 +423,11 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
   }, [fetchMeta])
 
   const openTaskCount = tasks.filter((t) => t.column !== "done").length
-  const riskRepo = hotRiskRepo(repos)
+  const riskRepo = !unavailable.includes("projects") && repos.find(repo => needsInspection(repo.latestRun))
 
   return (
     <div
-      className={`relative mx-auto px-5 pb-24 pt-2 lg:px-8 ${
+      className={`relative mx-auto pb-24 pt-2 sm:px-5 lg:px-8 ${
         activeTab === "board" ? "max-w-[1120px]" : "max-w-[860px]"
       }`}
     >
@@ -447,16 +441,9 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
             color: "var(--dock-ink-2)",
           }}
         >
-          <span
-            aria-hidden="true"
-            className="h-[5px] w-[5px] rounded-full"
-            style={{ backgroundColor: "var(--dock-ready)" }}
-          />
-          {loading
-            ? "Syncing workspace"
-            : repos.length > 0
-              ? `Workspace · ${repos.length} project${repos.length === 1 ? "" : "s"}`
-              : "Workspace · Ready"}
+          {loading ? "Syncing workspace" : unavailable.length
+            ? "Couldn’t refresh " + unavailable.join(" and ")
+            : "Workspace"}
         </span>
         <span
           className="font-mono text-[10.5px] uppercase tracking-[0.08em]"
@@ -466,6 +453,12 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
         </span>
       </div>
 
+      {unavailable.length > 0 && (
+        <div role="status" className="flex items-center justify-between gap-2 text-sm text-[var(--dock-ink-2)]">
+          Some data may be missing or out of date.
+          <button className="min-h-11 underline" onClick={() => void fetchMeta()}>Retry</button>
+        </div>
+      )}
       {/* Header + View Switcher */}
       <div className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -480,7 +473,7 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
         <div
           role="tablist"
           aria-label="Work views"
-          className="inline-flex self-start rounded-[8px] border p-1"
+          className="flex w-full shrink-0 self-start rounded-[8px] border p-1 sm:w-auto"
           style={{
             backgroundColor: "var(--dock-panel)",
             borderColor: "var(--dock-line)",
@@ -489,10 +482,10 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
           {TABS.map((tab) => {
             const active = activeTab === tab.id
             const badge =
-              tab.id === "board" && openTaskCount > 0
+              tab.id === "board" && !unavailable.includes("tasks") && openTaskCount > 0
                 ? openTaskCount
-                : tab.id === "projects" && repos.length > 0
-                  ? repos.length
+                : tab.id === "projects" && !ventureError && ventures.length > 0
+                  ? ventures.length
                   : null
             return (
               <button
@@ -500,8 +493,24 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
                 type="button"
                 role="tab"
                 aria-selected={active}
+                tabIndex={active ? 0 : -1}
+                onKeyDown={event => {
+                  const tabs = event.currentTarget.parentElement?.querySelectorAll("button")
+                  if (!tabs) return
+                  const index = TABS.indexOf(tab)
+                  const keys: Record<string, number> = {
+                    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                    ArrowRight: (index + 1) % tabs.length,
+                    Home: 0, End: tabs.length - 1,
+                  }
+                  if (!Object.hasOwn(keys, event.key)) return
+                  event.preventDefault()
+                  const next = tabs[keys[event.key]]
+                  next.focus()
+                  next.click()
+                }}
                 onClick={() => setTab(tab.id)}
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[6px] px-3 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-1 rounded-[6px] px-1 sm:px-3 py-1 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
                 style={{
                   backgroundColor: active ? "var(--dock-selection)" : "transparent",
                   color: active ? "var(--dock-ink)" : "var(--dock-ink-2)",
@@ -526,12 +535,12 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
       {/* Venture switcher bar on Swarms tab */}
       {activeTab === "swarms" && (
         <div className="mt-6">
-          <VentureSwitcher
+          {ventureError ? <p role="alert">Couldn’t refresh the venture list. Reload before assigning work.</p> : <VentureSwitcher
             ventures={ventures}
             activeProjectId={activeVenture?.projectId ?? null}
             onSelect={selectVenture}
             loading={venturesLoading}
-          />
+          />}
         </div>
       )}
 
@@ -658,7 +667,7 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
       {activeTab === "swarms" && (
         <div ref={swarmSectionRef}>
           <SwarmPanel
-            autoProposeLaunch={Boolean(arrival)}
+            autoProposeLaunch={Boolean(arrival) && !venturesLoading && !ventureError && (!arrival?.projectId || arrival.projectId === activeVenture?.projectId)}
             composerInputRef={swarmComposerRef}
             activeProjectId={activeVenture?.projectId ?? null}
             activeVentureName={activeVenture?.name ?? null}
@@ -690,7 +699,7 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
                 Open workspace briefs
               </Link>
             </div>
-            {venturesLoading ? (
+            {ventureError ? <p role="alert">Couldn’t refresh projects. Reload to try again.</p> : venturesLoading ? (
               <p role="status" className="text-[13px] text-zinc-400">Finding your projects…</p>
             ) : ventures.length ? (
               <div className="grid gap-2 sm:grid-cols-2">
@@ -725,6 +734,8 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
             >
               Loading repositories…
             </div>
+          ) : unavailable.includes("projects") ? (
+            <p role="status" className="text-sm">Repository status unavailable.</p>
           ) : repos.length === 0 ? (
             <div
               className="rounded-[10px] border p-6"
@@ -734,7 +745,7 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
               }}
             >
               <p className="text-[14px] font-medium" style={{ color: "var(--dock-ink)" }}>
-                No connected repositories yet
+                No repositories returned
               </p>
               <p className="mt-1 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
                 Connect GitHub in <Link href="/settings" className="underline">Settings</Link> to see build status and open pull requests here.
@@ -743,7 +754,9 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {repos.map((repo) => {
-                const ci = ciState(repo.latestRun)
+                const label = checkLabel(repo.latestRun)
+                const color = needsInspection(repo.latestRun) ? "#f0b9b9"
+                  : label === "Passed" ? "var(--dock-ready)" : "var(--dock-ink-2)"
                 return (
                   <Link
                     key={repo.name}
@@ -764,14 +777,14 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
                         </span>
                         <span
                           className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px]"
-                          style={{ color: ci.color }}
+                          style={{ color }}
                         >
                           <span
                             aria-hidden="true"
                             className="h-[5px] w-[5px] rounded-full"
-                            style={{ backgroundColor: ci.color }}
+                            style={{ backgroundColor: color }}
                           />
-                          {ci.label}
+                          {label}
                         </span>
                       </div>
                       <p

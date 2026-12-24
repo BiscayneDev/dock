@@ -1,15 +1,18 @@
 "use client"
-import {useEffect,useRef,useState} from "react"
+import {useEffect,useRef,useState,useSyncExternalStore} from "react"
 import {useRouter} from "next/navigation"
 import {UsersRound,X,ArrowRight} from "lucide-react"
 import {actionDocument} from "@/lib/tinker/actions"
 import {composeHomeBrief,type ProjectChoice} from "@/lib/home-crew"
+import {Today,type Overview} from "./Today"
+import {useStation} from "@/components/assistant/Station"
 import {BriefCard} from "@/components/assistant/BriefCard"
 import s from "./home.module.css"
 
 type Tracker={id:string;tool:string;state:string;revision:number;at:string|null}
 type Draft={project:string;goal:string;brief?:string}
 const documentHtml=actionDocument.replace("<head>",`<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`)
+const subscribeMounted=()=>()=>{}
 const uuid=/^[0-9a-f-]{36}$/i
 async function board(input:object){
   const res=await fetch("/tinker/board",{method:"POST",headers:{"content-type":"application/json","x-tinker":"1"},body:JSON.stringify(input)})
@@ -17,11 +20,13 @@ async function board(input:object){
   return res.json()
 }
 export function Home({tracker,unavailable}:{tracker?:Tracker;unavailable?:boolean}){
+  const desktop=useStation()
+  const [weekly,showWeekly]=useState(false)
+  const [summary,update]=useState<Overview|null>()
   const frame=useRef<HTMLIFrameElement>(null)
   const current=useRef(tracker)
   const router=useRouter()
-  const [mounted,setMounted]=useState(false)
-  useEffect(()=>setMounted(true),[])
+  const mounted=useSyncExternalStore(subscribeMounted,()=>true,()=>false)
   const [ready,setReady]=useState(false)
   const [choices,setChoices]=useState<ProjectChoice[]>([])
   const [draft,setDraft]=useState<Draft>()
@@ -33,10 +38,13 @@ export function Home({tracker,unavailable}:{tracker?:Tracker;unavailable?:boolea
     const url=new URL(window.location.href)
     const brief=url.searchParams.get("revision")
     if(!brief||!uuid.test(brief))return
-    setDraft({project:"",goal:"",brief})
-    modal.current?.showModal()
-    url.searchParams.delete("revision")
-    window.history.replaceState(window.history.state,"",url)
+    const open = window.requestAnimationFrame(()=>{
+      setDraft({project:"",goal:"",brief})
+      modal.current?.showModal()
+      url.searchParams.delete("revision")
+      window.history.replaceState(window.history.state,"",url)
+    })
+    return ()=>window.cancelAnimationFrame(open)
   },[])
   const post=(action:string,fields:object={})=>frame.current?.contentWindow?.postMessage({action,...fields},"*")
   const refresh=()=>setTick(v=>v+1)
@@ -71,8 +79,10 @@ export function Home({tracker,unavailable}:{tracker?:Tracker;unavailable?:boolea
         const res=await fetch("/tinker/overview",{cache:"no-store",signal:AbortSignal.timeout(15000)})
         if(!res.ok)throw Error()
         const overview=await res.json()
+        if(!Array.isArray(overview.crew)||!Array.isArray(overview.attention)) throw Error()
+        if(!stopped)update(overview)
         if(!stopped)post("weekly-data",{overview,at:current.current?.at})
-      }catch{if(!stopped)post("weekly-error")}
+      }catch{if(!stopped){update(null);post("weekly-error")}}
       finally{working=false}
     }
     void activity()
@@ -142,7 +152,13 @@ export function Home({tracker,unavailable}:{tracker?:Tracker;unavailable?:boolea
     finally{setBusy(false)}
   }
   return <div className={s.home}>
-    {mounted&&<iframe ref={frame} title="Dock Home" sandbox="allow-scripts" srcDoc={documentHtml} onLoad={()=>setReady(true)}/>}
+    {desktop&&!weekly&&<Today overview={summary} weekly={()=>showWeekly(true)} review={brief=>{
+      setError("")
+      setDraft({project:"",goal:"",brief})
+      modal.current?.showModal()
+    }}/>}
+    {desktop&&weekly&&<button className={s.back} onClick={()=>showWeekly(false)}>← Today</button>}
+    {mounted&&<iframe style={desktop?{display:weekly?"block":"none",height:"calc(100% - 44px)"}:undefined} ref={frame} title="Dock Home" sandbox="allow-scripts" srcDoc={documentHtml} onLoad={()=>setReady(true)}/>}
     <dialog ref={modal} className={s.dialog} aria-label="Crew brief" onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>{setDraft(undefined);refresh()}}>
       <div className={s.top}><UsersRound size={20}/> Dock crew <button aria-label="Close brief" disabled={busy} onClick={()=>modal.current?.close()}><X size={18}/></button></div>
       {draft?.brief?<BriefCard key={draft.brief} briefId={draft.brief} home onChange={refresh}/>:draft&&<form onSubmit={e=>{e.preventDefault();void propose()}}>

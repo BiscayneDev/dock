@@ -36,9 +36,10 @@ export function ProjectPicker({
   }, [open])
 
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative" ref={ref} onKeyDown={e=>{if(open && e.key==="Escape"){e.preventDefault();setOpen(false);ref.current?.querySelector("button")?.focus()}}}>
       <button
         type="button"
+        aria-expanded={open}
         disabled={disabled}
         title={disabled ? disabledHint : "Choose the project for this chat"}
         onClick={() => setOpen((o) => !o)}
@@ -50,7 +51,7 @@ export function ProjectPicker({
         <ChevronDown size={13} style={{ color: "var(--ink-3)" }} />
       </button>
       {open && (
-        <div className={`${pop} left-0 top-full mt-2 w-64 p-1`} style={popStyle}>
+        <div className={`${pop} left-0 bottom-full mb-2 w-60 p-1`} style={popStyle}>
           <ProjectList
             projects={projects}
             value={value}
@@ -77,7 +78,7 @@ export function ProjectList({
 }) {
   const rows: Array<{ id: string | null; name: string }> = [{ id: null, name: "No project" }, ...projects]
   return (
-    <div className="max-h-72 overflow-y-auto">
+    <div className="max-h-[22dvh] overflow-y-auto">
       {rows.map((row) => (
         <button
           key={row.id ?? "none"}

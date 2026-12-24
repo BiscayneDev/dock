@@ -1,8 +1,10 @@
 "use client"
 
 import { crewUpdate, type CrewProgress } from "@/lib/home-crew"
+import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { useEffect, useState } from "react"
+import { readDeepLinkId } from "@/lib/dock-deep-links"
+import { useEffect, useRef, useState } from "react"
 import { ArrowRight, Check, Loader2, ScrollText, X } from "lucide-react"
 import { agentLabel } from "@/lib/tasks"
 
@@ -61,6 +63,7 @@ const RISK_LABEL: Record<string, string> = {
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
 
 export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolean; onChange?:()=>void; briefId: string; onSettled?: () => void }) {
+  const router = useRouter()
   const [brief, setBrief] = useState<BriefView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -71,7 +74,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
     let timer: ReturnType<typeof setTimeout> | null = null
     async function load() {
       try {
-        const res = await fetch(`/api/briefs/${briefId}${home ? "?progress=1" : ""}`, { cache: "no-store" })
+        const res = await fetch(`/api/briefs/${briefId}?progress=1`, { cache: "no-store" })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = (await res.json()) as BriefView
         if (cancelled) return
@@ -89,10 +92,15 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
     }
   }, [briefId,reload,home])
 
+  const notified = useRef("")
   const settledState = brief?.state
   useEffect(() => {
-    if (settledState === "succeeded" || settledState === "failed") onSettled?.()
-  }, [settledState, onSettled])
+    if (settledState !== "succeeded" && settledState !== "failed") return
+    const key = briefId + settledState
+    if (notified.current === key) return
+    notified.current = key
+    onSettled?.()
+  }, [briefId, settledState, onSettled])
 
   async function decide(action: "approve" | "cancel") {
     setBusy(true)
@@ -106,7 +114,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
       }
       if (data.brief) setBrief(data.brief)
       else {
-        const refreshed = await fetch(`/api/briefs/${briefId}${home ? "?progress=1" : ""}`, { cache: "no-store" })
+        const refreshed = await fetch(`/api/briefs/${briefId}?progress=1`, { cache: "no-store" })
         if (refreshed.ok) setBrief((await refreshed.json()) as BriefView)
       }
     } catch {
@@ -129,6 +137,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
     )
   }
 
+  const work = readDeepLinkId(briefId) ? `/work?brief=${briefId}` : "/work"
   const proposed = brief.state === "proposed"
   const isSwarm = brief.assignments.length >= 2
   const retryRevision = home && brief.state==="failed" && brief.context.startsWith("Revision of ") && !brief.goal.startsWith("Retry ·") && !brief.progress?.decision
@@ -138,7 +147,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
       const res=await fetch("/api/briefs/"+briefId+"/retry",{method:"POST"})
       if(!res.ok)throw Error()
       const data=await res.json()
-      window.location.assign("/home?revision="+encodeURIComponent(data.id))
+      router.push("/home?revision="+encodeURIComponent(data.id))
     }catch{setError("Couldn’t prepare another pass. No work started.");setBusy(false)}
   }
 
@@ -167,7 +176,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
         </span>
       </header>
 
-      {home && !proposed && brief.state !== "cancelled" && (
+      {(home || brief.progress) && !proposed && brief.state !== "cancelled" && (
         <div className="rounded-xl bg-[var(--dock-canvas)] p-4 text-[var(--dock-ink)]">
           <p role="status" className="text-base font-medium">{retryRevision?"The crew stopped before saving a new draft. You can try again with the same feedback.":crewUpdate(brief.state, brief.progress)}</p>
           {brief.progress?.decision && <Link href={"/inbox?d="+brief.progress.decision} className="dock-action mt-3 inline-flex items-center gap-2 px-3 py-2 text-sm">Review in Inbox <ArrowRight size={15}/></Link>}
@@ -199,7 +208,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
 
       {home && proposed && <p className="text-xs text-[var(--ink-2)]">The cap covers specialist runs. Chief synthesis is metered separately.</p>}
       {brief.state === "succeeded" && brief.outputSummary && (
-        <p className="line-clamp-3 text-[13px] leading-relaxed" style={{ color: "var(--dock-ink-2)" }}>
+        <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]" style={{ color: "var(--dock-ink-2)" }}>
           {brief.outputSummary}
         </p>
       )}
@@ -214,7 +223,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
         {proposed ? (
           <>
             {!home && <Link
-              href="/work"
+              href={work}
               className="dock-action inline-flex items-center gap-1.5 text-[13px]"
             >
               Open &amp; stream in Work
@@ -241,7 +250,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
           </>
         ) : (
           <Link
-            href="/work"
+            href={work}
             className="inline-flex items-center gap-1.5 rounded-[8px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--dock-selection)]"
             style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
           >

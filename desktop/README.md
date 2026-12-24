@@ -1,10 +1,14 @@
 # Dock for macOS
 
-The Mac app is built inside the Dock checkout. The welcome guide and artwork are shared with the Next.js onboarding route. The desktop app bundles Dock’s specialist roster, brief composer, dependency graph, wave scheduler and synthesis helpers from lib. The native host adds folder selection, local inference and persistent storage. It also opens the full signed-in Dock app in a separate web view.
+## One workspace, two data boundaries
 
-## Home
+A regular launch opens the same `/home` as the browser, including its sign-in flow. **Ask Chief** opens `/assistant`. Both use the same sidebar, conversation history, project picker, work surface, Inbox, approvals and spend controls. The Mac toolbar adds Back, Reload, the current host, **On this Mac** and **Power your crew**. The local rail’s Home, Inbox and Work actions open those same signed-in pages without attaching local context. The Window menu retains Home (⌘1) and Inbox (⌘2). These commands navigate to a destination and may replace the current page.
 
-The signed-in app opens Home on launch. Press ⌘1 to return from another view. Local projects remains available offline. The latest weekly tracker supplies the action list. Start work on any connected project by choosing **Brief crew**, reviewing the assignments and budget, and approving the proposal. Opening Home never starts a run.
+**On this Mac** (⌘0) parks the hosted view and reveals local projects. **Local Chief** (⌘3) opens the current local project's conversation when available. **Workspace** (⌘4) restores the parked view, including its current conversation and unsent text while that page remains alive. With no parked page it opens Home. Use `open -na Dock --args --local` to start without a hosted connection. A subsequent regular launch opens Home again. When the hosted site cannot load, the native toolbar and ⌘0 remain available.
+
+The isolated file view owns the native message handler. It has one conversation per local project. Commands (⌘K) lists local actions, ⌘J focuses local Chief and ⌘F finds messages. **Use in brief** edits a local goal, **Add to notes** saves locally. A linked snapshot has a Work link to the signed-in project. Switching modes passes no notes, prompts, paths or session tokens. **Import from workspace** explicitly lists projects. Selecting one copies its name and goal. Local snapshots are never automatically synchronized or reassigned to another signed-in account.
+
+The web app imports `desktop/workstation.css` at desktop widths. The Mac bundle loads that file and the same Geist font files and sail directly. Next uses the React controls in `components/WorkspaceChrome.ts`. The desktop build renders the same controls to static markup with React DOM. Only fixed labels and icons are compiled. Data and actions stay in each view. A local-only user can work without loading any remote JS. See [offline tests](test/OFFLINE.md).
 
 ## Power your crew
 
@@ -18,13 +22,13 @@ Open **Power your crew** from the Mac toolbar, press ⇧⌘K, or choose **Auto r
 
 ## Hosted weekly review
 
-Choose **Sign in to Dock**, then **Work → Projects**. Choose two to four workspace projects or connected GitHub repositories. **Review brief** saves a proposal using the project goals or repository metadata and up to two recent commit subjects. Commit counts cover the default branch over seven days, capped at 30. If history is unavailable the snapshot uses repository metadata alone. Check the snapshot before approval. **Approve & run** starts four cloud specialists with a shared $0.60 budget. Chief synthesis is metered separately. Return to the review via its URL or find the brief under Swarms. The signed-in workspace reopens on launch. **Local projects** returns to the offline interface.
+Sign in and choose **Work → Projects**. Choose two to four workspace projects or connected GitHub repositories. **Review brief** saves a proposal using the project goals or repository metadata and up to two recent commit subjects. Commit counts cover the default branch over seven days, capped at 30. If history is unavailable the snapshot uses repository metadata alone. Check the snapshot before approval. **Approve & run** starts four cloud specialists with a shared $0.60 budget. Chief synthesis is metered separately. Return to the review via its URL or find the brief under Swarms. The signed-in workspace reopens on launch. **On this Mac** returns to local projects.
 
 ## Start with existing work locally
 
-1. Choose **Open a project** to skip the short guide. Choose several folders at once, enter a project by name or open your Dock workspace.
+1. Choose **On this Mac**, then **Add projects**. Choose several folders at once, enter a project by name or open your Dock workspace.
 2. Local imports read a bounded README.md preview and the package.json description. Review the context before running. Reselect a folder to refresh the README preview. Files are never modified. This is a snapshot, with no background indexing.
-3. For online projects, sign in and use **Local projects**. Choose an existing project to copy its name and goal locally. **Propose in Dock** sends only the project ID and entered goal to the existing compose endpoint after confirmation. Review and approve the resulting brief in Dock. Hosted work uses its normal billing and permissions.
+3. For online projects, sign in and use **On this Mac → Add projects → Import from workspace**. Choose an existing project to copy its name and goal locally. **Propose in Dock** sends only the project ID and entered goal to the existing compose endpoint after confirmation. Review and approve the resulting brief in Dock. Hosted work uses its normal billing and permissions.
 4. **Weekly review** compares two to six projects using abbreviated descriptions and goals. This is a separate snapshot. Start a new review to update the selection.
 5. Review the brief. Choose all four specialists if the task only needs a smaller team by default. Local runs use Ollama on this Mac, with no external tools. They produce advice and drafts. They do not change online data or create paid runs. Verify claims before acting.
 
@@ -40,7 +44,7 @@ npm run desktop:build
 open build/Dock.app
 ```
 
-The source archive includes the desktop build inputs and changed web files. To build the standalone Mac binary from the archive without installing the full web dependencies, install TypeScript 5 in the parent directory of the extracted Dock folder. To integrate all changes in another checkout, use the accompanying Git patch against 226282f. The full Next.js workspace requires its usual signed-in server and Supabase configuration.
+The bundle step uses Node 24, TypeScript, React, React DOM and Lucide from the locked repository dependencies. Run `npm ci` before building a clean checkout.
 
 The default workspace is https://dock-harness.vercel.app/home. To use the local web checkout, run the existing Next server, then launch with:
 

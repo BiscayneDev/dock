@@ -1,0 +1,32 @@
+.today{background:#fafaf7;color:#172e2a;height:100%;display:flex;flex-direction:column;--stroke:#dbdfd9;--sub:#586b67;font-size:15px;scrollbar-color:#c7d1ca transparent}
+.today header,.today a,.today button,.row,.run span:last-child{display:flex;align-items:center;gap:10px}
+.today header {height:62px;flex:none;border-bottom:1px solid var(--stroke);padding:0 34px;font-weight:550}
+.today header button,.row button{margin-left:auto;font-size:13px;color:#216355;font-weight:500}
+.body{display:grid;grid-template-columns:minmax(0,1fr) clamp(350px,29vw,490px);min-height:0;flex:1}
+.body>* {padding:44px clamp(38px,4.5vw,96px) 70px;overflow:auto;overflow-wrap:anywhere}
+.today h1,.today h2,.today h3{font:normal 58px/1.08 var(--font-serif);letter-spacing:-.025em}
+.today h2{font-size:32px;margin:38px 0 12px}
+.today h3{font-size:37px;line-height:1.12;margin:16px 0 0}
+.today .ask{margin-left:auto;background:#185b4e;color:white;padding:11px 17px;font-size:14px;border-radius:9px;font-weight:550}
+.today .ask:hover{background:#12443b;color:white}
+.today button,.today a{cursor:pointer;text-align:left;transition:color .18s}
+.today button:hover,.today a:hover,.row button[aria-pressed=true]{color:#108066}
+.today :focus-visible{outline:2px solid #16836d;outline-offset:3px}
+.row button{margin-top:28px}
+.today .issue,.today .run {width:100%;border-bottom:1px solid var(--stroke);padding:16px 0;gap:16px;font-weight:500}
+.today svg{flex:none}
+.issue>svg,.today aside a>svg:last-child,.run span:last-child{margin-left:auto}
+.seal,.agent {flex:none;display:grid;place-items:center;border-radius:50%;width:35px;height:35px;color:#a44e1c;background:#f8e9d6}
+button .seal{background:#e2ece9;color:#286456}
+.agent{background:#e5eae5;color:#30534e;font:500 15px var(--font-serif-display),Georgia,serif}
+.today small,.today p{display:block;color:var(--sub);font-size:13px;margin-top:4px;font-weight:400}
+.run span:last-child{font-size:12px;gap:6px;white-space:nowrap;color:#536561}
+.run span[data-state=running]{color:#21609e}
+.run span[data-state=awaiting_approval]{color:#965215}
+.run span[data-state=succeeded]{color:#167058}
+.run span[data-state=failed]{color:#aa3d2b}
+.body aside{background:#efefea;border-left:1px solid var(--stroke);padding:48px 32px}
+.caption {font-size:11px;letter-spacing:.11em;text-transform:uppercase;color:var(--sub);font-weight:600;margin:42px 0 10px}
+.caption:first-child{margin-top:0}
+.today aside a{font-size:14px;border-bottom:1px solid #d8ded6;padding:13px 0}
+.today aside a:last-child{border:none;color:#196659}

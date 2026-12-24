@@ -28,8 +28,8 @@ const STATUS_STYLE: Record<string, { color: string; label: string }> = {
   reassigned: { color: "var(--dock-ink-2)", label: "Reassigned" },
   escalated: { color: "#f0b9b9", label: "Escalated" },
   answered: { color: "var(--dock-ready)", label: "Answered" },
-  snoozed: { color: "#6b6b73", label: "Snoozed" },
-  expired: { color: "#6b6b73", label: "Expired" },
+  snoozed: { color: "var(--dock-ink-2)", label: "Snoozed" },
+  expired: { color: "var(--dock-ink-2)", label: "Expired" },
 }
 
 const SNOOZE_CHOICES = [
@@ -243,6 +243,8 @@ export function DecisionCard({
         backgroundColor: "var(--dock-panel)",
         borderColor: highlighted ? "var(--dock-ink-2)" : "var(--dock-line)",
       }}
+      tabIndex={highlighted ? -1 : undefined}
+      aria-label={highlighted ? item.title : undefined}
       data-testid="decision-card"
       data-decision-id={id}
       data-deep-linked={highlighted ? "true" : undefined}
@@ -259,7 +261,7 @@ export function DecisionCard({
           >
             {isGithubAction ? "GitHub action" : (KIND_LABEL[item.kind] ?? item.kind)}
           </span>
-          <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
+          <span className="font-mono text-[11px] tabular-nums" style={{ color: "var(--dock-ink-2)" }}>
             {relative(item.updatedAt)}
           </span>
         </div>
@@ -269,7 +271,7 @@ export function DecisionCard({
       </header>
 
       <div className="flex flex-col gap-1.5">
-        <p className="text-[14.5px] font-medium leading-snug" style={{ color: "var(--dock-ink)" }}>
+        <p className="text-[17px] font-semibold leading-snug [overflow-wrap:anywhere]" style={{ color: "var(--dock-ink)" }}>
           {item.title}
         </p>
         {isDraft && <div className="my-2 rounded-xl bg-[var(--dock-canvas)] p-4 text-sm leading-relaxed">
@@ -296,7 +298,7 @@ export function DecisionCard({
         {effectiveCritique ? (
           <p
             className="font-mono text-[11px] tabular-nums"
-            style={{ color: "#6b6b73" }}
+            style={{ color: "var(--dock-ink-2)" }}
             data-testid="decision-critique-provenance"
             title={effectiveCritique.summary}
           >
@@ -319,7 +321,7 @@ export function DecisionCard({
         {isDraft && <DraftSource key={item.artifactHash} id={id} hash={item.artifactHash}/> }
         {item.summary ? (
           <pre
-            className="max-h-[280px] overflow-auto whitespace-pre-wrap rounded-[8px] border p-3 font-mono text-[12px] leading-[1.55]"
+            className="max-h-[280px] overflow-auto whitespace-pre-wrap rounded-[8px] border p-3 font-sans text-sm leading-relaxed [overflow-wrap:anywhere]"
             style={{
               backgroundColor: "var(--dock-canvas)",
               borderColor: "var(--dock-line)",
@@ -333,11 +335,11 @@ export function DecisionCard({
 
       {tracker?<a className="text-sm underline" href={"/assistant?id="+encodeURIComponent(tracker[1])+"&build="+encodeURIComponent(tracker[2])}>Open weekly actions ↗</a>:item.artifactRef || item.artifactHash ? (
         <dl
-          className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-[8px] border p-3 font-mono text-[11px] sm:grid-cols-2"
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-[8px] border p-3 font-mono text-[12px]"
           style={{
             backgroundColor: "var(--dock-canvas)",
             borderColor: "var(--dock-line)",
-            color: "#6b6b73",
+            color: "var(--dock-ink-2)",
           }}
         >
           {item.artifactRef ? (
@@ -394,7 +396,7 @@ export function DecisionCard({
       )}
 
       {item.raw?.reason ? (
-        <p className="text-[12.5px]" style={{ color: "#6b6b73" }}>
+        <p className="text-[12.5px]" style={{ color: "var(--dock-ink-2)" }}>
           {String(item.raw.reason)}
         </p>
       ) : null}
@@ -407,7 +409,7 @@ export function DecisionCard({
 
       {actionable && (
         <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-2 gap-2 max-sm:[&>button]:min-h-11 max-sm:[&>button]:justify-center max-sm:[&>button]:first:col-span-2 sm:flex sm:flex-wrap">
             {item.kind === "question" ? (
               <button
                 type="button"
@@ -619,7 +621,7 @@ export function DecisionCard({
       )}
 
       {verdicts.length > 0 && (
-        <details className="font-mono text-[11px]" style={{ color: "#6b6b73" }}>
+        <details className="font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
           <summary className="cursor-pointer">Audit trail ({verdicts.length})</summary>
           <ol className="mt-2 flex flex-col gap-1.5">
             {verdicts.map((v) => (

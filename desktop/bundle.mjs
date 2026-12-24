@@ -1,5 +1,15 @@
 // Compile the same TypeScript sources used by Dock. Only relative pure modules are allowed.
 import ts from "typescript"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { chrome, ChromeLabel, chromeIcons, ChromeIcon, workspaceRoutes } from "../components/WorkspaceChrome.ts"
+
+// Render static React chrome once, offline. No local data enters the templates.
+const workstation = {
+  labels:Object.fromEntries(Object.keys(chrome).map(name=>[name,renderToStaticMarkup(createElement(ChromeLabel,{name}))])),
+  icons:Object.fromEntries(Object.keys(chromeIcons).map(name=>[name,renderToStaticMarkup(createElement(ChromeIcon,{name}))])),
+  routes: workspaceRoutes,
+}
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve, dirname, relative } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -37,7 +47,7 @@ for (const id of ["desktop-crew", "company-guide"])
   add(resolve(root, id + ".ts"))
 writeFileSync(
   process.argv[2],
-  "(()=>{const modules={" +
+  "globalThis.DockChrome=Object.freeze("+JSON.stringify(workstation)+");(()=>{const modules={" +
     [...modules.values()].join(",") +
     '};const cache=new Map();function load(id){if(!cache.has(id)){const obj={};cache.set(id,obj);modules[id](obj,load)}return cache.get(id)}globalThis.DockCore=Object.freeze({...load("desktop-crew.ts"),...load("company-guide.ts")});})();',
 )
