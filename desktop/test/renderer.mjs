@@ -56,7 +56,27 @@ try {
       }}}}
     },raw)
     await page.goto(pathToFileURL(root+"/index.html").href)
+    const families = await page.evaluate(async()=>{
+      const loaded = await Promise.all(["590 36px DockGeist","400 14px DockMono"].map(font=>document.fonts.load(font)))
+      await document.fonts.ready
+      return [getComputedStyle(document.body).fontFamily.split(",")[0], ...loaded.map(faces=>faces[0]?.family)]
+    })
+    assert.deepEqual(families,["DockGeist","DockGeist","DockMono"])
     assert.equal(await page.evaluate("(async()=>{"+js+"})()"),"recovered")
+    await page.evaluate(async()=>{
+      await act("chat")
+      document.querySelector("#question").value = "Unsent fixture"
+    })
+    for (const width of [1100,1099,890,1160]) {
+      await page.setViewport({width,height:width===890?620:760,deviceScaleFactor:2})
+      await page.waitForFunction(w=>{
+        const send = document.querySelector('[data-act="send"]')
+        const box = send.getBoundingClientRect()
+        return innerWidth === w && send.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2))
+      },{timeout:2500},width)
+      assert.equal(await page.$eval("#question",el=>el.value),"Unsent fixture")
+    }
+    await page.evaluate(()=>act("brief"))
     await page.evaluate(()=>window.dispatchEvent(new Event("dock-return")))
     raw = await page.evaluate(()=>window.webkit.messageHandlers.dock.postMessage({action:"load"}))
     const calls = await page.evaluate(()=>window.calls)

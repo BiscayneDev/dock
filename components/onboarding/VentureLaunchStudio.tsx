@@ -166,7 +166,7 @@ export function VentureLaunchStudio({ workspaceId, chiefName }: VentureLaunchStu
               Start with {displayChief}
             </p>
             <h1
-              className="mt-2 text-[28px] font-semibold leading-[1.15] tracking-[-0.025em] sm:text-[32px]"
+              className="mt-2 dock-entry-title"
               style={{ color: "var(--dock-ink, #ededef)" }}
             >
               What are you curious about?

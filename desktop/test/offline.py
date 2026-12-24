@@ -1,4 +1,5 @@
 """Two isolated WKWebView launches. No hosted service, model or user files."""
+import base64
 import json
 import pathlib
 import platform
@@ -16,8 +17,18 @@ PROJECT = dict(name="Kestrel Paper", thesis="Test paper samples", goal="Check st
                messages=[dict(role="Chief of Staff", text="**Compare two recycled paper samples.**")],
                receipts=[dict(goal="Prior paper sample", summary="Use recycled paper", runs=[])])
 SEED = dict(index=0, ventures=[OTHER, PROJECT], night=False)
-HOME = """<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'">
-<title>Fixture Home</title><h1>Home · Kestrel Paper</h1><p>Offline navigation fixture</p>"""
+def home_fixture(resources):
+    css = (resources / "typography.css").read_text()
+    for name in ("GeistVF.woff", "GeistMonoVF.woff"):
+        encoded = base64.b64encode((resources / name).read_bytes()).decode("ascii")
+        css = css.replace(f'url("./{name}")', f'url(data:font/woff2;base64,{encoded})')
+    return """<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">
+<title>Fixture Home</title><style>""" + css + """
+p {font:var(--type-reading)}</style><main data-ws-chief><h1>Home · Kestrel Paper</h1>
+<p data-answer>Offline navigation fixture</p><section data-answer>
+<table><tr><td>Review samples on Friday</td></tr></table></section>
+<button id="review">Review</button></main>"""
 
 
 def instrument(source):
@@ -122,7 +133,7 @@ def main():
         store.mkdir()
         state = store / "workspace.json"
         state.write_text(json.dumps(SEED))
-        (store / "home.html").write_text(HOME)
+        (store / "home.html").write_text(home_fixture(resources))
         shots = {}
         for phase, saves in [("first", "3"), ("reopen", "0")]:
             subprocess.run([exe, resources, store, HERE / "offline.js", saves],

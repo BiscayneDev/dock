@@ -1,11 +1,3 @@
-@font-face {
-  font-family: Geist;
-  src: url(GeistVF.woff);
-}
-@font-face {
-  font-family: Mono;
-  src: url(GeistMonoVF.woff);
-}
 * {
   box-sizing: border-box;
 }
@@ -19,15 +11,13 @@ body {
   background: #07141e;
   color: #fcf9f3;
   font:
-    14px Geist,
-    sans-serif;
+    14px var(--type-sans);
   -webkit-user-select: none;
   user-select: none;
   overflow: hidden;
   --dim: #b0bcc6;
   --line: #ffffff1c;
   --gold: #ffd19e;
-  --serif: "Iowan Old Style", Georgia, serif;
 }
 .sky,
 .shade,
@@ -140,13 +130,12 @@ p {
 }
 h1,
 h2 {
-  font: normal 48px/1.07 var(--serif);
+  font: var(--type-title);
   letter-spacing: -0.045em;
   text-wrap: balance;
 }
 .welcome h1 {
-  font-size: clamp(78px, min(8.3vw, 12.5vh), 126px);
-  line-height: 0.96;
+  font: var(--type-display);
   margin: 4.8vh 0 3.2vh;
 }
 em {
@@ -256,8 +245,7 @@ footer {
 .kicker,
 small {
   font:
-    11px Mono,
-    monospace;
+    var(--type-label) var(--type-mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--gold);
@@ -275,7 +263,7 @@ small {
   background: currentColor;
 }
 .setup h1 {
-  font-size: clamp(39px, 4.2vw, 61px);
+  font: var(--type-title);
   margin-bottom: 16px;
 }
 .setup p {
@@ -398,7 +386,7 @@ aside button {
 aside small {
   margin: 28px 10px 8px;
   color: #8895a2;
-  font-size: 10px;
+  font-size: var(--type-label);
 }
 .active {
   background: #ffffff0e;
@@ -420,7 +408,7 @@ aside .active svg {
   white-space: nowrap;
 }
 kbd {
-  font: 12px Geist;
+  font: 12px var(--type-sans);
   margin-left: auto;
   color: #8996a2;
 }
@@ -446,7 +434,7 @@ main {
     linear-gradient(90deg, #10151ce0, transparent 80%), url(beacon.png);
 }
 .cover h2 {
-  font-size: clamp(40px, 4.5vw, 64px);
+  font: var(--type-title);
   overflow-wrap: anywhere;
 }
 .cover .kicker {
@@ -561,8 +549,8 @@ dialog::backdrop {
   -webkit-backdrop-filter: blur(8px);
 }
 dialog h2 {
-  font-size: 34px;
-  line-height: 1.16;
+  font: var(--type-section);
+  letter-spacing: -.025em;
   overflow-wrap: anywhere;
 }
 dialog .x {
@@ -609,7 +597,7 @@ select {
   padding: 52px 7% 25px;
 }
 .chat h2 {
-  font-size: 40px;
+  font: var(--type-title);
 }
 .thread {
   flex: 1;
@@ -848,7 +836,7 @@ body:has(.shell) .sky {
   margin: 26px 0 10px;
 }
 .decision label {
-  font: 26px var(--serif);
+  font: var(--type-section);
   letter-spacing: -0.04em;
 }
 .decision textarea {
@@ -971,7 +959,7 @@ dialog .kicker {
 aside .brand { padding-bottom: 5px; }
 aside .device { margin-top: 0; margin-bottom: 14px; }
 .localProject { display: grid; min-width: 0; gap: 3px; }
-.runState { color: var(--dim); font-size: 11px; }
+.runState { color: var(--dim); font-size: var(--type-label); }
 .runState[data-status="Running"] { color: #8bd7de; }
 .runState:is([data-status="Interrupted"], [data-status="Stopped"], [data-status="Failed"]) { color: #ffbe92; }
 .recovery {
@@ -1009,8 +997,8 @@ aside .device { margin-top: 0; margin-bottom: 14px; }
 .shell main button:focus-visible {outline:2px solid #126453}
 .shell main :is(textarea,input):focus-visible {outline:2px solid #388d78;outline-offset:1px}
 .shell main .cover,.shell main:has(.decision) .cover {min-height:0;background:none;padding:66px 7% 20px;width:100%;max-width:1046px;margin:auto}
-.shell main .cover h2 {font-size:47px}
-.shell main .kicker {color:#407265;letter-spacing:.1em;font:550 11px Geist;text-transform:uppercase}
+.shell main .cover h2 {font:var(--type-title);letter-spacing:-.035em}
+.shell main .kicker {color:#407265;letter-spacing:.1em;font:550 var(--type-label) var(--type-sans);text-transform:uppercase}
 .shell .decision,.shell .callout,.shell main>.sheet #notes {background:white;border:1px solid var(--line);box-shadow:0 4px 18px #26342c08}
 .shell .chip {color:#315b51;background:#ebf2ee}
 .shell .callout img {background:#18584c;padding:6px;border-radius:8px}
@@ -1020,10 +1008,10 @@ aside .device { margin-top: 0; margin-bottom: 14px; }
 .shell aside {overflow:auto;padding:16px 14px;gap:3px;flex:none}
 .shell .dock-wordmark {height:36px;margin:0 0 12px 78px}
 body:has(.shell) #drag {width:88px}
-.shell aside button {min-height:35px;padding:7px 10px;gap:10px;flex:none;font-size:14px}
+.shell aside button {min-height:35px;padding:7px 10px;gap:10px;flex:none;font:var(--type-control)}
 .shell aside button.askChief {background:var(--ws-selected);color:#e2fff0;min-height:40px;font-weight:550}
 .railLine {border-top:1px solid #ffffff1a;margin:8px 0}
-.shell aside small {font:500 11px var(--ws-sans);margin:18px 10px 6px;letter-spacing:.1em}
+.shell aside small {font:500 var(--type-label) var(--ws-sans);margin:18px 10px 6px;letter-spacing:.1em}
 .shell aside .device {display:flex;align-items:center;gap:9px}
 .shell aside .ventures {min-height:82px}
 .shell aside button[data-act^="switch:"] {font-size:12px;color:#8eb9af;background:none;min-height:26px}
@@ -1035,7 +1023,7 @@ body:has(.shell) #drag {width:88px}
 .localStudio {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:var(--ws-bar) minmax(0,1fr);height:100%;--book:var(--ws-panel)}
 .localStudio .chatHead {grid-column:1/-1}
 .localSetup {max-width:680px;margin:10vh auto;padding:32px}
-.localSetup h1 {font:48px var(--ws-display);margin:12px 0}
+.localSetup h1 {font:var(--type-title);margin:12px 0}
 .localSetup .option {color:var(--ws-ink);border-color:var(--ws-line)}
 .localSetup .option span,.localSetup .option p {color:var(--ws-muted)}
 .localStudio .chat {min-width:0;flex:1}
@@ -1062,14 +1050,14 @@ body:has(.shell) #drag {width:88px}
 .notebook .prior {border-block:1px solid #d1d7cf;padding:21px 0;margin:5px 0 16px}
 .notebook .prior p {margin:10px 0 5px;max-height:130px;overflow:auto;white-space:pre-wrap}
 .notebook .prior button {padding-left:0}
-.notebook textarea {flex:1;min-height:155px;margin:10px 0 14px;background:var(--ws-paper);padding:18px;font:16px/1.6 var(--serif);box-shadow:0 3px 8px #0f361108}
-.notebook small {font:12px Geist;letter-spacing:0;text-transform:none;color:var(--dim)}
+.notebook textarea {flex:1;min-height:155px;margin:10px 0 14px;background:var(--ws-paper);padding:18px;font:var(--type-reading);box-shadow:0 3px 8px #0f361108}
+.notebook small {font:12px var(--type-sans);letter-spacing:0;text-transform:none;color:var(--dim)}
 .localStudio.folded .notebook {display:none}
 .shell main .chatNotice {color:#974a1c}
 dialog:has(#nextGoal) {margin:auto 13px auto auto;width:clamp(305px,28vw,470px);background:var(--ws-paper);color:#172d28;padding:30px 22px;box-shadow:0 16px 48px #13221d30}
 dialog:has(#nextGoal)::backdrop {background:#14352614;backdrop-filter:none;-webkit-backdrop-filter:none}
 dialog:has(#nextGoal) :is(label,p){color:#465952}
-dialog:has(#nextGoal) textarea{border:1px solid #719989;font:17px/1.5 Georgia,serif}
+dialog:has(#nextGoal) textarea{border:1px solid #719989;font:var(--type-reading)}
 dialog:has(#nextGoal) .primary{background:#195c50;color:white}
 @media(max-width:1099px){
  .localStudio:not(.folded) .notebook{z-index:1;position:absolute;right:0;top:0;bottom:0;box-shadow:-10px 0 20px #20302712}

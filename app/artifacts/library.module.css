@@ -1,7 +1,7 @@
 .library{color:var(--ink);width:min(92%,860px);margin:auto;padding:clamp(32px,8vh,90px) 0 100px}
 .head,.head a,.row,.pages,.icon{display:flex;align-items:center}
 .head{justify-content:space-between;gap:14px;margin-bottom:46px}
-.head h1{font:clamp(36px,5vw,52px)/1.1 Georgia,serif;letter-spacing:-.05em}
+.head h1{font:var(--type-title);letter-spacing:-.05em}
 .head a{gap:6px;padding:10px 15px;font-weight:550;font-size:14px;background:var(--ink);color:var(--surface-1);border-radius:12px}
 .library h2,.pages,.row time,.row small{color:var(--ink-2);font-size:13px}
 .library h2{margin-bottom:12px;font-weight:500}

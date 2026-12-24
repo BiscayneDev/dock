@@ -6,6 +6,57 @@ private var terminalVisits = 0
 private var saves = 0
 private var fixture: URL { storage.appendingPathComponent("home.html") }
 
+// Resize the real window, then sample the WK viewport after layout. The hosted
+// document is an offline font fixture, never a logged-in workspace.
+private func inspectType(_ view: WKWebView, local: Bool) async throws {
+    if local {
+        _ = try await view.evaluateJavaScript("document.querySelector('[data-act=chat]').click()")
+    }
+    for size in [NSSize(width:890,height:620), NSSize(width:1099,height:760),
+                 NSSize(width:1100,height:760), NSSize(width:1160,height:760)] {
+        if size.width == 890 {
+            window.setFrame(NSRect(origin:window.frame.origin,size:window.minSize), display:true)
+        } else {
+            window.setContentSize(size)
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(220))
+        let js = """
+        await document.fonts.ready;
+        const text = document.querySelector('[data-answer]');
+        const style = getComputedStyle(text);
+        const action = document.querySelector('[data-act=send],#review');
+        const box = action.getBoundingClientRect();
+        const faces = [];
+        for (const family of ['DockGeist','DockMono']) {
+            const spec = '400 16px ' + family;
+            const loaded = await document.fonts.load(spec, 'Partnership');
+            const ctx = document.createElement('canvas').getContext('2d');
+            const width = font => { ctx.font = font; return ctx.measureText('Review 012345 WWW iii').width };
+            if (!loaded.length || loaded[0].status !== 'loaded' ||
+                width(spec + ', serif') === width('400 16px serif')) throw Error('Font fallback ' + family);
+            faces.push(loaded[0].family);
+        }
+        const hit = document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+        const td = document.querySelector('td');
+        if (!style.fontFamily.includes('DockGeist') || style.fontSize !== '16px' ||
+            Math.abs(parseFloat(style.lineHeight)-26.4) > 0.2 ||
+            (td && getComputedStyle(td).fontSize !== '14px') ||
+            document.documentElement.scrollWidth > innerWidth + 1 ||
+            !action.contains(hit) || box.bottom > innerHeight + 1 || box.right > innerWidth + 1)
+          throw Error('Type or control overflow at ' + innerWidth);
+        return [innerWidth,innerHeight,faces.join(','),style.fontSize,style.lineHeight,td?'table':'local'].join(' ');
+        """
+        let value = try await view.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
+        guard let report = value as? String else { exit(17) }
+        print("Type probe", size.width, view.bounds.size, report)
+        guard report.hasPrefix(String(Int(size.width)) + " ") else { exit(18) }
+    }
+    if local {
+        _ = try await view.evaluateJavaScript("document.querySelector('[data-act=brief]').click()")
+    }
+}
+
 private func capture(_ view: WKWebView, _ name: String) async throws {
     try await Task.sleep(for: .milliseconds(300))
     let image = try await view.takeSnapshot(configuration: nil)
@@ -29,6 +80,7 @@ func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
                 let js = try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8)
                 let result = try await web.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
                 guard result as? String == "recovered", !showingWorkspace else { exit(5) }
+                try await inspectType(web, local:true)
                 try await capture(web, "local")
                 selectWindowItem("Home", "1")
             } else if view === online && smokePhase == 1 {
@@ -37,6 +89,7 @@ func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
                 let safe = try await view.evaluateJavaScript(
                     "document.title === 'Fixture Home' && !window.webkit?.messageHandlers?.dock")
                 guard safe as? Bool == true else { exit(7) }
+                try await inspectType(view, local:false)
                 try await capture(view, "home")
                 _ = try await view.evaluateJavaScript("window.fixtureDraft = 'Unsent workspace draft'")
                 selectWindowItem("Local Projects", "0")

@@ -184,11 +184,15 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
                             target: self, action: #selector(historyBack))
         let refresh = NSButton(image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Reload")!,
                                target: self, action: #selector(refreshWorkspace))
-        location.font = .systemFont(ofSize: 12, weight: .medium)
+        // Keep system controls on the native control scale, including the location label.
+        let toolbarFont = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        location.font = toolbarFont
+        home.font = toolbarFont
         location.textColor = .secondaryLabelColor
         location.lineBreakMode = .byTruncatingMiddle
         location.stringValue = "Connecting to Dock…"
         let power = NSButton(title:"Power your crew",target:self,action:#selector(powerCrew))
+        power.font = toolbarFont
         power.image = NSImage(systemSymbolName:"sparkles",accessibilityDescription:nil)
         power.imagePosition = .imageLeading
         power.toolTip = "Set up AI or route your current brief (⌘⇧K)"

@@ -1,5 +1,7 @@
 "use client"
 
+import "../desktop/typography.css"
+
 export default function GlobalError({
   error,
   reset,
@@ -9,8 +11,8 @@ export default function GlobalError({
 }) {
   return (
     <html>
-      <body style={{ backgroundColor: "#0a0a0f", color: "#e4e4e7", padding: "2rem", fontFamily: "monospace" }}>
-        <h1 style={{ color: "#ef4444" }}>Something went wrong</h1>
+      <body style={{ backgroundColor: "#0a0a0f", color: "#e4e4e7", padding: "2rem", font: "var(--type-body)" }}>
+        <h1 style={{ color: "#ef4444", font: "var(--type-section)" }}>Something went wrong</h1>
         <pre style={{ color: "#f59e0b", whiteSpace: "pre-wrap", marginTop: "1rem" }}>
           {error.message}
         </pre>

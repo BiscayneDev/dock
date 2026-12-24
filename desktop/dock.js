@@ -834,6 +834,11 @@ document.addEventListener("change", ({ target: t }) => {
     if (["brief", "chat"].includes(screen)) workspace()
   }
 })
+// Match opening a compact window when a two-pane window narrows. Preserve
+// the live composer and note values and allow explicit reopening of Notes.
+window.matchMedia?.("(max-width: 1099px)").addEventListener("change", event => {
+  if (event.matches) $(".localStudio")?.classList.add("folded")
+})
 document.addEventListener("keydown", (e) => {
   if ($("#power")?.open || modal.open || !ready || e.isComposing) return
   if (venture() && e.metaKey && !e.shiftKey && ["j","k"].includes(e.key.toLowerCase())) {

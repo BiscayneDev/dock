@@ -11,12 +11,12 @@
 #power .picture:after{background:linear-gradient(0deg,#031725fc 0%,#061828c7 32%,#061b2b11 73%,#031c3544)}
 #power .brand{font-size:26px;text-shadow:0 1px 12px #0006}
 #power .caption{animation:powerIn .7s both}
-#power h1{color:inherit;font:normal clamp(56px,min(6.3vw,10vh),115px)/.96 var(--serif);margin:22px 0;letter-spacing:-.055em}
+#power h1{color:inherit;font:var(--type-display);margin:22px 0;letter-spacing:-.055em}
 #power h1 em{color:#ffe0af}
 #power p{margin:0;font-size:14px;line-height:1.52;color:var(--soft)}
 #power .caption p{font-size:clamp(15px,1.35vw,21px);max-width:370px;color:#e3eced;line-height:1.55}
-#power .spec{margin-top:4vh;border-top:1px solid #ffffff42;padding-top:18px;display:flex;gap:1.3vw;flex-wrap:wrap;font:12px Mono,monospace;color:#fff9e9}
-#power .powerLabel{display:flex;align-items:center;gap:9px;text-transform:uppercase;font:550 11px Mono,monospace;letter-spacing:.095em;color:#036559}
+#power .spec{margin-top:4vh;border-top:1px solid #ffffff42;padding-top:18px;display:flex;gap:1.3vw;flex-wrap:wrap;font:12px var(--type-mono);color:#fff9e9}
+#power .powerLabel{display:flex;align-items:center;gap:9px;text-transform:uppercase;font:550 var(--type-label) var(--type-mono);letter-spacing:.095em;color:#036559}
 #power .caption .powerLabel{color:#ecf8f6}
 #power i{background:#8af1c7;box-shadow:0 0 0 5px #91fad61f;border-radius:50%;width:7px;height:7px;margin:4px}
 #power .controls{display:flex;flex-direction:column;overflow:auto;padding:clamp(38px,6vh,70px) clamp(32px,5vw,120px) 5vh}
@@ -30,7 +30,7 @@
 #power nav .on{color:#08483e}
 #power nav button:last-child{padding:7px}
 #power main{margin:auto;animation:powerIn .4s both}
-#power h2{font:550 clamp(21px,2.1vw,31px)/1.15 Geist,sans-serif;color:var(--ink);letter-spacing:-.052em;margin:0}
+#power h2{font:550 clamp(21px,2.1vw,31px)/1.15 var(--type-sans);color:var(--ink);letter-spacing:-.052em;margin:0}
 #power .powerHead{display:flex;justify-content:space-between;align-items:center;gap:10px}
 #power .powerHead button{color:var(--soft);font-size:12px}
 #power .recommend{margin:15px 0 3.5vh;border-radius:20px;border:1px solid #b9d7cc;background:radial-gradient(ellipse at top right,#c6e6da79,transparent 70%),#e9f2eb;padding:clamp(17px,2vw,28px)}
@@ -45,17 +45,17 @@
 #power .provider{padding:1.9vh 0;border-bottom:1px solid var(--rule);display:flex;align-items:center;gap:14px}
 #power .provider div{flex:1}
 #power b{font-size:15px;font-weight:570}
-#power small{text-transform:none;letter-spacing:0;font-family:Geist;display:block;color:var(--soft);margin-top:3px;font-size:12px}
+#power small{text-transform:none;letter-spacing:0;font-family:var(--type-sans);display:block;color:var(--soft);margin-top:3px;font-size:12px}
 #power .provider + p{margin:15px 0 0;font-size:12px}
 #power .mark{display:grid;place-items:center;width:40px;height:40px;border-radius:13px}
-#power .codex{font:500 24px Mono;background:#172e35;color:#fff}
+#power .codex{font:500 24px var(--type-mono);background:#172e35;color:#fff}
 #power .claude{background:#fae5d7;color:#be5231;font-size:33px}
 #power .continue{width:100%;background:var(--ink);color:white;border-radius:13px;font-size:15px;min-height:48px;justify-content:space-between;padding:12px 18px;box-shadow:0 4px 9px #142d3614}
 #power .continue:hover{background:#075951}
 #power .powerFoot{margin-top:3vh}
 #power details{margin:12px 0 0}
 #power summary{color:var(--accent);cursor:pointer;font-size:12px}
-#power textarea{display:block;margin:20px 0;width:100%;border-radius:16px;background:#fffcfa;color:var(--ink);border:1px solid #ccd5d1;resize:vertical;min-height:105px;height:17vh;padding:16px 18px;font:16px/1.5 Geist}
+#power textarea{display:block;margin:20px 0;width:100%;border-radius:16px;background:#fffcfa;color:var(--ink);border:1px solid #ccd5d1;resize:vertical;min-height:105px;height:17vh;padding:16px 18px;font:16px/1.5 var(--type-sans)}
 #power textarea::placeholder{color:#70817e}
 #power .project{display:flex;gap:8px;align-items:center;margin-top:12px}
 #power article{margin:18px 0;user-select:text;-webkit-user-select:text}

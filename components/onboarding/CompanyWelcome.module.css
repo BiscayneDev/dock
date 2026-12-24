@@ -9,7 +9,7 @@
   grid-template-rows: 1fr auto;
   padding: max(48px, env(safe-area-inset-top)) 4vw max(4.8svh, env(safe-area-inset-bottom)) 8vw;
   gap: 16px;
-  font: 14px/1.45 var(--font-geist-sans), sans-serif;
+  font: 14px/1.45 var(--type-sans);
 }
 
 .stage[data-night="true"] { --accent: #b9e0ff; }
@@ -41,7 +41,7 @@
 .brand, .stage button, .actions, .switcher, .switcher span { display: flex; align-items: center; }
 .brand { gap: 10px; font-size: 24px; font-weight: 570; letter-spacing: -.05em; }
 .content h1 {
-  font: 400 clamp(78px, min(8.3vw, 12.5svh), 126px)/.96 "Iowan Old Style", Georgia, serif;
+  font: var(--type-display);
   margin: 4.8svh 0 3.2svh;
   letter-spacing: -.045em;
   outline: none;
@@ -76,7 +76,7 @@
 .stage .primary:hover { background: white; transform: translateY(-1px); }
 
 .stage .back { margin-left: -11px; color: #d3dce3; }
-.content form h1 { font-size: clamp(40px, 4.2vw, 61px); margin: 16px 0 25px; line-height: 1.07; }
+.content form h1 { font: var(--type-title); margin: 16px 0 25px; line-height: 1.07; }
 .guide { counter-reset: guide; margin: 0 0 24px; display: grid; gap: 16px; }
 .guide li { padding-left: 40px; position: relative; counter-increment: guide; }
 .guide li::before {
@@ -84,7 +84,7 @@
   position: absolute;
   top: 4px;
   left: 0;
-  font: 12px var(--font-geist-mono), monospace;
+  font: 12px var(--type-mono);
   color: var(--accent);
 }
 .guide strong { font-size: 16px; font-weight: 550; }
