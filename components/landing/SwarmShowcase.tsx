@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { ChevronDown } from "lucide-react"
 import s from "@/app/landing.module.css"
 
@@ -27,25 +27,10 @@ const work = [
   },
 ]
 
-const HOLD_MS = 12_000
-const TICK_MS = 5_400
-
 export function SwarmShowcase() {
   const [open, setOpen] = useState(0)
-  const holdUntil = useRef(0)
-
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
-    const id = setInterval(() => {
-      if (Date.now() < holdUntil.current) return
-      setOpen((i) => ((i + 1) % work.length))
-    }, TICK_MS)
-    return () => clearInterval(id)
-  }, [])
-
   const toggle = (i: number) => (e: React.MouseEvent) => {
     e.preventDefault()
-    holdUntil.current = Date.now() + HOLD_MS
     setOpen((cur) => (cur === i ? -1 : i))
   }
 
@@ -53,12 +38,12 @@ export function SwarmShowcase() {
     <div className={s.split}>
       <div>
         <p className={s.label}>Inside Dock</p>
-        <h2>You set<br/><em>the direction.</em></h2>
-        <p>Tell Chief, your AI chief of staff, what you want to accomplish. Chief coordinates specialist agents across your company and brings the work back to one Inbox.</p>
-        <p>Review a draft, challenge a recommendation or give the go-ahead. You decide where to step in.</p>
+        <h2>Start with<br/><em>a question.</em></h2>
+        <p>Ask Chief, your AI chief of staff, for a second opinion. Compare options, write a first draft or work through a decision together.</p>
+        <p>Ready to delegate? Ask Chief for a team proposal. Review approvals in the conversation or in Inbox.</p>
       </div>
-      <div className={s.sheet} aria-label="Inbox examples">
-        <div className={s.chrome}><strong>Inbox</strong>Illustrative examples</div>
+      <div className={s.sheet} aria-label="Chief examples">
+        <div className={s.chrome}><strong>Ask Chief</strong>Illustrative examples</div>
         {work.map(({team, subject, answer}, i) =>
           <details key={team} name="dock-inbox" open={open === i}>
             <summary onClick={toggle(i)}>

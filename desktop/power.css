@@ -38,7 +38,8 @@
 #power .recommend p{font-size:13px;color:#395951}
 #power .recommend .row{display:flex;margin-top:16px;gap:10px;align-items:center}
 #power select{max-width:100%;min-width:0;flex:1;font-size:13px;border-radius:9px;color:var(--ink);background:#ffffff9e;border:1px solid var(--rule);padding:8px}
-#power .powerHead select{flex:none;min-width:145px}
+#power .powerHead label{color:var(--ink);white-space:nowrap}
+#power .powerHead select{flex:none;width:auto;min-width:145px}
 #power .outline{border:1px solid #20494133;background:#ffffff75;padding:8px 14px;border-radius:10px;white-space:nowrap}
 #power .outline:hover{background:white}
 #power .provider{padding:1.9vh 0;border-bottom:1px solid var(--rule);display:flex;align-items:center;gap:14px}

@@ -5,7 +5,7 @@ import { currentUser, sessionClient } from "@/lib/tenancy"
 import { SwarmShowcase } from "@/components/landing/SwarmShowcase"
 import s from "./landing.module.css"
 
-const title = "Dock — The AI harness for your company"
+const title = "Dock — The operating system for your company"
 const description = "Run your business with AI agents and turn everyday decisions into intelligence your company owns."
 const github = "https://github.com/BiscayneDev/dock"
 const shipyard = "https://openshipyard.xyz"
@@ -46,13 +46,13 @@ export default async function Home() {
       <section className={s.hero}>
         <div>
           <a className={s.label} href={shipyard}>By Open Shipyard</a>
-          <h1>The AI harness<br/>for your<br/><em>company.</em></h1>
-          <p>Run your business with agents that use your tools and follow your rules. Turn the decisions you make every day into intelligence your company owns.</p>
+          <h1>Run your<br/><em>company</em><br/>from Dock.</h1>
+          <p>Brief your agents, see what’s moving across projects and review decisions before work goes out. Your team keeps the context.</p>
           <div className={s.links}>
             <Link className={s.button} href={cta}>Open Dock <ArrowUpRight size={17}/></Link>
             <a href="#example">Meet Chief <ArrowDown size={16}/></a>
           </div>
-          <p className={s.micro}>Open source · Built by the team behind <a href={shipyard}>Open Shipyard</a></p>
+          <p className={s.micro}>Open source · Web workspace · <a href={github + "/tree/main/desktop"}>Build for Mac ↗</a></p>
         </div>
         <Image src="/harbor.webp" width={1536} height={1024} alt="A schooner moored beside a lighthouse at sunset" unoptimized priority/>
       </section>

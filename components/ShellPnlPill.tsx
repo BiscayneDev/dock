@@ -24,8 +24,11 @@ async function fetchShellPnlOnce(): Promise<ShellSpendState> {
   if (inflightPromise) return inflightPromise
   inflightPromise = fetch("/api/pnl", { cache: "no-store" })
     .then(async (res) => {
-      if (!res.ok) return sharedState
+      if (!res.ok) throw Error("Spend unavailable")
       const data = (await res.json().catch(() => null)) as unknown
+      if (!data || typeof data !== "object" || !("pnl" in data) || !("spendCap" in data)) {
+        throw Error("Incomplete spend response")
+      }
       const parsed = parseShellPnlApiPayload(data)
       sharedState = parsed
       sharedLoaded = true
@@ -34,7 +37,12 @@ async function fetchShellPnlOnce(): Promise<ShellSpendState> {
       }
       return parsed
     })
-    .catch(() => sharedState)
+    .catch(() => {
+      sharedLoaded = false
+      sharedState = computeShellSpendState(null)
+      for (const listener of listeners) listener(sharedState)
+      return sharedState
+    })
     .finally(() => {
       inflightPromise = null
     })
@@ -48,14 +56,14 @@ export function useShellPnlState(): { state: ShellSpendState; loaded: boolean } 
   const refresh = useCallback(() => {
     void fetchShellPnlOnce().then((next) => {
       setState(next)
-      setLoaded(true)
+      setLoaded(sharedLoaded)
     })
   }, [])
 
   useEffect(() => {
     const onUpdate = (next: ShellSpendState) => {
       setState(next)
-      setLoaded(true)
+      setLoaded(sharedLoaded)
     }
     listeners.add(onUpdate)
     refresh()
@@ -79,8 +87,8 @@ export function useShellPnlState(): { state: ShellSpendState; loaded: boolean } 
 }
 
 export function DesktopRailPnlMeter() {
-  const { state } = useShellPnlState()
-  const netLabel = formatCompactSignedUsd(state.net7dUsd)
+  const { state, loaded } = useShellPnlState()
+  const netLabel = loaded ? formatCompactSignedUsd(state.net7dUsd) : "—"
   const isUncapped = state.capUsd === null || state.capStatus === "uncapped"
   const spendValueLabel = isUncapped
     ? formatUnsignedUsd(state.committedMonthUsd, false)
@@ -109,7 +117,7 @@ export function DesktopRailPnlMeter() {
           className="truncate"
           style={{ color: isPaused ? "#f0b9b9" : "var(--dock-ink)" }}
         >
-          {spendValueLabel}
+          {loaded ? spendValueLabel : "—"}
         </span>
       </div>
     </Link>
@@ -117,8 +125,8 @@ export function DesktopRailPnlMeter() {
 }
 
 export function MobileTopStatusStrip() {
-  const { state } = useShellPnlState()
-  const netLabel = formatCompactSignedUsd(state.net7dUsd)
+  const { state, loaded } = useShellPnlState()
+  const netLabel = loaded ? formatCompactSignedUsd(state.net7dUsd) : "—"
   const spendLabel = formatSpendVsCapLabel(state, "mobile")
   const isPaused = state.capStatus === "cap_paused"
 
@@ -143,7 +151,7 @@ export function MobileTopStatusStrip() {
         {state.pendingDecisionsCount > 0 && (
           <Link
             href="/inbox"
-            className="inline-flex min-h-[32px] items-center rounded-full border px-2 font-mono text-[10.5px] tabular-nums"
+            className="hidden min-h-[32px] items-center whitespace-nowrap rounded-full min-[370px]:inline-flex border px-2 font-mono text-[10.5px] tabular-nums"
             style={{
               borderColor: "var(--dock-line-2)",
               color: "var(--dock-ink)",
@@ -156,12 +164,12 @@ export function MobileTopStatusStrip() {
 
       <Link
         href="/settings"
-        className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 font-mono text-[10.5px] tabular-nums"
+        className="inline-flex min-h-[36px] flex-wrap items-center justify-end gap-1.5 font-mono text-[10.5px] tabular-nums"
         style={{ color: isPaused ? "#f0b9b9" : "var(--dock-ink-2)" }}
       >
         <span>7d {netLabel}</span>
         <span style={{ color: "#6b6b73" }}>·</span>
-        <span>Spend {spendLabel}</span>
+        <span>Spend {loaded ? spendLabel : "—"}</span>
       </Link>
     </div>
   )

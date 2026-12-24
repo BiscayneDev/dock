@@ -32,19 +32,25 @@ export function AgentPicker({
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="relative">
-      <button
+    <div className="relative" onKeyDown={event=>{
+      if(open && event.key==="Escape"){
+        event.preventDefault()
+        setOpen(false)
+        event.currentTarget.querySelector("button")?.focus()
+      }
+    }}>
+      <button aria-expanded={open}
         type="button"
         onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] hover:bg-white/5"
         style={{ color: "var(--ink-2)" }}
       >
         {value.emoji ? <span>{value.emoji}</span> : <span aria-hidden="true" className="inline-grid size-5 place-items-center rounded-full bg-[var(--surface-3)] text-[10px] font-semibold">{value.name.slice(0,1)}</span>}
-        <span className="font-medium">{value.name}</span>
+        <span className="max-w-[22vw] truncate font-medium">{value.name}</span>
         <ChevronDown size={13} style={{ color: "var(--ink-3)" }} />
       </button>
       {open && (
-        <div className={`${pop} bottom-full left-0 mb-2 max-h-[42dvh] w-60 overflow-y-auto p-1`} style={popStyle}>
+        <div className={`${pop} bottom-full left-0 mb-2 max-h-[27dvh] w-[min(14rem,65vw)] overflow-y-auto p-1`} style={popStyle}>
           {agents.map((agent) => (
             <button
               key={agent.id}
@@ -255,7 +261,8 @@ export function Composer({
   }
 
   return (
-    <form
+    <form data-ws-composer
+      onKeyDown={e=>{if(e.key==="Escape" && expanded && !e.defaultPrevented)setControls(undefined)}}
       onSubmit={(e) => {
         e.preventDefault()
         if(!busy)onSubmit()
@@ -263,6 +270,15 @@ export function Composer({
       className="relative w-full rounded-[26px] border border-[var(--line-strong)] bg-[var(--surface-2)] p-2 shadow-[0_3px_14px_#00000009] transition-shadow focus-within:shadow-[0_0_0_2px_#729b881f,0_5px_20px_#0000000c]"
     >
       <div className="relative">
+        {!tinker && <div className="flex items-center justify-between">{onProjectChange && (
+              <ProjectPicker
+                projects={projects}
+                value={projectId}
+                onChange={onProjectChange}
+                disabled={busy || !projectEditable}
+                disabledHint="Older chats stay under No project"
+              />
+            )}<span className="mr-3 hidden text-xs text-[var(--ink-3)] sm:block">Shift + Enter for a new line</span></div>}
         {tinker?.selection && <button type="button" disabled={busy} title="Clear selection" onClick={tinker.clear}
           className="ml-2 mt-1 inline-flex max-w-[94%] items-center gap-2 rounded-full bg-[var(--surface-3)] px-3 py-1.5 text-xs">
           <Layers size={13}/><span className="truncate">{tinker.selection}</span><X size={12}/>
@@ -420,15 +436,6 @@ export function Composer({
                   </div>
                 )}
               </>
-            )}
-            {onProjectChange && (
-              <ProjectPicker
-                projects={projects}
-                value={projectId}
-                onChange={onProjectChange}
-                disabled={!projectEditable}
-                disabledHint="Older chats stay under No project"
-              />
             )}
         </div>}
       </div>

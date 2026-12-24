@@ -415,7 +415,7 @@ function InboxInner() {
   // Deep link (?d=<decisionId>): widen a narrowed filter once when the target is not in view,
   // then scroll it into view once. Without ?d= nothing here runs.
   const widenedRef = useRef(false)
-  const scrolledRef = useRef(false)
+  const scrolledRef = useRef<string | null>(null)
   useEffect(() => {
     if (!deepLinkId || !data || widenedRef.current) return
     if (deepLinkNeedsAllFilter(filterInbox(data.items, filter), deepLinkKey, filter)) {
@@ -424,14 +424,16 @@ function InboxInner() {
     }
   }, [data, deepLinkId, deepLinkKey, filter, selectFilter])
   useEffect(() => {
-    if (!deepLinkId || scrolledRef.current) return
+    if (!deepLinkId || scrolledRef.current === deepLinkId) return
     const el = document.querySelector(`[data-decision-id="${deepLinkId}"]`)
     if (el) {
-      scrolledRef.current = true
-      el.scrollIntoView({ block: "center", behavior: "smooth" })
+      scrolledRef.current = deepLinkId
+      if (el instanceof HTMLElement) el.focus({ preventScroll: true })
+      if (el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" })
     }
   }, [data, deepLinkId])
 
+  const focused = deepLinkKey && data?.items.find(item => item.key.toLowerCase() === deepLinkKey)
   const home = filter === "all" && !query && !deepLinkId
   const { attention, active, recent } = overview(items)
   const complete =
@@ -480,7 +482,7 @@ function InboxInner() {
     ) : null
   return (
     <div
-      className="mx-auto flex w-full max-w-[820px] flex-col gap-6 px-5 pb-24 pt-3 text-[var(--dock-ink)] lg:px-8"
+      className="mx-auto flex w-full max-w-[820px] flex-col gap-4 px-0 pb-24 pt-3 sm:gap-6 sm:px-5 text-[var(--dock-ink)] lg:px-8"
       data-testid="inbox"
       onKeyDown={(event) => {
         if (
@@ -503,6 +505,14 @@ function InboxInner() {
         buttons[index + (event.key === "j" || event.key === "ArrowDown" ? 1 : -1)]?.focus()
       }}
     >
+      {deepLinkId ? (
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="dock-entry-title">Decision</h1>
+          <Link className="inline-flex min-h-11 items-center gap-2 text-sm underline" href="/inbox">
+            All inbox items
+          </Link>
+        </header>
+      ) : <>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="dock-entry-title">Inbox</h1>
         <Link
@@ -540,6 +550,7 @@ function InboxInner() {
         </label>
       </div>
 
+      </>}
       {error ? (
         <p
           className="rounded-[10px] border px-4 py-3 text-[13px]"
@@ -584,6 +595,10 @@ function InboxInner() {
           />
           Loading inbox…
         </div>
+      ) : deepLinkId ? (
+        focused ? rows([focused]) : (
+          <p role="status">This decision is unavailable in the current inbox. Check the link or return to Inbox.</p>
+        )
       ) : home ? (
         <>
           {complete && attention.length === 0 && (

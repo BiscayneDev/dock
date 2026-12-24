@@ -1,25 +1,26 @@
 "use client";
 
+import {chrome, ChromeLabel, workspaceRoutes} from "./WorkspaceChrome";
 import {useTinkerEnabled} from "./assistant/useTinkerEnabled";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DesktopRailPnlMeter, useShellPnlState } from "@/components/ShellPnlPill";
 
 import {
-  House, Orbit, BookOpen, Bot, Inbox, Layers, LogOut, MessageSquarePlus,
-  PanelLeftClose, PanelLeftOpen, Plus, Search, Settings,
+  Ellipsis, House, Orbit, BookOpen, Bot, Inbox, Layers, LogOut, MessageSquarePlus,
+  PanelLeftClose, PanelLeftOpen, Plus, Settings,
 } from "lucide-react";
 import { openCommandPalette } from "@/components/CommandPalette";
 import styles from "./Sidebar.module.css";
 
-const CHIEF = { href: "/assistant", label: "Chief", icon: MessageSquarePlus } as const;
+const CHIEF = { href: workspaceRoutes.chief, label: "Chief", icon: MessageSquarePlus } as const;
 const SETTINGS = { href: "/settings", label: "Settings", icon: Settings } as const;
 const TINKER = { href: "/artifacts", label: "Tinker", icon: Orbit } as const;
 const SURFACES = [
-  { href: "/home", label: "Home", icon: House },
-  { href: "/inbox", label: "Inbox", icon: Inbox },
-  { href: "/work", label: "Work", icon: Layers },
+  { href: workspaceRoutes.home, label: chrome.home[0], icon: House },
+  { href: workspaceRoutes.inbox, label: chrome.inbox[0], icon: Inbox },
+  { href: workspaceRoutes.work, label: chrome.work[0], icon: Layers },
   CHIEF,
   TINKER,
   { href: "/agents", label: "Agents", icon: Bot },
@@ -128,6 +129,17 @@ export function Sidebar() {
 
   const tinkerEnabled = useTinkerEnabled();
   const activeSurface = resolveActiveSurface(pathname);
+  const more = useRef<HTMLDialogElement>(null);
+  const primary = SURFACES.slice(0, 4);
+  const secondary = SURFACES.slice(4);
+  const current = secondary.find(surface => surface.href === activeSurface);
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 768px)");
+    const close = () => more.current?.close();
+    close();
+    wide.addEventListener("change", close);
+    return () => wide.removeEventListener("change", close);
+  }, [pathname]);
   const { compact, toggle, modifier } = useSidebar();
   const toggleLabel = compact ? "Expand sidebar" : "Collapse sidebar";
   const count = pnlState.pendingDecisionsCount;
@@ -138,7 +150,8 @@ export function Sidebar() {
   function item({ href, label, icon: Icon }: (typeof SURFACES)[number], mobile = false) {
     if(href==="/artifacts" && (!tinkerEnabled || mobile))return null;
     const chief = href === "/assistant" && !mobile;
-    const name = chief ? "Ask Chief" : label;
+    const key = (Object.keys(workspaceRoutes) as (keyof typeof workspaceRoutes)[]).find(k=>workspaceRoutes[k]===href)
+    const name = chief ? chrome.chief[0] : label;
     const inbox = href === "/inbox" && count > 0;
     return (
       <Link
@@ -149,8 +162,10 @@ export function Sidebar() {
         data-tip={chief ? `${name}  ${modifier}J` : name}
         className={chief ? `${styles.item} ${styles.primary}` : styles.item}
       >
-        <Icon aria-hidden size={mobile ? 18 : 17} />
-        <span className={styles.label}>{name}</span>
+        {!mobile && key ? <ChromeLabel name={key} labelClass={styles.label}/> : <>
+          <Icon aria-hidden size={mobile ? 18 : 17} />
+          <span className={styles.label}>{name}</span>
+        </>}
         {chief && modifier && <kbd aria-hidden>{modifier}J</kbd>}
         {inbox && badge}
       </Link>
@@ -159,7 +174,7 @@ export function Sidebar() {
 
   return (
     <>
-      <aside className={`dock-rail hidden md:flex ${styles.rail}`} data-compact={compact}>
+      <aside data-ws-rail className={`dock-rail hidden md:flex ${styles.rail}`} data-compact={compact} data-station={pathname==="/assistant"}>
         <div className={styles.header}>
           <Link href="/home" className="dock-wordmark rounded-lg">
             <span aria-hidden="true" />
@@ -182,12 +197,12 @@ export function Sidebar() {
           {item(CHIEF)}
           <button type="button" className={styles.item} data-tip={`Commands  ${modifier}K`}
             aria-label="Commands" aria-haspopup="dialog" onClick={openCommandPalette}>
-            <Search aria-hidden size={17} />
-            <span className={styles.label}>Commands</span>
+            <ChromeLabel name="commands" labelClass={styles.label}/>
             {modifier && <kbd aria-hidden>{modifier}K</kbd>}
           </button>
           <div className={styles.divider} />
           {SURFACES.filter(surface => surface !== SETTINGS && surface !== CHIEF).map(surface => item(surface))}
+          <div id="station-history" className={styles.history}/>
           <div className={styles.spacer} />
           <Link href="/onboarding?mode=venture" className={styles.item} data-tip="New venture" aria-label="New venture">
             <Plus aria-hidden size={17} />
@@ -231,8 +246,23 @@ export function Sidebar() {
       </aside>
 
       <nav aria-label="Workspace" className={`dock-rail fixed inset-x-0 bottom-0 z-40 grid border-t md:hidden ${styles.mobile}`}>
-        {SURFACES.map(surface => item(surface, true))}
+        {primary.map(surface => item(surface, true))}
+        <button type="button" className={styles.item} aria-haspopup="dialog"
+          aria-label={current ? "More, current page " + current.label : "More"}
+          aria-current={current ? "location" : undefined} onClick={() => more.current?.showModal()}>
+          <Ellipsis aria-hidden size={18} />More
+        </button>
       </nav>
+      <dialog ref={more} aria-label="More destinations" className={styles.more}
+        onClick={event => {
+          if (event.target instanceof Element && event.target.closest("a")) more.current?.close();
+        }}>
+        <div className="flex items-center justify-between px-3">
+          <strong>Workspace</strong>
+          <button className="min-h-11 px-2" type="button" onClick={() => more.current?.close()}>Close</button>
+        </div>
+        {secondary.map(surface => item(surface))}
+      </dialog>
     </>
   );
 }

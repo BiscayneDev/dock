@@ -21,7 +21,7 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: "Dock",
-  description: "The open-source Agent OS for solo founders",
+  description: "The open-source operating system for your company",
   metadataBase: new URL("https://dock-harness.vercel.app"),
   manifest: "/manifest.webmanifest",
   appleWebApp: {
@@ -49,7 +49,7 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     title: "Dock",
-    description: "The open-source Agent OS for solo founders",
+    description: "The open-source operating system for your company",
     url: "/os",
     siteName: "Dock",
     type: "website",
@@ -58,7 +58,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Dock",
-    description: "The open-source Agent OS for solo founders",
+    description: "The open-source operating system for your company",
   },
   other: {
     "theme-color": "#0a0a0f",

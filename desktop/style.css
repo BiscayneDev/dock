@@ -967,3 +967,123 @@ dialog .kicker {
 .pick:hover {
   background: #ffffff0d;
 }
+
+aside .brand { padding-bottom: 5px; }
+aside .device { margin-top: 0; margin-bottom: 14px; }
+.localProject { display: grid; min-width: 0; gap: 3px; }
+.runState { color: var(--dim); font-size: 11px; }
+.runState[data-status="Running"] { color: #8bd7de; }
+.runState:is([data-status="Interrupted"], [data-status="Stopped"], [data-status="Failed"]) { color: #ffbe92; }
+.recovery {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border-radius: 12px; background: #ffc6800d;
+  border: 1px solid #ffc68040; font-size: 13px; color: #d3dae2;
+}
+.recovery b { display: block; color: #ffbe92; margin-bottom: 3px; }
+.recovery button { flex: none; }
+.result { overflow-wrap: anywhere; }
+.result p { white-space: pre-wrap; }
+.shell main:has(.decision) .cover { min-height: 155px; padding-block: 48px 18px; }
+
+.chat .me b,.chat [hidden]{display:none}
+.chat .message p {line-height:1.55}
+.chat .message button {margin-top:8px;color:#c1cdda;background:none;padding:3px 0}
+.chat .message button:hover {color:white;text-decoration:underline}
+.chat #findChat,.chatNotice {width:86%;margin:8px auto}
+.chatNotice {color:#ffd19f;font-size:13px}
+.chat .thread {padding-top:12px}
+.chat button:focus-visible {outline:2px solid #8ee1db}
+
+/* The title bar keeps its native drag region. The editor and notes scroll independently. */
+.shell {background:var(--ws-canvas);color:var(--ws-ink);--dim:var(--ws-muted);--line:#d9dfd8;--gold:#155c4c;--paper:var(--ws-paper)}
+.shell aside {width:var(--ws-rail);background:var(--ws-sea);color:var(--ws-brand);--dim:#a9bdb9;--gold:#a4e3c6;border:none}
+.shell aside :is(button,kbd) {color:var(--ws-rail-text)}
+.shell aside .active {background:var(--ws-selected);color:white}
+.shell aside small {color:#99b5b1}
+.shell main button:hover {background:#e1ebe5;color:var(--ws-accent)}
+.shell main .primary {background:#175d50;color:white}
+.shell main .primary:hover {background:#124339}
+.shell main :is(input,textarea) {color:#243531;border-color:#d4d9d0}
+.shell main :is(input,textarea)::placeholder {color:#627570}
+.shell main p {max-width:none;color:#344b47}
+.shell main button:focus-visible {outline:2px solid #126453}
+.shell main :is(textarea,input):focus-visible {outline:2px solid #388d78;outline-offset:1px}
+.shell main .cover,.shell main:has(.decision) .cover {min-height:0;background:none;padding:66px 7% 20px;width:100%;max-width:1046px;margin:auto}
+.shell main .cover h2 {font-size:47px}
+.shell main .kicker {color:#407265;letter-spacing:.1em;font:550 11px Geist;text-transform:uppercase}
+.shell .decision,.shell .callout,.shell main>.sheet #notes {background:white;border:1px solid var(--line);box-shadow:0 4px 18px #26342c08}
+.shell .chip {color:#315b51;background:#ebf2ee}
+.shell .callout img {background:#18584c;padding:6px;border-radius:8px}
+.shell .recovery {background:#fff2da;color:#693f19;border-color:#ebc696}
+.shell .recovery b {color:#974a1c}
+/* Native-only actions use the same rail, conversation and work panel as hosted Chief. */
+.shell aside {overflow:auto;padding:16px 14px;gap:3px;flex:none}
+.shell .dock-wordmark {height:36px;margin:0 0 12px 78px}
+body:has(.shell) #drag {width:88px}
+.shell aside button {min-height:35px;padding:7px 10px;gap:10px;flex:none;font-size:14px}
+.shell aside button.askChief {background:var(--ws-selected);color:#e2fff0;min-height:40px;font-weight:550}
+.railLine {border-top:1px solid #ffffff1a;margin:8px 0}
+.shell aside small {font:500 11px var(--ws-sans);margin:18px 10px 6px;letter-spacing:.1em}
+.shell aside .device {display:flex;align-items:center;gap:9px}
+.shell aside .ventures {min-height:82px}
+.shell aside button[data-act^="switch:"] {font-size:12px;color:#8eb9af;background:none;min-height:26px}
+.shell aside button[data-act^="switch:"] svg {display:none}
+.shell aside button[data-act^="thread:"] {font-size:13px}
+.shell aside .current,.shell aside button:hover {background:#ffffff12;color:white}
+.localCommands {display:grid;gap:6px}
+.localCommands button {justify-content:flex-start}
+.localStudio {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:var(--ws-bar) minmax(0,1fr);height:100%;--book:var(--ws-panel)}
+.localStudio .chatHead {grid-column:1/-1}
+.localSetup {max-width:680px;margin:10vh auto;padding:32px}
+.localSetup h1 {font:48px var(--ws-display);margin:12px 0}
+.localSetup .option {color:var(--ws-ink);border-color:var(--ws-line)}
+.localSetup .option span,.localSetup .option p {color:var(--ws-muted)}
+.localStudio .chat {min-width:0;flex:1}
+.chatHead .small,.notebook header button {padding:4px;color:var(--ws-muted);flex:none}
+.localStudio .thread {padding:19px clamp(28px,3vw,68px) 20px}
+.localStudio .message {padding:15px 0}
+.localStudio .message b {margin-bottom:9px}
+.localStudio .message strong {color:inherit;font-weight:610}
+.localStudio .me b {display:none}
+.localStudio .me p {background:#e8eeea;padding:10px 16px;border-radius:16px 16px 4px 16px;font-size:15px}
+.localStudio .message button,.notebook button {color:#176350;font-size:13px;font-weight:500}
+.localStudio .message button {margin:8px 16px 0 0;padding:4px 0}
+.localStudio .message button:hover {color:#123c34}
+.localStudio .composer {width:calc(100% - 48px);margin-bottom:20px}
+.localStudio .composer .row:first-child {font-size:12px;color:var(--dim);padding-right:12px;white-space:nowrap}
+.localStudio .composer button {min-width:0}
+.localStudio .composer .primary {border-radius:50%}
+.localStudio .composer textarea {max-height:25vh;resize:none}
+.shell main .composer textarea:focus {outline:none}
+.localStudio .composer select {font-size:13px}
+.notebook {display:flex;flex-direction:column;width:var(--book);overflow:auto}
+.notebook header button:last-child {margin-left:auto;color:var(--ws-accent)}
+.answerList {border-bottom:1px solid var(--ws-line);margin-bottom:16px}
+.notebook .prior {border-block:1px solid #d1d7cf;padding:21px 0;margin:5px 0 16px}
+.notebook .prior p {margin:10px 0 5px;max-height:130px;overflow:auto;white-space:pre-wrap}
+.notebook .prior button {padding-left:0}
+.notebook textarea {flex:1;min-height:155px;margin:10px 0 14px;background:var(--ws-paper);padding:18px;font:16px/1.6 var(--serif);box-shadow:0 3px 8px #0f361108}
+.notebook small {font:12px Geist;letter-spacing:0;text-transform:none;color:var(--dim)}
+.localStudio.folded .notebook {display:none}
+.shell main .chatNotice {color:#974a1c}
+dialog:has(#nextGoal) {margin:auto 13px auto auto;width:clamp(305px,28vw,470px);background:var(--ws-paper);color:#172d28;padding:30px 22px;box-shadow:0 16px 48px #13221d30}
+dialog:has(#nextGoal)::backdrop {background:#14352614;backdrop-filter:none;-webkit-backdrop-filter:none}
+dialog:has(#nextGoal) :is(label,p){color:#465952}
+dialog:has(#nextGoal) textarea{border:1px solid #719989;font:17px/1.5 Georgia,serif}
+dialog:has(#nextGoal) .primary{background:#195c50;color:white}
+@media(max-width:1099px){
+ .localStudio:not(.folded) .notebook{z-index:1;position:absolute;right:0;top:0;bottom:0;box-shadow:-10px 0 20px #20302712}
+ .localStudio .chatHead {padding-right:16px}
+}
+.notebook .row {gap:4px}
+.notebook .row button {padding-inline:5px}
+.notebook .kicker:before {display:none}
+.shell .sheet .summary {line-height:1.55}
+.shell main .chatHead .kicker {margin-bottom:5px}
+@media(prefers-reduced-motion:reduce){
+ .shell *,dialog[open] {transition:none;animation:none}
+}
+
+.resume{margin-top:28px;padding-top:20px;border-top:1px solid var(--line)}
+.resume p{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;line-height:1.6}
+.shell .resume button{color:#185b4d;font-size:13px}

@@ -22,7 +22,7 @@ def replace(old, new):
 replace('Bundle.main.resourceURL!', 'URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)')
 replace('URL.applicationSupportDirectory.appendingPathComponent("Dock Desktop", isDirectory: true)', 'URL(fileURLWithPath: CommandLine.arguments[4], isDirectory: true)')
 replace('window.setFrameAutosaveName("Dock Desktop")', 'window.setContentSize(NSSize(width: Double(ProcessInfo.processInfo.environment["WIDTH"] ?? "") ?? 1160, height: Double(ProcessInfo.processInfo.environment["HEIGHT"] ?? "") ?? 760))')
-replace('if CommandLine.arguments.contains("--workspace") || UserDefaults.standard.bool(forKey: "reopenWorkspace") {', 'if false {')
+replace('if !CommandLine.arguments.contains("--local") {', 'if false {')
 replace('let config = WKWebViewConfiguration()', 'let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()')
 replace('    private func loadPage() {', r'''
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

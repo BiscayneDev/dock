@@ -28,6 +28,7 @@ export interface ConversationDetail extends ConversationSummary {
 
 /** A project the user can attach a conversation to (from /api/workspace). */
 export interface ProjectOption {
+  goal?: string
   id: string
   name: string
 }
@@ -69,6 +70,7 @@ export function toInitialMessages(detail: ConversationDetail | null): UIMessage[
     role: message.role === "agent" ? "assistant" : message.role,
     parts: [{ type: "text", text: message.text }],
     metadata: {
+      agent: message.agent,
       experiment: message.meta?.experiment,
       ...(message.runId ? { runId: message.runId } : {}),
       ...(Array.isArray(message.meta?.briefIds) ? { briefIds: message.meta.briefIds as string[] } : {}),

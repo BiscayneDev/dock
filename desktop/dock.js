@@ -58,6 +58,10 @@ function scene() {
       btn("scene", icon("chevron-right", 15), "", "Next scene")
 }
 const crew = DockCore
+const {labels, icons: glyph, routes} = DockChrome
+const workspaceLinks = () => ["home","inbox","work"].map(key =>
+  btn("workspaceRoute:"+key,labels[key],"","Open "+key+" in workspace")
+).join("")
 let cloud = [],
   pendingPlan,
   staging = false
@@ -146,31 +150,57 @@ function show(page) {
   }
   let html = ""
   if (page === "welcome")
-    html = `${brand}<h1>Welcome<br><em>aboard.</em></h1><p>One place to run the projects you already have, with a Chief of Staff and a crew of AI specialists.</p><div class="actions">${nextBtn("guide", "How Dock works")}${venture() ? btn("brief", "Resume projects") : btn("online", "Sign in to Dock")}</div>`
+    html = `${brand}<h1>Welcome<br><em>aboard.</em></h1><p>One place to run the projects you already have, with a Chief of Staff and a crew of AI specialists.</p><div class="actions">${nextBtn("guide", "How Dock works")}${venture() ? btn("brief", "Resume projects") : btn("resumeWorkspace", "Workspace")}</div>`
   if (page === "guide")
     html = `<div class="kicker">The company harness</div><h1>You set the <em>course.</em></h1>
  <div class="steps">${crew.companyGuide.map((s, i) => `<div class="row"><span class="badge b${i}">${icon(["folder-open", "users-round", "flag"][i], 20)}</span><div><strong>${esc(s.title)}</strong><p>${esc(s.text)}</p></div></div>`).join("")}</div>
  <div class="actions">${backBtn("welcome")}${nextBtn("new", "Choose a project")}</div>`
   if (page === "new")
-    html = `<div class="kicker">Your projects</div><h1>Start with <em>your work.</em></h1><p>Choose one project or bring several together. Each keeps its own notes and decisions.</p>
- <div class="choices">${option("folders", "folder-open", "Choose folders on this Mac", "Read a README preview and package description.")}${option("online", "ship", "Open hosted workspace", "Sign in, select projects and run a hosted weekly review.")}${option("manual", "pencil", "Add a project by name", "For work that doesn’t live in a folder.")}</div>
- <div class="actions">${backBtn(venture() ? "brief" : "guide")}${btn("sample", "Explore an example" + icon("arrow-right", 15))}</div>`
+    html = `<div class="kicker">On this Mac</div><h1>Add a project</h1><p>Each local project keeps its own notes, briefs and conversation on this Mac.</p>
+ <div class="choices">${option("folders", "folder-open", "Choose folders on this Mac", "Read a README preview and package description.")}${option("importProjects", "ship", "Import from workspace", "Choose a project to copy its name and goal to this Mac.")}${option("manual", "pencil", "Add a project by name", "For work that doesn’t live in a folder.")}</div>
+ <div class="actions">${backBtn(venture() ? "brief" : "guide")}${btn("resumeWorkspace","Workspace")}${btn("sample", "Explore an example" + icon("arrow-right", 15))}</div>`
   if (page === "cloud")
-    html = `<div class="kicker">Dock workspace</div><h1>Choose a <em>project.</em></h1><p>Keep a local copy of the project name and goal. Your online workspace stays connected.</p><div class="choices connected">${cloud.map((p, i) => option("link:" + i, "ship", p.name, p.goal || "Open in Dock")).join("")}</div><div class="actions">${backBtn("new")}${btn("online", "Open workspace")}</div>`
+    html = `<div class="kicker">Dock workspace</div><h1>Choose a <em>project.</em></h1><p>Keep a local copy of the project name and goal. Your online workspace stays connected.</p><div class="choices connected">${cloud.map((p, i) => option("link:" + i, "ship", p.name, p.goal || "Open in Dock")).join("")}</div><div class="actions">${backBtn("new")}${btn("resumeWorkspace", "Workspace")}</div>`
+  if (page === "new" || page === "cloud") {
+    appEl.innerHTML = `<div class="shell" data-ws-chief>
+      <aside data-ws-rail data-compact="false"><div class="dock-wordmark"><span></span>Dock</div>
+      ${workspaceLinks()}
+    ${btn("resumeWorkspace",icon("external-link")+"Workspace<kbd>⌘4</kbd>")}
+      <small class="device">${labels.local}</small>
+      ${btn("new",icon("plus")+"Add projects","active")}${btn("power",icon("sparkles")+"Power your crew")}
+      ${venture()?btn("brief",icon("scroll-text")+"Project brief"):""}</aside>
+      <main><section class="localSetup">${html}</section></main></div>`
+    return
+  }
   appEl.innerHTML = `<section class="intro ${page === "welcome" ? "welcome" : ""}"><div class="enter">${html}</div></section><footer>${btn("power",icon("sparkles",16)+" Power your crew","small")}<span class="privacy">${icon("lock-keyhole", 14)} Local work stays on this Mac</span><div class="scene"></div></footer>`
   scene()
 }
+function localStatus(v) {
+  if (busy?.v === v && busy.controller) return busy.stopped ? "Stopping" : "Running"
+  if (["Interrupted", "Stopped", "Failed"].includes(v.lastAttempt)) return v.lastAttempt
+  return v.receipts?.length ? "Completed" : ""
+}
+
 function projectBrief(v, cover) {
+  const status = localStatus(v)
+  const issue = ["Interrupted", "Stopped", "Failed"].includes(status)
   const last = v.receipts?.at(-1)
-  return `${cover(v.projectId ? "Dock project" : v.portfolio ? "Portfolio" : "Local project", v.name)}
+  const response = v.messages.findLast(m=>!["You","Dock"].includes(m.role))
+  return `${cover(v.projectId ? "On this Mac · Dock snapshot" : v.portfolio ? "Portfolio" : "Local project", v.name)}
  <section class="sheet">
  <div class="row spread"><p class="summary">${esc(v.thesis || "Add a short description to give Chief context.")}</p>${btn("edit", icon("pencil", 16), "small", "Edit project context")}</div>
+ ${issue ? `<div class="recovery" role="status"><span><b>${status} · Local run</b>Review the drafts before starting again.</span>${btn("chat", "View history" + icon("arrow-right", 15), "small")}</div>` : ""}
  <div class="decision"><label for="goal">What should the crew work on?</label>
  <textarea id="goal" aria-label="Goal" maxlength="280" rows="2" placeholder="What should we ship next, and what could get in the way?">${esc(v.goal)}</textarea>
  <div class="row spread"><div class="row">${btn("suggest:0", "Plan this week", "chip") + btn("suggest:1", "Check risks", "chip")}</div>
  ${busy ? btn("progress", icon("loader") + " View progress", "outline") : btn("power",icon("sparkles",15)+" Auto route","outline")+nextBtn("run", "Review brief")}</div></div>
  <div class="row spread"><span class="muted" id="currentModel">${icon("laptop", 14)} ${esc(completeModel() ? state.model : "Local model setup available in Settings")}</span>${v.projectId ? btn("stage", "Propose in Dock" + icon("external-link", 14), "small") : btn("export", icon("download", 15) + " Export", "small")}</div>
- ${last ? btn("chat", '<img alt="" src="sail.svg"><span><b>Chief’s latest recommendation</b>' + esc(last.summary.replaceAll("**", "")) + "</span>" + icon("arrow-right"), "callout") : btn("chief", '<img alt="" src="sail.svg"><span><b>Ask Chief first</b>' + esc(v.opening) + "</span>" + icon("arrow-right"), "callout")}
+ ${last ? btn("receipt", '<img alt="" src="sail.svg"><span><b>Last completed brief · View results</b>' + esc(last.summary.replaceAll("**", "")) + "</span>" + icon("arrow-right"), "callout") : response ? "" : btn("chief", '<img alt="" src="sail.svg"><span><b>Ask Chief first</b>' + esc(v.opening) + "</span>" + icon("arrow-right"), "callout")}
+ ${response ? `<section class="resume">
+   <div class="row spread"><span class="kicker">Latest answer · ${esc(response.role)}</span>
+   ${btn("chat","Continue conversation "+icon("arrow-right",15),"small")}</div>
+   <p>${esc(response.text.replaceAll("**",""))}</p>
+ </section>` : ""}
  ${v.missions.length ? "<details><summary>Previous missions</summary>" + v.missions.map((m, i) => btn("toggle:" + i, icon(m.done ? "circle-check" : "circle") + esc(m.title))).join("") + "</details>" : ""}
  </section>`
 }
@@ -208,8 +238,13 @@ async function execute(v) {
   })
   const refresh = () => {
     if (["chat", "brief"].includes(screen) && venture() === v) workspace()
+    else if (!busy && $(".ventures")) {
+      const label = document.querySelector('[data-act="switch:' + state.ventures.indexOf(v) + '"] .runState')
+      if (label) label.textContent = label.dataset.status = localStatus(v)
+    }
   }
   v.messages.push({ role: "You", text: plan.goal })
+  delete v.lastAttempt
   v.running = true
   save()
   show("chat")
@@ -230,6 +265,7 @@ async function execute(v) {
     )
     v.receipts.push({ ...receipt, model: job.model })
   } catch (e) {
+    v.lastAttempt = job.stopped ? "Stopped" : "Failed"
     v.messages.push({
       role: "Dock",
       text: job.stopped
@@ -243,13 +279,61 @@ async function execute(v) {
     refresh()
   }
 }
+const failedReplies = new WeakSet()
+function findInChat() {
+  const field = $("#findChat")
+  if (!field) return
+  field.hidden = false
+  field.focus()
+  field.select()
+}
+
+function notebook(v) {
+  const result = v.receipts.at(-1)
+  const answers = v.messages.map((m,i)=>m.role==="Dock" || m.role==="You" || !m.text ? "" :
+    btn("useGoal:"+i, `<span class="truncate">${esc(m.text.split("\n")[0].replaceAll("**",""))}</span>${glyph.open}`))
+    .filter(Boolean).reverse().slice(0,5).join("")
+  return `<section class="notebook" data-ws-panel data-folded="false" aria-label="Work surface">
+    <header>${btn("toggleBook",glyph.panel,"small","Toggle work surface")}Project &amp; activity${btn("brief","Project brief "+glyph.open,"small")}</header>
+    <div class="ws-scroll"><div data-ws-context>
+      <div data-ws-label>${labels.project}</div>
+      <h2>${esc(v.name)}</h2>
+      <p>${esc(v.goal || "No goal set")}</p>
+    </div>
+    ${v.projectId ? btn("openProject","Work "+glyph.open,"small") : ""}
+    ${answers && !busy ? `<div class="answerList ws-sources"><div data-ws-label>${labels.answers}</div>${answers}</div>` : ""}
+    ${result ? `<div class="prior"><span class="kicker">Last completed brief</span>
+       <p>${esc(result.summary.replaceAll("**",""))}</p>${btn("receipt","Read result "+icon("arrow-right",14),"small")}</div>` : ""}
+    <div class="row spread"><label for="notes" class="kicker">Project notes</label>${btn("notes",icon("notebook-pen",16),"small","Open notes")}</div>
+    <textarea aria-label="Project notes" id="notes" maxlength="30000" placeholder="Capture a decision or keep an answer here…">${esc(v.notes)}</textarea>
+    <small>Saved locally · Used as project context</small></div>
+  </section>`
+}
+
 function workspace() {
   const v = venture()
-  const nav = (page, symbol, title) =>
-    btn(page, icon(symbol) + title, screen === page ? "active" : "")
-  const side = `<aside>${brand}${nav("brief", "scroll-text", "Project brief")}${nav("chat", "message-circle", "Chief & crew")}${nav("notes", "notebook-pen", "Notes")}
- ${state.ventures.filter((item) => !item.portfolio).length > 1 ? btn("portfolio", icon("compass") + " Weekly review") : ""}<small>Projects</small><div class="ventures">${state.ventures.map((item, i) => btn("switch:" + i, icon("ship") + '<span class="truncate">' + esc(item.name) + "</span>", item === v ? "active" : "")).join("")}</div>
- ${btn("new", icon("plus") + " Add projects <kbd>⌘N</kbd>") + btn("online", icon("external-link") + " Dock workspace") + btn("settings", icon("settings") + " Settings")}</aside>`
+  const titleFor = item => item.messages.find(m=>m.role==="You")?.text.split("\n")[0] || item.name
+  const projects = state.ventures.map((item, i) => {
+    const status = localStatus(item)
+    const label = '<span class="truncate">' + esc(item.name) + "</span>"
+    return btn("switch:" + i, icon("ship") + `<span class="localProject">${label}${status ? `<span class="runState" data-status="${status}">${status}</span>` : ""}</span>`, item === v ? "active" : "")
+  })
+  const side = `<aside data-ws-rail data-compact="false">
+    <div class="dock-wordmark"><span></span>Dock</div>
+    ${btn("chat",labels.chief+"<kbd>⌘J</kbd>","askChief")}
+    ${btn("commands",labels.commands+"<kbd>⌘K</kbd>")}
+    <div class="railLine"></div>
+    ${workspaceLinks()}
+    ${btn("resumeWorkspace",icon("external-link")+"Workspace<kbd>⌘4</kbd>")}
+    <small class="device">${labels.local}</small>
+    ${btn("brief",icon("scroll-text")+"Project brief",screen==="brief"?"active":"")}
+    ${btn("notes",icon("notebook-pen")+"Notes",screen==="notes"?"active":"")}
+    ${btn("power",icon("sparkles")+"Power your crew")}
+    ${state.ventures.filter(item=>!item.portfolio).length>1 ? btn("portfolio",icon("compass")+"Weekly review"):""}
+    <small>Conversations</small><div class="ventures">${projects.map((project,i)=>
+      project+btn("thread:"+i,'<span class="truncate">'+esc(titleFor(state.ventures[i]))+'</span>',state.index===i && screen==="chat"?"current":"")).join("")}</div>
+    ${btn("new",icon("plus")+"Add projects <kbd>⌘N</kbd>") + btn("settings",labels.settings)}
+  </aside>`
   const cover = (caption, title) =>
     `<div class="cover"><div><div class="kicker">${esc(caption)}</div><h2>${esc(title)}</h2></div></div>`
   let content = ""
@@ -259,16 +343,28 @@ function workspace() {
       cover("Notes", v.name) +
       `<div class="sheet"><div class="row spread"><p>Chief and your crew can use these notes for context.</p>${btn("export", icon("download") + " Export", "small")}</div><textarea id="notes" aria-label="Project notes" maxlength="30000" rows="13" placeholder="Add research, decisions or open questions…">${esc(v.notes)}</textarea></div>`
   if (screen === "chat") {
-    content = `<div class="chat">${cover(v.name, "Chief & crew")}<div class="thread">
- <div class="message"><b>Chief of Staff · Starter question</b><p>${esc(v.opening)}</p></div>
- ${v.messages.map((m) => `<div class="message ${m.role === "You" ? "me" : ""}"><b>${esc(m.role)}</b><p>${esc(m.text).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")}</p></div>`).join("")}
- ${busy?.v === v ? `<div class="message row">${icon("loader")} ${esc(busy.role)} is drafting locally…</div>` : ""}</div>
- <div class="composer"><textarea rows="2" id="question" maxlength="5000" aria-label="Message" placeholder="Ask your crew…">${esc(v.input)}</textarea><div class="row spread">
- <select aria-label="Crew member" id="role">${["Chief of Staff", "Researcher", "Builder", "Growth", "Operations"].map((r, i) => `<option value="${i}" ${v.role === i ? "selected" : ""}>${esc(r)}</option>`).join("")}</select>
- ${btn("settings", icon("laptop", 15) + esc(state.model || "Set up Ollama"), "small truncate")}
- ${busy ? btn("stop", icon("square", 17), "primary", "Stop response") : btn("send", icon("arrow-up", 18), "primary", "Send message")}</div></div></div>`
+    content = `<div class="localStudio${window.innerWidth<1100?" folded":""}">
+ <header class="chatHead" data-thread-header>
+   ${btn("find",glyph.history,"small","Find in conversation (⌘F)")}
+   <h1 class="truncate"><span>${esc(v.name)}　/　</span>${esc(titleFor(v))}</h1>
+   ${btn("toggleBook",glyph.panel,"small","Toggle work surface")}
+ </header>
+ <div class="chat"><input hidden id="findChat" type="search" aria-label="Filter this conversation" placeholder="Filter this conversation · Esc to clear">
+ <div class="thread" data-conversation>
+ ${!v.messages.length ? `<div class="message"><b>Chief of Staff · Starter question</b><p>${esc(v.opening)}</p></div>` : ""}
+ ${v.messages.map((m, index) => `<div class="message ${m.role === "You" ? "me" : ""}"><b ${m.role==="You"?"":"data-speaker"}>${esc(m.role==="Chief of Staff"?"Chief":m.role)}</b><p ${m.role==="You"?"":"data-answer"}>${esc(m.text).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/^- /gm,"• ")}</p>${m.role !== "You" && m.role !== "Dock" && !busy ? `<div class="row">${btn("useGoal:"+index,"Use in brief","small")}${btn("capture:"+index,"Add to notes","small")}</div>` : ""}</div>`).join("")}
+ <p hidden id="noHits" role="status">No matching messages</p>
+ ${busy?.v === v ? `<div role="status" class="message row">${icon("loader")} ${esc(busy.role)} is drafting locally…</div>` : ""}</div>
+ ${failedReplies.has(v) ? '<p class="chatNotice" role="alert">No reply received. Review your draft and check the local model before resending.</p>' : ""}
+ ${busy && busy.v !== v ? '<p class="chatNotice" role="status">Local model in use by another project.</p>' : ""}
+ <div data-ws-composer class="composer">
+ <div class="row spread">${btn("brief",glyph.folder+'<span class="truncate">'+esc(v.name)+'</span>',"small")}<span>Shift + Enter for a new line</span></div>
+ <textarea rows="1" id="question" maxlength="5000" aria-label="Message" placeholder="Message Chief…">${esc(v.input)}</textarea><div class="row spread">
+ <select aria-label="Crew member" id="role">${["Chief of Staff", "Researcher", "Builder", "Growth", "Operations"].map((r, i) => `<option value="${i}" ${v.role === i ? "selected" : ""}>${esc(i===0?"Chief":r)}</option>`).join("")}</select>
+ ${btn("settings", icon("laptop", 15) + "Local · " + esc(state.model || "Set up Ollama"), "small truncate")}
+ ${busy ? busy.v === v ? btn("stop", icon("square", 17), "primary", "Stop response") : "" : btn("send", icon("arrow-up", 18), "primary", "Send message")}</div></div></div>${notebook(v)}</div>`
   }
-  appEl.innerHTML = `<div class="shell">${side}<main>${content}</main></div>`
+  appEl.innerHTML = `<div class="shell" data-ws-chief>${side}<main>${content}</main></div>`
   if (screen === "chat") {
     $(".thread").scrollTop = $(".thread").scrollHeight
     $("#question").focus()
@@ -351,6 +447,7 @@ Goal: ${v.goal}
 Notes: ${v.notes.slice(-1000)}
 Recent conversation: ${JSON.stringify(v.messages.slice(-8)).slice(-2600)}
 Founder request: ${text}`
+  failedReplies.delete(v)
   const job = (busy = { v, role })
   v.messages.push({ role: "You", text })
   v.input = ""
@@ -361,6 +458,7 @@ Founder request: ${text}`
     if (!job.stopped) v.messages.push({ role, text: answer })
   } catch (e) {
     if (!job.stopped) {
+      failedReplies.add(v)
       toast(e.message)
       detect()
     }
@@ -382,16 +480,82 @@ async function act(key) {
     case "power":
       window.openPower({goal:v?.goal||"",project:v?.name||"",projectId:v?.projectId})
       break
+    case "workspaceRoute":
+      if (["home","inbox","work"].includes(id))
+        await native("workspaceRoute",{path:routes[id]})
+      break
+    case "resumeWorkspace":
+      if (modal.open) modal.close()
+      await native("resumeWorkspace")
+      break
+    case "commands":
+      popup(`<h2>Commands</h2><div class="localCommands">${[
+        ["chat",labels.chief],["brief","Project brief"],["notes","Notes"],
+        ["power","Power your crew"],["importProjects","Import from workspace"],["resumeWorkspace","Workspace"]
+      ].map(([key,label])=>btn("command:"+key,label)).join("")}</div>`)
+      break
+    case "command":
+      modal.close()
+      await act(id)
+      break
+    case "importProjects":
+      cloud = await native("projects")
+      if (cloud.length) show("cloud")
+      else toast("Sign in to a workspace with projects first.")
+      break
+    case "thread":
+      if (state.index !== i) { state.index = i; await save() }
+      show("chat")
+      break
+    case "toggleBook":
+      if ($(".localStudio").classList.toggle("folded")) $("#question").focus()
+      break
+    case "capture": {
+      const answer = v.messages[i].text.replaceAll("**","")
+      const text = [v.notes,answer].filter(Boolean).join("\n\n")
+      if (text.length > 30000) return toast("Not enough room in notes. Shorten the notes first.")
+      if (v.notes?.endsWith(answer)) return toast("Already at the end of these notes")
+      v.notes = text
+      $(".localStudio").classList.remove("folded")
+      const field = $("#notes")
+      field.value = text
+      field.focus()
+      field.setSelectionRange(text.length-answer.length,text.length)
+      field.scrollTop = field.scrollHeight
+      await save()
+      break
+    }
+    case "find":
+      findInChat()
+      break
+    case "useGoal": {
+      const reply = v.messages[i].text.replaceAll("**", "")
+      popup(`<h2>Review project goal</h2>
+        <p>Current goal · ${esc(v.goal || "None")}</p>
+        <label for="nextGoal">${reply.length > 280 ? "First 280 characters · Edit before replacing" : "Edit this answer before replacing the goal"}</label>
+        <textarea id="nextGoal" maxlength="280" rows="8">${esc(reply.slice(0,280))}</textarea>
+        <p>Only the local brief changes. No work starts.</p>
+        <div class="actions">${btn("close","Cancel")}${btn("replaceGoal","Replace goal","primary")}</div>`)
+      $("#nextGoal").focus()
+      break
+    }
+    case "replaceGoal": {
+      const goal = $("#nextGoal").value.trim()
+      if (!goal) return toast("Enter a goal first")
+      v.goal = goal
+      save()
+      modal.close()
+      show("brief")
+      break
+    }
     case "scene":
       state.night = !state.night
       scene()
       save()
       if (modal.open) settings()
       break
-    case "online":
-      await native("workspace", {
-        projectId: screen === "new" ? "" : v?.projectId || "",
-      })
+    case "openProject":
+      if (v?.projectId) await native("workspace", {projectId:v.projectId})
       break
     case "folders":
       addProjects(await native("selectProjects"))
@@ -538,6 +702,20 @@ async function act(key) {
       $("#goal").focus()
       save()
       break
+    case "receipt": {
+      const result = v.receipts.at(-1)
+      if (!result) return
+      const date = Date.parse(result.createdAt)
+      const meta = [result.model, Number.isFinite(date) && new Date(date).toLocaleString()].filter(Boolean)
+      const drafts = (result.runs || []).map(run =>
+        `<details><summary>${esc(run.role)}</summary><p>${esc(run.text)}</p></details>`
+      )
+      popup(`<div class="kicker">Completed on this Mac</div><h2>${esc(v.name)}</h2>
+        <p class="muted">${esc(meta.join(" · "))}</p><p>${esc(result.goal)}</p>
+        <div class="result"><strong>Chief’s recommendation</strong><p>${esc(result.summary)}</p>${drafts.join("")}</div>
+        <div class="actions">${btn("chat", "Open conversation", "primary")}</div>`)
+      break
+    }
     case "progress":
       if (busy) {
         state.index = state.ventures.indexOf(busy.v)
@@ -605,10 +783,15 @@ async function act(key) {
       break
   }
 }
-window.addEventListener("dock-return", async () => {
-  cloud = await native("projects")
-  if (cloud.length) show("cloud")
-  else toast("No signed-in projects found. You can still add folders.")
+window.addEventListener("dock-local-chief", () => {
+  if (ready && !modal.open && !$("#power")?.open && venture() && ["brief","notes","chat"].includes(screen)) {
+    if (screen !== "chat") show("chat")
+    $("#question").focus()
+  }
+})
+window.addEventListener("dock-return", () => {
+  if (screen === "welcome" && !venture() && !modal.open) show("new")
+  else if (screen === "chat" && !modal.open) $("#question").focus()
 })
 document.addEventListener("click", (e) => {
   const button = e.target.closest("button")
@@ -619,11 +802,19 @@ $("#drag").onmousedown = (e) => {
   if (!e.button) native("drag")
 }
 document.addEventListener("input", ({ target: t }) => {
+  if (t.id === "findChat") {
+    const term = t.value.toLowerCase().trim()
+    const rows = [...document.querySelectorAll(".thread .message:not([role])")]
+    for (const row of rows) row.hidden = !row.querySelector("p").textContent.toLowerCase().includes(term)
+    $("#noHits").hidden = rows.some(row=>!row.hidden)
+  }
   if (t.id === "goal") {
     venture().goal = t.value
     save()
   }
   if (t.id === "question") {
+    t.style.height = "auto"
+    t.style.height = t.scrollHeight + "px"
     venture().input = t.value
     save()
   }
@@ -645,6 +836,29 @@ document.addEventListener("change", ({ target: t }) => {
 })
 document.addEventListener("keydown", (e) => {
   if ($("#power")?.open || modal.open || !ready || e.isComposing) return
+  if (venture() && e.metaKey && !e.shiftKey && ["j","k"].includes(e.key.toLowerCase())) {
+    e.preventDefault()
+    act(e.key.toLowerCase()==="j"?"chat":"commands")
+    return
+  }
+  if (screen === "chat" && e.metaKey && e.key === "f") {
+    e.preventDefault()
+    findInChat()
+    return
+  }
+  if (screen === "chat" && e.key === "Escape" && !$("#findChat").hidden) {
+    $("#findChat").value = ""
+    $("#findChat").dispatchEvent(new Event("input", {bubbles:true}))
+    $("#findChat").hidden = true
+    $("#question").focus()
+    return
+  }
+  if (screen === "chat" && e.metaKey && e.shiftKey && e.key.toLowerCase() === "e") {
+    e.preventDefault()
+    $(".localStudio").classList.remove("folded")
+    $(e.target.id === "notes" ? "#question" : "#notes").focus()
+    return
+  }
   if (e.metaKey && e.key === "n") {
     e.preventDefault()
     act("new")
@@ -674,10 +888,12 @@ async function start() {
         throw Error("Unknown workspace format")
       state = saved
     }
+    const interrupted = state.ventures.some(v => v.running)
     for (const v of state.ventures) {
       v.receipts ??= []
       v.goal ??= ""
       if (v.running) {
+        v.lastAttempt = "Interrupted"
         v.running = false
         v.messages.push({
           role: "Dock",
@@ -688,6 +904,7 @@ async function start() {
     scene()
     show(venture() ? "brief" : "welcome")
     ready = true
+    if (interrupted) await save()
     detect()
   } catch (e) {
     appEl.innerHTML =

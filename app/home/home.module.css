@@ -15,3 +15,5 @@
 .dialog button:disabled{opacity:.5;cursor:default}
 .dialog button:not(:disabled){cursor:pointer}
 @media(max-width:767px){.home{height:calc(100dvh - 106px - env(safe-area-inset-bottom))}.dialog{padding:18px}}
+
+.back{display:block;background:#fafaf7;color:#13574a;height:44px;padding:0 26px;width:100%;text-align:left;font-size:14px;font-weight:550;cursor:pointer}

@@ -3,8 +3,11 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { consumeExploreDraft } from "@/lib/explore-draft"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Plus, RotateCcw } from "lucide-react"
+import styles from "./Chief.module.css"
+import { ChromeIcon } from "@/components/WorkspaceChrome"
+import { History, X, Compass, PenLine, Hammer, Users, Plus, RotateCcw } from "lucide-react"
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
+import { Directory, HistorySlot } from "@/components/assistant/Station"
 import { ChatThread } from "@/components/assistant/ChatThread"
 import { tinkerIntent } from "@/components/assistant/tinker-intent"
 import { TinkerToggle, useTinkerEnabled } from "@/components/assistant/Tinker"
@@ -38,16 +41,17 @@ interface AgentRecord {
 }
 
 const SUGGESTIONS = [
-  "What needs me today?",
-  "Delegate a new task",
-  "Summarize what the agents did",
-  "How much have we spent this week?",
+  { icon: Compass, label: "Research", prompt: "Compare the alternatives to " },
+  { icon: PenLine, label: "Write", prompt: "Help me draft a concise update about " },
+  { icon: Hammer, label: "Build", prompt: "Help me scope a working prototype for " },
+  { icon: Users, label: "Delegate", prompt: "Propose a task for the team to " },
 ]
 
 const dim = { color: "var(--ink-3)" }
 const ink = { color: "var(--ink)" }
 
 interface WorkspaceAgents {
+  mainGoal?: string
   workspaceId: string
   chief: { id: string; displayName: string; role: string; runtimeAgent: string } | null
 }
@@ -60,22 +64,6 @@ function resolveConversationAgentLabel(agentKey: string, agents: ReadonlyArray<A
     return agents[0]?.name ?? DEFAULT_CHIEF_NAME
   }
   return agentKey
-}
-
-function agentMonogram(name: string, isChief = false): string {
-  const lower = name.trim().toLowerCase()
-  if (lower.includes("chief")) return "CS"
-  const words = name
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 0 && !["of", "the", "and"].includes(w.toLowerCase()))
-  if (words.length >= 2) {
-    return `${words[0][0]}${words[1][0]}`.toUpperCase()
-  }
-  if (words.length === 1 && words[0].length >= 2) {
-    return words[0].slice(0, 2).toUpperCase()
-  }
-  return isChief ? "CS" : (words[0]?.[0]?.toUpperCase() ?? "AG")
 }
 
 // The user's Chief of Staff comes first. It runs on its runtime key (runtimeAgent),
@@ -130,7 +118,7 @@ function useAgents() {
         : AGENTS.map((a) => ({ ...a, emoji: "" })),
     [roster],
   )
-  return { agents, roster, workspaceId: workspace?.workspaceId }
+  return { agents, goal: workspace?.mainGoal, workspaceId: workspace?.workspaceId }
 }
 
 function useIntegrations(): IntegrationStatus[] {
@@ -150,7 +138,7 @@ function useProjects(): ProjectOption[] {
   useEffect(() => {
     fetch("/api/workspace", { cache: "no-store" })
       .then((r) => (r.ok ? (r.json() as Promise<{ projects?: ProjectOption[] }>) : null))
-      .then((ws) => setItems(ws?.projects?.map((p) => ({ id: p.id, name: p.name })) ?? []))
+      .then((ws) => setItems(ws?.projects?.map((p) => ({ id: p.id, name: p.name, goal:p.goal })) ?? []))
       .catch(() => null)
   }, [])
   return items
@@ -197,6 +185,7 @@ function HomeView({
   catalog,
   prefill,
   explore,
+  goal,
   workspaceId,
   onFirstMessage,
   projects,
@@ -206,11 +195,14 @@ function HomeView({
   catalog: ModelCatalog
   prefill: string | null
   explore: string | null
+  goal?: string
   workspaceId?: string
   onFirstMessage: (message: FirstMessage) => void
   projects: ProjectOption[]
 }) {
   const router = useRouter()
+  const [query, search] = useState("")
+  const [problem, report] = useState("")
   const [userName, setUserName] = useState("")
   const [recent, setRecent] = useState<ConversationSummary[]>([])
   const [agentId, setAgentId] = useState<string | null>(null)
@@ -222,31 +214,32 @@ function HomeView({
   // The project for the chat being started. Null = "No project". Sent with the first message.
   const [projectId, setProjectId] = useState<string | null>(null)
   // Stored in sessionStorage ("dock:model") so the thread picks it up on navigation.
-  const [model, setModelState] = useState<ModelRef>(null)
-
-  useEffect(() => {
-    setModelState(readStoredModel(catalog.defaultModel))
-  }, [catalog.defaultModel])
+  const [choice, setModelState] = useState<ModelRef>()
+  const model = choice === undefined ? readStoredModel(catalog.defaultModel) : choice
 
   const canvasDraft = useSearchParams().get("canvas") === "1"
   const consumed = useRef<string | null>(null)
   useEffect(() => {
-    if (explore !== null) {
-      // Wait for the authenticated workspace and its Chief, not the fallback roster.
-      if (!workspaceId || consumed.current === explore || (canvasDraft && !tinkerEnabled)) return
-      consumed.current = explore
-      const idea = consumeExploreDraft(workspaceId, explore)
-      if (idea !== null) {
-        setAgentId(null)
-        setProjectId(null)
-        setSketch(canvasDraft)
-        setText(idea)
+    // Consume the external handoff only after the mounted workspace settles.
+    const handle = window.setTimeout(() => {
+      if (explore !== null) {
+        // Wait for the authenticated workspace and its Chief, not the fallback roster.
+        if (!workspaceId || consumed.current === explore || (canvasDraft && !tinkerEnabled)) return
+        consumed.current = explore
+        const idea = consumeExploreDraft(workspaceId, explore)
+        if (idea !== null) {
+          setAgentId(null)
+          setProjectId(null)
+          setSketch(canvasDraft)
+          setText(idea)
+        }
+        router.replace("/assistant")
+      } else if (prefill) {
+        setText(prefill)
+        router.replace("/assistant")
       }
-      router.replace("/assistant")
-    } else if (prefill) {
-      setText(prefill)
-      router.replace("/assistant")
-    }
+    }, 0)
+    return () => window.clearTimeout(handle)
   }, [explore, workspaceId, prefill, router, canvasDraft, tinkerEnabled])
 
   function setModel(ref: ModelRef) {
@@ -261,8 +254,11 @@ function HomeView({
       .catch(() => null)
     fetch("/api/conversations", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d: ConversationSummary[]) => setRecent(Array.isArray(d) ? d.slice(0, 4) : []))
-      .catch(() => null)
+      .then((d: ConversationSummary[]) => {
+        if (!Array.isArray(d)) throw new Error()
+        setRecent(d)
+      })
+      .catch(() => report("History unavailable. Refresh to try again."))
   }, [])
 
   const selected = agents.find((a) => a.id === agentId) ?? defaultAgent(agents)
@@ -273,6 +269,7 @@ function HomeView({
       if ((!sketch && !trimmed) || sending) return
       const intent = tinkerEnabled && selected.id === defaultAgent(agents).id ? tinkerIntent(trimmed) : null
       const canvas = sketch || !!intent
+      report("")
       setSending(true)
       try {
         const res = await fetch("/api/conversations", {
@@ -286,6 +283,7 @@ function HomeView({
         onFirstMessage({ conversationId: conversation.id, text: intent?.action === "open" ? "" : trimmed, tinker: canvas ? selected.id : undefined })
         router.push(`/assistant?id=${encodeURIComponent(conversation.id)}`)
       } catch {
+        report("Couldn’t open a conversation. Your draft is still here.")
         setSending(false)
       }
     },
@@ -293,23 +291,21 @@ function HomeView({
   )
 
   return (
-    <div className="flex min-h-[calc(100dvh-4rem)] flex-col items-center justify-center px-4 py-10 md:px-8">
-      <div className="flex w-full max-w-[672px] flex-col items-center">
-        <h1 className="text-center text-[29px] md:text-[35px] font-semibold tracking-[-0.035em]" style={ink}>
-          {greetingFor(userName)}!
-        </h1>
-        <p className="mt-1 text-center text-[16px] tracking-[-0.01em]" style={{color:"var(--ink-2)"}}>
-          {sketch ? "What would you like to build?" : "What’s next on your list?"}
-        </p>
-
-        <div className="mt-7 w-full">
+    <div className="flex min-h-0 flex-1">
+    <div className={styles.start}>
+      <div>
+        <div className={styles.eyebrow}><Compass size={18}/>{selected.name} <span> / </span> {greetingFor(userName)}</div>
+        <h1>{sketch ? "What should we build?" : "What’s on your mind?"}</h1>
+        {goal && <details className={styles.focus}><summary>Company goal</summary><p>{goal}</p></details>}
+        <div>
+          {problem && <p role="alert">{problem}</p>}
           {tinkerEnabled && <div className="mb-4"><TinkerToggle open={sketch} change={setSketch}/></div>}
           <Composer
             value={text}
             onChange={setText}
             onSubmit={() => start(text)}
             tinker={sketch ? {home:true} : undefined}
-            placeholder={sketch?"Describe an experiment…":"Ask anything…"}
+            placeholder={sketch?"Describe an experiment…":"Ask a question, draft an idea or plan work…"}
             agents={agents}
             agent={selected}
             onAgentChange={(a) => setAgentId(a.id)}
@@ -327,27 +323,24 @@ function HomeView({
           />
         </div>
 
-        <div className="mt-5 flex flex-wrap justify-center gap-2">
-          {(sketch ? ["Make a project cost calculator", "Draw a kaleidoscope"] : SUGGESTIONS).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => sketch ? setText(s) : start(s)}
-              className="rounded-full px-4 py-2 text-[13px] hover:bg-white/5"
-              style={{ background: "var(--surface-1)", border: "1px solid var(--line)", color: "var(--ink-2)" }}
-            >
-              {s}
-            </button>
+        <div className={styles.starters}>
+          {(sketch ? ["Make a project cost calculator", "Draw a kaleidoscope"].map(prompt => ({label:prompt, prompt, icon:Hammer})) : SUGGESTIONS).map(({label,prompt,icon:Icon}) => (
+            <button key={label} type="button" disabled={sending}
+              onClick={e => {
+                setText(old => old.trim() ? prompt + old : prompt)
+                e.currentTarget.closest("div")?.parentElement?.querySelector("textarea")?.focus()
+              }}><Icon size={15}/>{label}</button>
           ))}
         </div>
-
         {recent.length > 0 && (
-          <div className="mt-9 w-full">
-            <p className="text-[12px] font-medium uppercase tracking-wide" style={dim}>
-              Recent
-            </p>
+          <div className={styles.recent}>
+            <div className="flex items-center justify-between gap-2">
+              <h2>Continue</h2>
+              <input type="search" aria-label="Search conversations" placeholder="Search conversations" value={query} onChange={e=>search(e.target.value)}/>
+            </div>
             <div className="mt-2 divide-y divide-[var(--line)]">
-              {recent.map((c) => (
+              {!recent.some(c=>matchesChat(c, query)) && <p role="status">No matching conversations.</p>}
+              {recent.filter(c => matchesChat(c, query)).map((c) => (
                 <button
                   key={c.id}
                   type="button"
@@ -360,7 +353,7 @@ function HomeView({
                   <span className="flex shrink-0 items-center gap-1.5 text-[12px]" style={dim}>
                     {c.projectName ? (
                       <>
-                        <span className="max-w-[140px] truncate">{c.projectName}</span>
+                        <span className="max-w-[112px] truncate">{c.projectName}</span>
                         <span>·</span>
                       </>
                     ) : null}
@@ -375,12 +368,21 @@ function HomeView({
         )}
       </div>
     </div>
+    <Directory goal={goal} projects={projects} select={id=>{
+      setProjectId(id)
+      document.querySelector<HTMLTextAreaElement>("main form textarea")?.focus()
+    }}/>
+    </div>
   )
 }
 
+function matchesChat(c: ConversationSummary, query: string) {
+  return [c.title,c.projectName].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()))
+}
+
 function ThreadView({
+  goal,
   agents,
-  roster,
   integrations,
   catalog,
   conversationId,
@@ -389,10 +391,10 @@ function ThreadView({
   projects,
 }: {
   agents: AgentDef[]
-  roster: AgentRecord[]
   integrations: IntegrationStatus[]
   catalog: ModelCatalog
   conversationId: string
+  goal?: string
   sketch?: FirstMessage
   firstMessage: string | null
   clearFirstMessage: () => void
@@ -415,24 +417,42 @@ function ThreadView({
   const chosen = useRef(seed?.tinker)
   const setAgent = useCallback((a: AgentDef) => {chosen.current = a.id; setAgentId(a.id)}, [])
   useEffect(()=>{if(detail && sketch)clearFirstMessage()},[detail,sketch,clearFirstMessage])
-  const groups = useMemo(() => groupByProject(conversations, projects, filter), [conversations, projects, filter])
+  const history = useRef<HTMLDialogElement>(null)
+  const [query, search] = useState("")
+  const [failed, setFailed] = useState(false)
+  const groups = groupByProject(conversations.filter(c => matchesChat(c, query)), projects, filter)
   const currentProjectId = detail?.projectId ?? null
   const projectEditable = detail ? detail.editable !== false : true
 
+  const [historyError, setHistoryError] = useState(false)
   const fetchConversations = useCallback(async () => {
     const res = await fetch("/api/conversations", { cache: "no-store" })
-    const data = (await res.json()) as ConversationSummary[]
-    setConversations(Array.isArray(data) ? data : [])
-  }, [])
+    if (!res.ok) throw new Error()
+    const data = await res.json()
+    if (!Array.isArray(data)) throw new Error()
+    setHistoryError(false)
+    setConversations(data)
+  }, [setHistoryError])
 
+  const request = useRef(0)
   const fetchDetail = useCallback(
     async (id: string) => {
-      const res = await fetch(`/api/conversations/${id}`, { cache: "no-store" })
-      if (!res.ok) return
-      const data = (await res.json()) as ConversationDetail
-      setDetail(data)
-      const match = agents.find((a) => a.id === (chosen.current || data.agent))
-      if (match) setAgentId(match.id)
+      const ticket = ++request.current
+      try {
+        const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`, { cache: "no-store" })
+        if (!res.ok) throw new Error()
+        const data = (await res.json()) as ConversationDetail
+        if (data.id !== id || !Array.isArray(data.messages)) throw new Error()
+        if (ticket !== request.current) return
+        setFailed(false)
+        setDetail(data)
+        const match = agents.find(a => a.id === (chosen.current || data.agent))
+        if (match) setAgentId(match.id)
+      } catch {
+        if (ticket !== request.current) return
+        setFailed(true)
+        setDetail(null)
+      }
     },
     [agents],
   )
@@ -451,18 +471,19 @@ function ThreadView({
         setNotice(data.error ?? "Could not change the project.")
         return
       }
+      request.current++
       setDetail(data)
-      await fetchConversations()
+      await fetchConversations().catch(()=>setHistoryError(true))
     },
-    [conversationId, fetchConversations],
+    [conversationId, fetchConversations, setHistoryError],
   )
 
   useEffect(() => {
-    fetchConversations().catch(() => null)
+    void Promise.resolve().then(fetchConversations).catch(() => setHistoryError(true))
   }, [fetchConversations])
 
   useEffect(() => {
-    fetchDetail(conversationId).catch(() => null)
+    void Promise.resolve().then(()=>fetchDetail(conversationId))
   }, [conversationId, fetchDetail])
 
   useEffect(() => {
@@ -475,17 +496,10 @@ function ThreadView({
 
   const initialMessages = useMemo(() => toInitialMessages(detail), [detail])
 
-  return (
-    <div data-tinkering={tinker || undefined} className="flex min-h-0 flex-1">
-      <aside className={tinker ? "hidden" : "hidden w-56 shrink-0 flex-col p-3 lg:flex"} style={{ borderRight: "1px solid var(--line)" }}>
-        <button
-          type="button"
-          onClick={() => router.push("/assistant")}
-          className="mb-3 flex items-center gap-2 rounded-[10px] px-3 py-2 text-[13px] hover:bg-white/5"
-          style={{ border: "1px solid var(--line)", color: "var(--ink-2)" }}
-        >
-          <Plus size={14} /> New chat
-        </button>
+  const library = (
+    <>
+        {historyError && <p role="alert">History unavailable. <button onClick={()=>fetchConversations().catch(()=>setHistoryError(true))}>Retry</button></p>}
+        <input type="search" aria-label="Find a conversation" placeholder="Search conversations" value={query} onChange={e=>search(e.target.value)}/>
         <select
           aria-label="Filter chats by project"
           value={filter}
@@ -512,7 +526,8 @@ function ThreadView({
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => router.push(`/assistant?id=${encodeURIComponent(c.id)}`)}
+                    aria-current={c.id === conversationId ? "page" : undefined}
+                    onClick={() => { history.current?.close(); router.push(`/assistant?id=${encodeURIComponent(c.id)}`) }}
                     className="w-full rounded-[10px] px-3 py-2 text-left hover:bg-white/5"
                     style={{ background: c.id === conversationId ? "var(--surface-2)" : "transparent" }}
                   >
@@ -529,16 +544,39 @@ function ThreadView({
           ))}
           {conversations.length > 0 && groups.length === 0 && (
             <p className="px-3 text-[12px]" style={dim}>
-              No chats in this project yet.
+              No matching conversations.
             </p>
           )}
         </div>
+    </>
+  )
+  return (
+    <div data-tinkering={tinker || undefined} className="flex min-h-0 flex-1">
+      <HistorySlot>
+        <div className={styles.historyHeading}>Conversations<button aria-label="Search history" onClick={()=>history.current?.showModal()}><History size={15}/></button></div>
+        <div className={styles.historyList}>{library}</div>
+      </HistorySlot>
+      <aside hidden={tinker} className={styles.library}>
+        <h2>Conversations</h2>
+        {library}
       </aside>
-
+      <dialog ref={history} className={styles.library} aria-label="Conversations"
+        onKeyDown={event => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.currentTarget.close()
+          }
+        }}>
+        <div className="flex items-center justify-between"><h2>Conversations</h2>
+          <button aria-label="Close history" onClick={()=>history.current?.close()}><X size={18}/></button></div>
+        {library}
+      </dialog>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div data-thread-header className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 py-3">
-          <h1 className="truncate text-[14px] font-medium" title={detail?.title} style={ink}>
-            {detail?.title ?? "New chat"}
+        <div data-thread-header className={styles.bar}>
+          <button aria-label="Conversation history" className={tinker ? "" : "lg:hidden"} onClick={()=>history.current?.showModal()}><ChromeIcon name="history"/></button>
+          <h1 className="min-w-0 flex-1 truncate" title={detail?.title} style={ink}>
+            {detail?.projectName && <span className={styles.crumb}>{detail.projectName}　/　</span>}
+            {detail?.title ?? (failed ? "Conversation unavailable" : "Opening…")}
           </h1>
           {tinkerEnabled ? <TinkerToggle open={tinker} change={setTinker} /> : <span/>}
           <div className="flex items-center justify-end gap-1">
@@ -559,10 +597,11 @@ function ThreadView({
             {notice}
           </p>
         )}
-        <ChatThread tinkering={tinker} sketchDraft={seed?.text} onTinker={()=>setTinker(true)}
+        {!detail ? <div className="m-auto p-5" role="status">{failed ? <>Couldn’t load this chat. Check your workspace. <button className="underline" onClick={()=>fetchDetail(conversationId)}>Retry</button></> : "Loading conversation…"}</div> :
+        <ChatThread goal={goal} tinkering={tinker} sketchDraft={seed?.text} onTinker={()=>setTinker(true)}
           autoTinker={tinkerEnabled && agent.id === defaultAgent(agents).id}
           onSketchConsumed={() => setSeed(undefined)}
-          key={`${conversationId}-${agent.id}`}
+          key={conversationId}
           conversationId={conversationId}
           agent={agent}
           agents={agents}
@@ -576,66 +615,14 @@ function ThreadView({
           integrations={integrations}
           catalog={catalog}
           onRefresh={async () => {
-            await fetchConversations()
-            await fetchDetail(conversationId)
+            await Promise.all([fetchConversations().catch(()=>setHistoryError(true)), fetchDetail(conversationId)])
           }}
           projects={projects}
           projectId={currentProjectId}
-          onProjectChange={(id) => changeProject(id).catch(() => null)}
+          onProjectChange={(id) => changeProject(id).catch(() => setNotice("Couldn’t update this project. Refresh to check."))}
           projectEditable={projectEditable && Boolean(detail)}
-        />
+        />}
       </section>
-
-      <aside className={tinker ? "hidden" : "hidden w-[280px] shrink-0 flex-col p-5 2xl:flex"} style={{ borderLeft: "1px solid var(--line)" }}>
-        <p className="text-[12px] font-medium uppercase tracking-wide" style={dim}>
-          Team
-        </p>
-        <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
-          {roster.map((a, index) => (
-            <button
-              key={a.id}
-              type="button"
-              onClick={() => {
-                const match = agents.find((x) => x.id === a.id)
-                if (match) setAgent(match)
-              }}
-              className="w-full rounded-[10px] p-3 text-left transition-colors hover:bg-[var(--dock-selection)]"
-              style={{ border: "1px solid var(--dock-line)" }}
-            >
-              <div className="flex items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] border font-mono text-[10px] font-medium"
-                  style={{
-                    backgroundColor: "var(--dock-canvas)",
-                    borderColor: "var(--dock-line-2)",
-                    color: "var(--dock-ink)",
-                  }}
-                >
-                  {agentMonogram(a.name, index === 0)}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] font-medium" style={{ color: "var(--dock-ink)" }}>
-                    {a.name}
-                  </p>
-                  <p className="truncate text-[12px]" style={dim}>
-                    {a.role}
-                  </p>
-                </div>
-              </div>
-              {a.tags && a.tags.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {a.tags.slice(0, 3).map((t) => (
-                    <span key={t} className="rounded-full px-2 py-0.5 text-[11px]" style={{ background: "var(--surface-2)", color: "var(--ink-2)" }}>
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </button>
-          ))}
-        </div>
-      </aside>
     </div>
   )
 }
@@ -646,22 +633,18 @@ function AssistantInner() {
   const id = explore === null ? searchParams.get("id") : null
   const [firstMessage, setFirstMessage] = useState<FirstMessage | null>(null)
   const prefill = searchParams.get("prefill")
-  const { agents, roster, workspaceId } = useAgents()
+  const { agents, goal, workspaceId } = useAgents()
   const integrations = useIntegrations()
   const catalog = useModelCatalog()
   const projects = useProjects()
   return (
-    <div className="p-2">
-      <div
-        className={`flex flex-col overflow-hidden rounded-[18px] ${id ? "h-[calc(100dvh-6.75rem-env(safe-area-inset-bottom))] md:h-[calc(100dvh-4rem)]" : "min-h-[calc(100vh-1rem)]"}`}
-        style={{ background: "var(--surface-1)", border: "1px solid var(--line)" }}
-      >
+    <div data-ws-chief className={styles.desk}>
+      <div className="flex min-h-0 flex-1 flex-col">
         {searchParams.has("missingBuild") && <p role="status" className="p-4 text-sm" style={dim}>The original canvas is unavailable. You can still preview this update in your <a className="underline" href="/inbox">Inbox</a>.</p>}
         {id ? (
-          <ThreadView
+          <ThreadView goal={goal}
             key={id}
             agents={agents}
-            roster={roster}
             integrations={integrations}
             catalog={catalog}
             conversationId={id}
@@ -677,6 +660,7 @@ function AssistantInner() {
             catalog={catalog}
             prefill={prefill}
             explore={explore}
+            goal={goal}
             workspaceId={workspaceId}
             onFirstMessage={setFirstMessage}
             projects={projects}

@@ -770,7 +770,7 @@ export function SwarmPanel({
     }
   }, [activeProjectId])
 
-  // Initial mount: ensure default specialists once, load /api/swarm, and stage launch brief if 0 briefs exist.
+  // Ordinary navigation should never stage a proposal. Onboarding opts in below.
   useEffect(() => {
     let cancelled = false
 
@@ -779,13 +779,7 @@ export function SwarmPanel({
         if (!agentsSeededPromiseRef.current) {
           agentsSeededPromiseRef.current = fetch("/api/agents", { cache: "no-store" }).catch(() => null)
         }
-        const initial = await fetchSwarm()
-        if (cancelled) return
-
-        const loadedBriefs = initial?.briefs ?? []
-        if (initial && loadedBriefs.length === 0) {
-          await tryAutoProposeLaunch()
-        }
+        await fetchSwarm()
         if (!cancelled) {
           setInitialLoading(false)
         }
@@ -796,7 +790,7 @@ export function SwarmPanel({
       cancelled = true
       window.clearTimeout(bootTimer)
     }
-  }, [fetchSwarm, tryAutoProposeLaunch])
+  }, [fetchSwarm])
 
   // Refresh when parent stages a brief from the Venture Playbook.
   useEffect(() => {
@@ -825,7 +819,7 @@ export function SwarmPanel({
     ? Math.max(0, allNonCancelledBriefs.length - ventureScopedBriefs.length)
     : 0
 
-  // Secondary check if `autoProposeLaunch` turns true after workspace arrival resolves while venture briefs are empty.
+  // Stage a proposal only if `autoProposeLaunch` turns true after workspace arrival resolves while venture briefs are empty.
   useEffect(() => {
     if (!autoProposeLaunch || initialLoading || ventureScopedBriefs.length > 0 || proposeAttemptedRef.current) {
       return

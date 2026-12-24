@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useEffect, useRef, useState } from "react"
+import { memo, useMemo, useCallback, useEffect, useRef, useState } from "react"
 import { useChat, type UIMessage } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { Copy, Check, RotateCcw, ChevronRight } from "lucide-react"
@@ -12,6 +12,8 @@ import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
 import { BriefCard, LedgerPanel } from "./BriefCard"
+import { Prose } from "./Prose"
+import { Station, useStation, type Sheet } from "./Station"
 import { ApprovalCards } from "./ApprovalCard"
 import { stripBriefBlocks } from "@/lib/briefs"
 import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
@@ -32,6 +34,7 @@ function RunTrace({ conversationId, runId }: { conversationId: string; runId: st
   const [open, setOpen] = useState(false)
   const [data, setData] = useState<RunPayload | null>(null)
   const [loading, setLoading] = useState(false)
+  const [attempt, retry] = useState(0)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
@@ -59,7 +62,7 @@ function RunTrace({ conversationId, runId }: { conversationId: string; runId: st
     return () => {
       cancelled = true
     }
-  }, [open, data, conversationId, runId])
+  }, [open, data, conversationId, runId, attempt])
 
   return (
     <div className="flex flex-col gap-2">
@@ -80,7 +83,7 @@ function RunTrace({ conversationId, runId }: { conversationId: string; runId: st
       {open && failed && (
         <p className="text-[12px]" style={{ color: "#f59e0b" }}>
           Trace unavailable: the run could not be loaded.{" "}
-          <button type="button" className="underline" onClick={() => setData(null)}>
+          <button type="button" className="underline" onClick={() => retry(n=>n+1)}>
             Retry
           </button>
         </p>
@@ -98,11 +101,7 @@ const AnswerBody = memo(function AnswerBody({ visible, onRefine }: {
   const { cleanedMarkdown: prose, previews } = extractHtmlPreviewsFromMarkdown(visible)
   return (
     <>
-      {prose && (
-        <p className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]" style={{ color: "var(--ink)" }}>
-          {prose}
-        </p>
-      )}
+      {prose && <Prose text={prose}/>}
       {previews.map((preview) => (
         <InlineHtmlPreview
           key={preview.id}
@@ -118,6 +117,7 @@ const AnswerBody = memo(function AnswerBody({ visible, onRefine }: {
 })
 
 function AnswerMessage({
+  edit,
   onRefine,
   text,
   agent,
@@ -131,6 +131,7 @@ function AnswerMessage({
   onSettled,
   onMakeTask,
 }: {
+  edit?:()=>void
   onRefine?: (draft: string) => void
   text: string
   agent: AgentDef
@@ -144,55 +145,46 @@ function AnswerMessage({
   onSettled?: () => void
   onMakeTask?: (text: string) => void
 }) {
-  const [copied, setCopied] = useState(false)
+  const [copyLabel, setCopyLabel] = useState("Copy")
   const visible = stripBriefBlocks(text)
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-[12px] font-medium" style={{ color: "var(--dock-ink-2)" }}>
-          {agent.name}
-          {kind === "result" && <span style={{ color: "var(--dock-ink-3)" }}> · result</span>}
-        </p>
-        {toolsUsed &&
-          toolsUsed.map((toolName) => (
-            <span
-              key={toolName}
-              className="rounded border px-1.5 py-0.5 font-mono text-[10px]"
-              style={{
-                borderColor: "var(--dock-line)",
-                backgroundColor: "var(--dock-surface)",
-                color: "var(--dock-ink-3)",
-              }}
-            >
-              {toolName === "recall_knowledge"
-                ? "recalled knowledge"
-                : toolName === "inspect_workspace"
-                  ? "inspected workspace"
-                  : toolName === "stage_swarm_brief"
-                    ? "team proposal"
-                    : toolName === "render_html_preview"
-                      ? "rendered html preview"
-                      : toolName}
-            </span>
-          ))}
+        <p data-speaker>{agent.name}</p>
+        {kind === "result" && <span className="text-xs">Result</span>}
+        {!!toolsUsed?.length && <details className="text-xs text-[var(--ink-3)]">
+          <summary className="cursor-pointer">{toolsUsed.length} {toolsUsed.length===1?"tool":"tools"}</summary>
+          {toolsUsed.map((name,i)=><p key={i} className="py-1">{name.replaceAll("_"," ")}</p>)}
+        </details>}
       </div>
       <AnswerBody visible={visible} onRefine={onRefine} />
       {briefIds?.map((id) => (
         <BriefCard key={id} briefId={id} onSettled={onSettled} />
       ))}
-      <div className="flex items-center gap-1 pt-1">
+      <div className="flex flex-wrap items-center gap-1 pt-1">
         <button
           type="button"
-          onClick={() => {
-            navigator.clipboard?.writeText(text).catch(() => null)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1500)
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(visible)
+              setCopyLabel("Copied")
+            } catch { setCopyLabel("Copy failed") }
+            setTimeout(() => setCopyLabel("Copy"), 2000)
           }}
           className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] hover:bg-white/5"
           style={{ color: "var(--ink-3)" }}
         >
-          {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
+          {copyLabel==="Copied" ? <Check size={12} /> : <Copy size={12} />} {copyLabel}
         </button>
+        {edit && <button className="px-2 text-xs font-medium text-[var(--dock-ready)]" onClick={edit}>Edit draft</button>}
+        {!edit && visible && <button className="px-2 text-xs text-[var(--ink-3)]" title="Download as Markdown" onClick={()=>{
+          const url = URL.createObjectURL(new Blob([visible], {type:"text/markdown"}))
+          const link = document.createElement("a")
+          link.download = "dock-response.md"
+          link.href = url
+          link.click()
+          setTimeout(()=>URL.revokeObjectURL(url), 1000)
+        }}>Save .md</button>}
         {onMakeTask && visible && (
           <button
             type="button"
@@ -200,7 +192,7 @@ function AnswerMessage({
             className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] hover:bg-white/5"
             style={{ color: "var(--ink-3)" }}
           >
-            Make this a task
+            Propose task
           </button>
         )}
         {isLast && onRegenerate && (
@@ -222,6 +214,7 @@ function AnswerMessage({
 const sentInitialPrompts = new Set<string>()
 
 export function ChatThread({
+  goal,
   tinkering = false, sketchDraft, onTinker, autoTinker, onSketchConsumed,
   conversationId,
   agent,
@@ -238,6 +231,7 @@ export function ChatThread({
   onProjectChange,
   projectEditable,
 }: {
+  goal?:string
   tinkering?: boolean
   sketchDraft?: string
   autoTinker?: boolean
@@ -271,32 +265,31 @@ export function ChatThread({
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [attachError, setAttachError] = useState<string | null>(null)
   // Effective model: null = Auto (no `model` field is sent).
-  const [model, setModelState] = useState<ModelRef>(null)
+  const [choice, setModelState] = useState<ModelRef>()
+  const model = choice === undefined ? readStoredModel(catalog.defaultModel) : choice
   // Background mode: the message is queued as a cloud run instead of streamed here. Off by default.
+  const [queueing, setQueueing] = useState(false)
   const [background, setBackground] = useState(false)
   const [runTarget, setRunTarget] = useState<"cloud" | "home">("cloud")
   const [queuedNote, setQueuedNote] = useState<string | null>(null)
-  const { messages, sendMessage, status, setMessages, regenerate, stop } = useChat({
+  const follow = useRef(true)
+  const [away, setAway] = useState(false)
+  const draft = useRef<{text:string; files:Attachment[]}>({text:"", files:[]})
+  const { messages, sendMessage, status, error, clearError, setMessages, regenerate, stop } = useChat({
     id: `chat-${conversationId}-${agent.id}`,
     messages: initialMessages,
     transport: new DefaultChatTransport({
       api: "/api/chat/stream",
       body: { conversationId, agent: agent.id },
     }),
-    onFinish: async () => {
-      await onRefresh()
+    onFinish: async ({isError}) => {
+      if (!isError) await onRefresh()
     },
   })
 
   useEffect(() => {
     setMessages(initialMessages)
   }, [initialMessages, setMessages])
-
-  // Restore the model chosen on the home page / earlier in this tab. With no
-  // stored choice, the catalog default (Shipyard when configured) applies.
-  useEffect(() => {
-    setModelState(readStoredModel(catalog.defaultModel))
-  }, [catalog.defaultModel])
 
   function setModel(ref: ModelRef) {
     setModelState(ref)
@@ -312,11 +305,24 @@ export function ChatThread({
     sentInitialPrompts.add(dedupeKey)
     onPendingSent?.()
     const chosen = readStoredModel(catalog.defaultModel)
+    draft.current = {text:pendingMessage, files:[]}
     sendMessage({ text: pendingMessage }, chosen ? { body: { model: chosen } } : undefined).catch(() => null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingMessage, catalog.loaded, conversationId])
 
   const busy = status === "submitted" || status === "streaming"
+
+  useEffect(()=>{
+    if (follow.current) scrollThread()
+  }, [messages, status, scrollThread])
+
+  useEffect(()=>{
+    const content = log.current?.firstElementChild
+    if (!content) return
+    const observer = new ResizeObserver(()=>{if(follow.current)scrollThread()})
+    observer.observe(content)
+    return ()=>observer.disconnect()
+  }, [scrollThread,tinkering])
 
   async function attach(files: FileList) {
     setAttachError(null)
@@ -333,6 +339,7 @@ export function ChatThread({
 
   async function queueBackground(prompt: string, chosen: ModelRef, target: "cloud" | "home") {
     setQueuedNote(null)
+    setQueueing(true)
     try {
       const res = await fetch("/api/runs", {
         method: "POST",
@@ -351,15 +358,27 @@ export function ChatThread({
         target === "home"
           ? "Queued for your laptop. It runs when dock-node is online; nothing runs in the cloud instead."
           : "Queued for the cloud worker. Follow it in Tasks."
+      if (!res.ok) restoreDraft()
       setQueuedNote(res.ok ? ok : (data.error ?? "Could not queue the run"))
     } catch {
+      restoreDraft()
       setQueuedNote("Could not queue the run")
+    } finally {
+      setQueueing(false)
     }
+  }
+
+  function restoreDraft() {
+    const {text,files} = draft.current
+    setInput(current=>[text,current].filter(Boolean).join("\n"))
+    setAttachments(current=>[...files,...current])
+    clearError()
+    composer.current?.querySelector("textarea")?.focus()
   }
 
   function submit(sendToCanvas?: () => void) {
     const text = input.trim()
-    if ((!text && attachments.length === 0) || busy) return
+    if ((!text && attachments.length === 0) || busy || queueing) return
     if (onTinker && (sendToCanvas || (autoTinker && !background && !attachments.length))) {
       const intent = tinkerIntent(text, messages.slice(-20).map(message => ({
         role: message.role,
@@ -382,6 +401,8 @@ export function ChatThread({
     }
     if (sendToCanvas) return sendToCanvas()
     const body = attachments.map((a) => `\n\n--- Attached: ${a.name} ---\n${a.content}`).join("")
+    follow.current = true
+    draft.current = {text, files:attachments}
     setInput("")
     setAttachments([])
     const full = `${text || "Here are the attached files."}${body}`
@@ -400,16 +421,47 @@ export function ChatThread({
         if (busy) return
         const request = `Make this a task for the team:\n\n${text}`
         // makeTask tells the server to send the whole thread so the chief can decide the task from it.
+        draft.current = {text:"", files:[]}
         sendMessage({ text: request }, { body: { makeTask: true, ...(model ? { model } : {}) } }).catch(() => null)
       }
     : undefined
 
+  const desktop = useStation()
+  const side = desktop && !tinkering
+  const [sheet,update] = useState<Sheet|null>(null)
+  const sources = useMemo(()=>{
+    const result=new Map<string,string>()
+    if(side) for (const m of messages) {
+      if(m.role==="assistant" && !(busy && m===messages.at(-1))) {
+        result.set(m.id,extractHtmlPreviewsFromMarkdown(stripBriefBlocks(getText(m))).cleanedMarkdown.trim())
+      }
+    }
+    return result
+  }, [side,messages,busy])
+  const answers = new Map<string,{title:string;open:()=>void}>()
+  const briefs = new Set<string>()
+  for (const m of messages) {
+    if (m.role !== "assistant" || m === messages.at(-1) && busy) continue
+    const meta = m.metadata as {briefIds?:string[];kind?:string}|undefined
+    for(const id of meta?.briefIds??[]) briefs.add(id)
+    if(!side || meta?.kind==="tinker")continue
+    const source=sources.get(m.id)
+    if(source) answers.set(m.id,{title:source.replace(/[*#]/g,"").split("\n")[0],open:()=>{
+      if(sheet && sheet.source===source){update({...sheet,reading:false});return}
+      if(sheet && sheet.source!==sheet.text && !window.confirm("Replace your edited draft?"))return
+      update({source,text:source})
+    }})
+  }
   return (
+    <div data-station-body className="flex min-h-0 flex-1">
     <Tinker requested={requested} catalogReady={catalog.loaded}
       onConsume={() => { setRequested(undefined); onSketchConsumed?.() }}
       model={model} open={tinkering} conversationId={conversationId} agent={agent}
       composer={canvas => (
       <div ref={composer} className={tinkering ? "px-2 pt-2 pb-1" : "mx-auto w-full max-w-[740px] px-3 pb-5 pt-2 md:px-6"}>
+        {error && <p role="alert">Response interrupted. Check the chat before resending.{" "}
+          <button className="underline" onClick={restoreDraft}>{draft.current.text || draft.current.files.length ? "Restore draft" : "Dismiss"}</button></p>}
+        {away && !tinkering && <button className="block mx-auto text-xs pb-2" onClick={()=>{follow.current=true;scrollThread();setAway(false)}}>Latest ↓</button>}
         {!tinkering && attachError && (
           <p className="mb-2 text-[12px]" style={{ color: "#f59e0b" }}>
             {attachError}
@@ -424,8 +476,8 @@ export function ChatThread({
           placeholder={canvas?.selection ? "What should change?" : canvas ? "Describe what you want to build…" : `Message ${agent.name}…`}
           agents={agents}
           agent={agent}
-          onAgentChange={onAgentChange}
-          busy={busy || Boolean(canvas?.busy)}
+          onAgentChange={next=>{if(!busy && !queueing) onAgentChange(next)}}
+          busy={busy || queueing || Boolean(canvas?.busy)}
           integrations={integrations}
           attachments={attachments}
           onAttach={(files) => attach(files).catch(() => null)}
@@ -437,7 +489,7 @@ export function ChatThread({
           projects={projects}
           projectId={projectId}
           onProjectChange={onProjectChange}
-          projectEditable={projectEditable}
+          projectEditable={projectEditable && !sheet}
           background={background}
           onBackgroundChange={(value) => {
             setBackground(value)
@@ -457,8 +509,12 @@ export function ChatThread({
       </div>
       )}
       jump={jump} input={input} setInput={setInput} busy={busy} messages={messages} refresh={onRefresh} scroll={scrollThread}>
-      <div ref={log} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[680px] flex-col gap-7 px-6 py-8">
+      <div data-conversation ref={log} onScroll={e=>{
+        const el=e.currentTarget
+        follow.current = el.scrollHeight-el.clientHeight-el.scrollTop < 64
+        setAway(!follow.current)
+      }} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-[680px] flex-col gap-6 px-4 py-6 md:px-6">
           {messages.length === 0 && (
             <p className="pt-16 text-center text-[14px]" style={{ color: "var(--ink-3)" }}>
               Start a conversation with {agent.name}.
@@ -469,25 +525,15 @@ export function ChatThread({
               return (
                 <div key={message.id} className="flex justify-end">
                   <div
-                    className="max-w-[80%] rounded-[18px] px-4 py-2.5 text-[15px] leading-relaxed"
+                    className="max-w-[90%] [overflow-wrap:anywhere] rounded-[18px] px-4 py-2.5 text-[15px] leading-relaxed"
                     style={{ background: "var(--surface-2)", color: "var(--ink)" }}
                   >
                     <p className="whitespace-pre-wrap">{getText(message)}</p>
                   </div>
-                  {makeTask && !tinkering && (
-                    <button
-                      type="button"
-                      onClick={() => makeTask(getText(message))}
-                      className="ml-2 self-end rounded-full px-2.5 py-1 text-[12px] hover:bg-white/5"
-                      style={{ color: "var(--ink-3)" }}
-                    >
-                      Make this a task
-                    </button>
-                  )}
                 </div>
               )
             }
-            const meta = message.metadata as {experiment?:string;kind?:string} | undefined
+            const meta = message.metadata as {experiment?:string;kind?:string;agent?:string} | undefined
             if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
               <p className="whitespace-pre-wrap">{getText(message).replace("Crew access is read-only and can be changed in the card options.", "Manage crew access in artifact options.")}</p>
               {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Open artifact ↗</button>}
@@ -495,38 +541,48 @@ export function ChatThread({
             return (
               <AnswerMessage
                 key={message.id}
+                edit={answers.get(message.id)?.open}
                 text={getText(message)}
-                agent={agent}
+                agent={agents.find(a=>a.id===meta?.agent) ?? agent}
                 isLast={index === lastAssistantIndex && !busy}
-                onRegenerate={() => regenerate(model ? { body: { model } } : undefined).catch(() => null)}
+                onRegenerate={() => {draft.current={text:"",files:[]};regenerate(model ? { body: { model } } : undefined).catch(() => null)}}
                 conversationId={conversationId}
                 runId={(message.metadata as { runId?: string } | undefined)?.runId}
-                briefIds={(message.metadata as { briefIds?: string[] } | undefined)?.briefIds}
+                briefIds={side ? undefined : (message.metadata as { briefIds?: string[] } | undefined)?.briefIds}
                 toolsUsed={(message.metadata as { toolsUsed?: string[] } | undefined)?.toolsUsed}
                 kind={(message.metadata as { kind?: string } | undefined)?.kind}
                 onSettled={() => {
                   onRefresh().catch(() => null)
                 }}
-                onMakeTask={tinkering ? undefined : makeTask}
+                onMakeTask={tinkering || busy || queueing ? undefined : makeTask}
                 onRefine={busy || tinkering ? undefined : refine}
               />
             )
           })}
-          {conversationId && <ApprovalCards conversationId={conversationId} refreshKey={messages.length} />}
+          {!side && conversationId && <ApprovalCards conversationId={conversationId} refreshKey={messages.length} />}
           {busy && (
-            <p className="text-[13px]" style={{ color: "var(--ink-3)" }}>
-              {agent.name} is working…
+            <p role="status" className="text-sm text-[var(--dock-ready)]">
+              {status==="submitted" ? `Waiting for ${agent.name}…` : "Receiving response…"}
             </p>
           )}
         </div>
       </div>
 
-      {projectId && (
+      {!side && projectId && (
         <div className="shrink-0 pb-1">
           <LedgerPanel projectId={projectId} refreshKey={messages.length} />
         </div>
       )}
 
     </Tinker>
+    {side && <Station goal={goal} project={projects?.find(p=>p.id===projectId)}
+      sheet={sheet} update={update} busy={busy||queueing}
+      answers={[...answers.values()].reverse()} propose={makeTask}
+      activity={<>
+        <ApprovalCards conversationId={conversationId} refreshKey={messages.length}/>
+        {[...briefs].reverse().map(id=><BriefCard key={id} briefId={id} onSettled={onRefresh}/>)}
+        {projectId && <LedgerPanel projectId={projectId} refreshKey={messages.length}/>}
+      </>}/>}
+    </div>
   )
 }
