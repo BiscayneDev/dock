@@ -1,0 +1,64 @@
+name: One Dock native validation
+on:
+  push:
+    branches: ['codex/one-dock-mac-b77ce76']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.repository == 'BiscayneDev/dock' && github.event.before == 'b77ce76f8555ddbc974b7d10a599aa96ebf2ac27'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: b77ce76f8555ddbc974b7d10a599aa96ebf2ac27
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify exact reviewed product and prepare offline resources
+        id: prepare
+        run: |
+          set -eu
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD^{tree})" = ef9c51e605957fba9249620f0d53661ca870b908
+          node --version
+          xcrun swiftc --version
+          npm ci --ignore-scripts --no-audit --no-fund
+          resources=build/Dock.app/Contents/Resources
+          mkdir -p "$resources"
+          cp desktop/index.html desktop/*.js desktop/*.css desktop/*.woff desktop/sail.svg public/desktop/*.png "$resources/"
+          node desktop/bundle.mjs "$resources/core.js"
+      - name: Native menus, isolated WebKit views, draft restoration and simulated session
+        run: |
+          python3 -B desktop/test/offline.py
+          sips -g pixelWidth -g pixelHeight build/native-smoke-*/*.png
+      - name: Compile unmodified Mac sources with locked SwiftTerm dependency
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
+        id: compile
+        working-directory: desktop
+        run: |
+          swift build --disable-automatic-resolution -c release -j 3
+          lipo .build/release/DockDesktop -verify_arch arm64
+      - name: Exercise SwiftTerm PTY using only the system echo command
+        if: "!cancelled() && steps.compile.outcome == 'success'"
+        working-directory: desktop
+        run: |
+          set -eu
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("test/main.swift").read_text()
+          start = source.index("        guard let path = tool.binary")
+          end = source.index("        let view =", start)
+          source = source[:start] + '        let path = "/bin/echo"\n' + source[end:]
+          source = source.replace('args:["--version"]','args:[tool.rawValue]')
+          assert "tool.binary" not in source and "/bin/echo" in source
+          Path(".build/main.swift").write_text(source)
+          PY
+          xcrun swiftc -target arm64-apple-macosx14.0 -I .build/release/Modules Power.swift .build/main.swift .build/release/SwiftTerm.build/*.o -o .build/fixture-pty
+          .build/fixture-pty
+      - name: Check shared chrome, local routing and project recovery
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
+        run: npm run desktop:test
