@@ -1,5 +1,5 @@
 .stage {
-  --accent: #ffd19e;
+  --accent: var(--scene-gold);
   color: #fcf9f3;
   background: #07141e;
   isolation: isolate;
@@ -20,21 +20,20 @@
 }
 .scenery {
   z-index: -1;
-  background: center 62% / cover url("/desktop/passage.png");
+  background: var(--scene-sail);
 }
 .scenery::before {
   content: "";
-  background: center 62% / cover url("/desktop/beacon.png");
   opacity: 0;
   transition: opacity .8s;
 }
-.stage[data-night="true"] .scenery::before { opacity: 1; }
+.stage[data-night="true"] .scenery::before { background: var(--scene-light); opacity: 1; }
 .scenery::after {
   content: "";
-  background: linear-gradient(90deg, #020c17ad, transparent 65%), linear-gradient(0deg, #000a15a6, transparent 21%);
+  background: var(--scene-shade);
 }
 .stage[data-guide="true"] .scenery::after {
-  background: linear-gradient(90deg, #050f1afc, #050f1ad6 39%, transparent 80%);
+  background: var(--scene-reading);
 }
 
 .content { align-self: center; max-width: 440px; animation: arrive .5s ease-out; }

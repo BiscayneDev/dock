@@ -162,3 +162,41 @@
       center top;
   }
 }
+
+@media (min-width:890px) {
+  .panel {
+    --inset:clamp(22px,3vw,32px);
+    background:var(--scene-sea);
+    border-color:#30404b;
+    border-radius:10px;
+    padding:0 var(--inset) 24px;
+    overflow:hidden;
+  }
+  .panel header {
+    background:linear-gradient(90deg,#071622 0%,#091925ec 37%,transparent 80%), 77% 66% / cover var(--art-passage);
+    margin:0 calc(-1 * var(--inset)) 20px;
+    padding:26px var(--inset);
+    min-height:146px;
+  }
+  .panel header button {background:var(--scene-sea);color:var(--scene-paper)}
+  .panel header small {color:var(--scene-gold)}
+  .panel header h2 {margin:8px 0 0}
+  .panel header + p {max-width:65ch;text-shadow:none;color:#d7e0e4}
+  .panel input {background:#06131d;border-color:#71828b;border-radius:6px}
+  .panel input::placeholder {color:var(--scene-steel)}
+  .panel .grid {grid-template-columns:1fr;gap:0;padding:0;border-block:1px solid #364954}
+  .grid button {border:none;border-radius:0;background:transparent;padding:11px 12px;min-height:48px}
+  .grid button + button {border-top:1px solid #344751}
+  .grid button>span {display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex:1;min-width:0}
+  .grid button span span {color:var(--scene-steel);margin:0;flex:none;font-variant-numeric:tabular-nums}
+  .grid button strong {font-size:15px}
+  .grid button[aria-pressed=true] {background:#203843;color:var(--scene-gold)}
+  .panel button:focus-visible,.panel input:focus-visible {outline:2px solid var(--scene-gold);outline-offset:-2px}
+  .panel button.primary:focus-visible {outline-color:#173a44;outline-offset:-4px}
+  .panel footer {margin-top:18px;font-size:13px}
+}
+
+/* The review strip is narrower than the full-window entry scene. */
+@media (min-width:890px) and (max-resolution:1dppx) {
+  .panel {--art-passage:url("/paintings/passage-960.webp")}
+}

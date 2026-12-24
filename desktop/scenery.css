@@ -1,0 +1,17 @@
+/* The app and offline bundle supply the same two paintings at different URLs.
+   Keep the sail (72%, 68%) and lantern (76%, 31%) inside the crop. */
+:root {
+  --scene-sea: #091925;
+  --scene-paper: #f9f6ed;
+  --scene-ink: #132f38;
+  --scene-gold: #ffda9f;
+  --scene-steel: #c0d0d8;
+  --scene-focus: 72% 62%;
+  --scene-sail: var(--scene-focus) / cover no-repeat var(--art-passage);
+  --scene-portrait: 82% 68% / cover no-repeat var(--art-passage);
+  --scene-light: 78% 44% / cover no-repeat var(--art-beacon);
+  --scene-shade: linear-gradient(90deg,#071523ed 0%,#0a1b29a8 33%,transparent 65%),
+    linear-gradient(0deg,#06131fc9,transparent 22%);
+  --scene-reading: linear-gradient(90deg,#071622 0%,#081826f5 31%,#091925db 48%,transparent 73%),
+    linear-gradient(0deg,#06131fa3,transparent 26%);
+}

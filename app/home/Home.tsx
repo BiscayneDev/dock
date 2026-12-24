@@ -18,6 +18,18 @@ function trackerDocument(typography:string){
     h1 {font:var(--type-title);letter-spacing:-.035em}
     .eyebrow {font:var(--type-caption);letter-spacing:.075em}
     .pill,.trend small,.entry time {font-size:var(--type-label)}
+    /* Only this trusted Home copy receives the quiet document header. */
+    /* Allow for up to 248px of rail inside an 890px workstation. */
+    @media (min-width: 642px) {
+      body.home {background:#f6f5ef;color:#173638}
+      .home header {background:#f6f5ef;border-color:#cdd5cf}
+      .home header svg,.home #start span {display:none}
+      .home header .hero {background:none;padding-block:26px}
+      .home header .eyebrow {letter-spacing:.08em;color:#564d39}
+      .home .panel {border-radius:8px;box-shadow:none;border-color:#dce0d7}
+      .home #start {border-radius:8px;box-shadow:none}
+      .home .row {box-shadow:none;border-radius:6px}
+    }
   </style></head>`)
 }
 const subscribeMounted=()=>()=>{}
