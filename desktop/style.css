@@ -1,3 +1,4 @@
+:root {--art-passage:url(passage.png);--art-beacon:url(beacon.png)}
 * {
   box-sizing: border-box;
 }
@@ -17,7 +18,7 @@ body {
   overflow: hidden;
   --dim: #b0bcc6;
   --line: #ffffff1c;
-  --gold: #ffd19e;
+  --gold: var(--scene-gold);
 }
 .sky,
 .shade,
@@ -27,28 +28,18 @@ body {
   pointer-events: none;
 }
 .sky {
-  background: center 62% / cover url(passage.png);
+  background: var(--scene-sail);
   transition: opacity 0.85s;
-  animation: breathe 36s ease-in-out infinite alternate;
 }
 .night {
-  background-image: url(beacon.png);
+  background: var(--scene-light);
   opacity: 0;
 }
 .moon .night {
   opacity: 1;
 }
-.shade {
-  background:
-    linear-gradient(90deg, #020c17a3, transparent 65%),
-    linear-gradient(0deg, #000a15a6, transparent 21%);
-  transition: background 0.5s;
-}
-.setup .shade {
-  background:
-    linear-gradient(90deg, #050f1afc, #050f1ad6 39%, transparent 77%),
-    linear-gradient(0deg, #000a1599, transparent 24%);
-}
+.shade {background:var(--scene-shade)}
+.setup .shade {background:var(--scene-reading)}
 #drag {
   height: 34px;
   pointer-events: auto;
@@ -227,11 +218,6 @@ footer {
   from {
     opacity: 0;
     transform: translateY(12px);
-  }
-}
-@keyframes breathe {
-  to {
-    transform: scale(1.045);
   }
 }
 @keyframes spin {

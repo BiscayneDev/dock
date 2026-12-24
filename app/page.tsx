@@ -54,7 +54,11 @@ export default async function Home() {
           </div>
           <p className={s.micro}>Open source · Web workspace · <a href={github + "/tree/main/desktop"}>Build for Mac ↗</a></p>
         </div>
-        <Image src="/harbor.webp" width={1536} height={1024} alt="A schooner moored beside a lighthouse at sunset" unoptimized priority/>
+        <picture>
+          <source media="(min-width: 890px)" sizes="min(47vw, 692px)"
+            srcSet="/paintings/passage-960.webp 960w, /paintings/passage-1280.webp 1280w, /paintings/passage-1586.webp 1586w" />
+          <Image src="/harbor.webp" width={1536} height={1024} alt="" unoptimized loading="eager"/>
+        </picture>
       </section>
       <SwarmShowcase/>
       <section className={s.dark} id="knowledge">

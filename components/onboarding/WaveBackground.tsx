@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 
-// Wave loop behind sign-in, settings pairing, and the desktop onboarding brief pane. Decorative only.
+// Compact legacy pairing surface only. Desktop codes and brief text stay on solid paper.
 // - Reduced motion: the poster image is shown and the video is never mounted (no autoplay, no download).
 // - Hidden tab: the video pauses and resumes when the tab is visible again.
 // - A dark scrim sits on top: `center` is darkest in the middle (centred forms); `pane` is darkest along
@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react"
 export const WAVE_VIDEO = "/onboarding-wave.mp4"
 export const WAVE_POSTER = "/onboarding-wave-poster.jpg"
 
-type Motion = "unknown" | "full" | "reduced"
+type Motion = "still" | "unknown" | "full" | "reduced"
 export type WaveScrim = "center" | "pane"
 
 const CENTER_SCRIM =
@@ -37,10 +37,12 @@ export function WaveBackground({
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
-    const apply = () => setMotion(mq.matches ? "reduced" : "full")
+    const wide = window.matchMedia("(min-width: 890px)")
+    const apply = () => setMotion(wide.matches ? "still" : mq.matches ? "reduced" : "full")
     apply()
     mq.addEventListener("change", apply)
-    return () => mq.removeEventListener("change", apply)
+    wide.addEventListener("change", apply)
+    return () => { mq.removeEventListener("change", apply); wide.removeEventListener("change", apply) }
   }, [])
 
   useEffect(() => {
@@ -55,6 +57,7 @@ export function WaveBackground({
     return () => document.removeEventListener("visibilitychange", onVisibility)
   }, [motion])
 
+  if (motion === "unknown" || motion === "still") return null
   return (
     <div
       aria-hidden

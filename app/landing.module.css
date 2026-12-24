@@ -105,3 +105,14 @@ footer.bar { flex-wrap: wrap; }
   .hero .button { padding: 0 12px; }
   .chrome { font-size: var(--type-label); }
 }
+
+@media (min-width:890px) {
+  .wrap {--paper:var(--scene-paper);--ink:var(--scene-ink);--orange:#995520}
+  .brand svg {display:none}
+  .bar .brand::before {content:"";width:32px;height:32px;background:currentColor;mask:url("/dock-sail.svg") center/contain no-repeat}
+  .hero {grid-template-columns:minmax(360px,42%) minmax(0,1fr);gap:4%;padding-block:clamp(48px,5vw,82px)}
+  .hero picture {align-self:stretch;position:relative;background:var(--scene-sea)}
+  .hero img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:var(--scene-focus);mix-blend-mode:normal}
+  .hero em {color:#815124}
+  .wrap .button:hover {color:white;background:#214851}
+}

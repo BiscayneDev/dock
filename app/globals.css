@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../desktop/typography.css";
+@import "../desktop/scenery.css";
 @import "../desktop/workstation.css" (min-width: 1100px);
 
 @theme inline {
@@ -11,6 +12,8 @@
 
 /* ── Premium surface tokens ────────────────── */
 :root {
+  --art-passage: url("/desktop/passage.png");
+  --art-beacon: url("/desktop/beacon.png");
   --surface-0: #050507;
   --surface-1: #0d0d12;
   --surface-2: #121218;
@@ -705,4 +708,54 @@ dialog.dock-connect {
   .dock-action { font: var(--type-control); }
   :is([role="dialog"], dialog) :where(p, label) { line-height: 1.5; }
   :is([role="status"], [role="alert"]) { overflow-wrap: anywhere; }
+}
+
+/* Size the full-bleed scene for both axes of background-size: cover. */
+@media (min-width:890px) {
+  :root {
+    --art-passage:url("/paintings/passage-1586.webp");
+    --art-beacon:url("/paintings/beacon-1586.webp");
+  }
+}
+@media (min-width:890px) and (max-width:1280px) and (max-height:800px) and (max-resolution:1dppx) {
+  :root {
+    --art-passage:url("/paintings/passage-1280.webp");
+    --art-beacon:url("/paintings/beacon-1280.webp");
+  }
+}
+
+@media (min-width:890px) and (max-width:960px) and (max-height:600px) and (max-resolution:1dppx) {
+  :root {--art-beacon:url("/paintings/beacon-960.webp")}
+}
+
+/* Keep the reading column over the dark half of the painting. */
+@media (min-width:890px) {
+  .dock-entry {
+    --dock-canvas:var(--scene-sea);
+    --dock-ink:var(--scene-paper);
+    --dock-ink-2:#d0dce0;
+    --dock-panel:#102433;
+    --dock-control-line:#81909a;
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    justify-items:start;
+    padding-inline:clamp(64px,9vw,164px);
+    background:var(--scene-reading),var(--scene-sail);
+    background-color:var(--scene-sea);
+  }
+  .dock-entry-inner {width:min(38vw,440px)}
+  .dock-entry-wave {display:none}
+  .dock-entry-header {margin-bottom:clamp(36px,6vh,68px)}
+  .dock-entry .dock-wordmark {font-size:24px;letter-spacing:-.045em;gap:10px}
+  .dock-entry .dock-wordmark>span:first-child {width:30px;height:30px;border:none;background:url("/dock-sail.svg") center/contain no-repeat}
+  .dock-entry :is(.text-zinc-500,.text-zinc-400) {color:var(--scene-steel)}
+  .dock-entry .dock-entry-copy {font-size:16px;line-height:1.55}
+  .dock-entry .dock-entry-form {margin-top:30px}
+  .dock-entry .dock-entry-input {border:1px solid #8496a1;background:#091924eb;min-height:48px;font-size:16px}
+  .dock-entry .dock-entry-input::placeholder {color:#b7c5cb}
+  .dock-entry .dock-action {padding:12px 22px;background:var(--scene-paper);color:var(--scene-ink);min-height:44px}
+  .dock-entry .dock-action:enabled:hover {background:var(--scene-gold)}
+  .dock-entry :focus-visible {outline:2px solid var(--scene-gold);outline-offset:4px}
+  .ob-root .ob-desktop {background:linear-gradient(#09192573,#091925aa),var(--scene-portrait)}
+  .ob-root .ob-desktop .ob-brief {background:var(--scene-sea)}
 }

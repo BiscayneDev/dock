@@ -109,7 +109,7 @@ export function Studio({
   return (
     <>
       {!reviewId && (
-        <div className={s.studio}>
+        <div className={s.studio} data-mode={mode}>
           <div className={s.top}>
             <nav aria-label="Project actions">
               {(
