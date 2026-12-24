@@ -32,8 +32,8 @@ cat > "$contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Dock</string>
   <key>CFBundleExecutable</key><string>DockDesktop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>3</string>
-  <key>CFBundleShortVersionString</key><string>1.1.0</string>
+  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleShortVersionString</key><string>1.2.0</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -45,8 +45,11 @@ cat > "$contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 plutil -lint "$contents/Info.plist"
-xcrun swiftc -O -target arm64-apple-macosx14.0 \
-  main.swift OllamaBridge.swift -o "$contents/MacOS/DockDesktop"
+swift build --disable-automatic-resolution -c release -j 3
+cp .build/release/DockDesktop "$contents/MacOS/"
+cp .build/checkouts/SwiftTerm/LICENSE "$contents/Resources/SwiftTerm-LICENSE"
+cp -R .build/release/SwiftTerm_SwiftTerm.bundle "$contents/Resources/"
+chmod -R u+w "$contents/Resources"
 xattr -cr "$bundle"
 codesign --force --sign - --timestamp=none "$bundle"
 codesign --verify --strict --verbose=2 "$bundle"

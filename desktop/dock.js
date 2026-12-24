@@ -157,7 +157,7 @@ function show(page) {
  <div class="actions">${backBtn(venture() ? "brief" : "guide")}${btn("sample", "Explore an example" + icon("arrow-right", 15))}</div>`
   if (page === "cloud")
     html = `<div class="kicker">Dock workspace</div><h1>Choose a <em>project.</em></h1><p>Keep a local copy of the project name and goal. Your online workspace stays connected.</p><div class="choices connected">${cloud.map((p, i) => option("link:" + i, "ship", p.name, p.goal || "Open in Dock")).join("")}</div><div class="actions">${backBtn("new")}${btn("online", "Open workspace")}</div>`
-  appEl.innerHTML = `<section class="intro ${page === "welcome" ? "welcome" : ""}"><div class="enter">${html}</div></section><footer><span class="privacy">${icon("lock-keyhole", 14)} Local work stays on this Mac</span><div class="scene"></div></footer>`
+  appEl.innerHTML = `<section class="intro ${page === "welcome" ? "welcome" : ""}"><div class="enter">${html}</div></section><footer>${btn("power",icon("sparkles",16)+" Power your crew","small")}<span class="privacy">${icon("lock-keyhole", 14)} Local work stays on this Mac</span><div class="scene"></div></footer>`
   scene()
 }
 function projectBrief(v, cover) {
@@ -168,7 +168,7 @@ function projectBrief(v, cover) {
  <div class="decision"><label for="goal">What should the crew work on?</label>
  <textarea id="goal" aria-label="Goal" maxlength="280" rows="2" placeholder="What should we ship next, and what could get in the way?">${esc(v.goal)}</textarea>
  <div class="row spread"><div class="row">${btn("suggest:0", "Plan this week", "chip") + btn("suggest:1", "Check risks", "chip")}</div>
- ${busy ? btn("progress", icon("loader") + " View progress", "outline") : nextBtn("run", "Review brief")}</div></div>
+ ${busy ? btn("progress", icon("loader") + " View progress", "outline") : btn("power",icon("sparkles",15)+" Auto route","outline")+nextBtn("run", "Review brief")}</div></div>
  <div class="row spread"><span class="muted" id="currentModel">${icon("laptop", 14)} ${esc(completeModel() ? state.model : "Local model setup available in Settings")}</span>${v.projectId ? btn("stage", "Propose in Dock" + icon("external-link", 14), "small") : btn("export", icon("download", 15) + " Export", "small")}</div>
  ${last ? btn("chat", '<img alt="" src="sail.svg"><span><b>Chief’s latest recommendation</b>' + esc(last.summary.replaceAll("**", "")) + "</span>" + icon("arrow-right"), "callout") : btn("chief", '<img alt="" src="sail.svg"><span><b>Ask Chief first</b>' + esc(v.opening) + "</span>" + icon("arrow-right"), "callout")}
  ${v.missions.length ? "<details><summary>Previous missions</summary>" + v.missions.map((m, i) => btn("toggle:" + i, icon(m.done ? "circle-check" : "circle") + esc(m.title))).join("") + "</details>" : ""}
@@ -300,7 +300,7 @@ function modelPicker() {
 }
 function settings() {
   popup(`<h2>Settings</h2><p>Chats run through Ollama on this Mac. Your project, notes and recent messages are included when you send a request.</p>
- <div class="row spread"><strong>Local model</strong>${btn("refresh", icon("refresh-cw", 14) + " Refresh", "small")}</div><div id="models"></div>
+ ${btn("power",icon("sparkles")+" Power your crew","outline")}<div class="row spread"><strong>Local model</strong>${btn("refresh", icon("refresh-cw", 14) + " Refresh", "small")}</div><div id="models"></div>
  <p>Appearance</p><div class="row">${btn("scene", icon(state.night ? "sun" : "moon") + (state.night ? "Use golden hour" : "Use blue hour"), "outline")}${btn("welcome", "Show welcome")}</div><p>Storage</p>
  ${btn("reveal", icon("folder-open") + " Show workspace in Finder", "outline")}</div>`)
   modelPicker()
@@ -379,6 +379,9 @@ async function act(key) {
     i = Number(id),
     v = venture()
   switch (a) {
+    case "power":
+      window.openPower({goal:v?.goal||"",project:v?.name||"",projectId:v?.projectId})
+      break
     case "scene":
       state.night = !state.night
       scene()
@@ -609,7 +612,7 @@ window.addEventListener("dock-return", async () => {
 })
 document.addEventListener("click", (e) => {
   const button = e.target.closest("button")
-  if (button && !button.disabled)
+  if (button?.dataset.act && !button.disabled)
     act(button.dataset.act).catch((e) => toast(e.message))
 })
 $("#drag").onmousedown = (e) => {
@@ -641,7 +644,7 @@ document.addEventListener("change", ({ target: t }) => {
   }
 })
 document.addEventListener("keydown", (e) => {
-  if (modal.open || !ready || e.isComposing) return
+  if ($("#power")?.open || modal.open || !ready || e.isComposing) return
   if (e.metaKey && e.key === "n") {
     e.preventDefault()
     act("new")

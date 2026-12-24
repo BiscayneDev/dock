@@ -54,3 +54,6 @@ next-env.d.ts
 __pycache__/
 *.pyc
 /scripts/builder-adapter/node_modules/
+
+/desktop/.build/
+/desktop/.swiftpm/

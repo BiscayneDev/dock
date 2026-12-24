@@ -18,6 +18,8 @@ final class OllamaBridge {
     }
     private struct Model: Decodable {
         let name: String
+        let size: Int64?
+        let digest: String?
         let remote_host: String?
         let remote_model: String?
         let capabilities: [String]?
@@ -53,6 +55,11 @@ final class OllamaBridge {
     }
     deinit { session.invalidateAndCancel() }
 
+    func inventory() async throws -> [[String:Any]] {
+        let catalog: Catalog = try await request("tags")
+        return catalog.models.filter(\.isLocal).map { ["name":$0.name,"bytes":$0.size ?? 0,"digest":($0.digest ?? "") as String] }
+    }
+
     func models() async throws -> [String] {
         let catalog: Catalog = try await request("tags")
         return catalog.models.filter(\.isLocal).map(\.name)
@@ -64,7 +71,7 @@ final class OllamaBridge {
         currentID = nil
     }
 
-    func generate(model: String, prompt: String, count: Int = 0) async throws -> String {
+    func generate(model: String, prompt: String, count: Int = 0, benchmark: Bool = false) async throws -> String {
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Failure("Enter a message first.")
         }
@@ -86,9 +93,13 @@ final class OllamaBridge {
                 var payload = try JSONSerialization.jsonObject(with: body) as! [String:Any]
                 payload["format"] = ["type":"object","properties":Dictionary(uniqueKeysWithValues:keys.map{ ($0,row) }),"required":keys,"additionalProperties":false] as [String:Any]
                 payload["options"] = ["num_ctx":3072,"num_predict":512,"num_thread":3]
+                if benchmark {
+                    payload["keep_alive"] = 0
+                    payload["options"] = ["num_ctx":1024,"num_predict":110,"num_thread":3,"temperature":0]
+                }
                 body = try JSONSerialization.data(withJSONObject:payload)
             }
-            let answer: Answer = try await request("generate", body: body)
+            let answer: Answer = try await request("generate", body: body, timeout:benchmark ? 65 : 300)
             try Task.checkCancellation()
             let content = answer.response.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !content.isEmpty else { throw Failure("The model returned no text. Try a different prompt or model.") }
@@ -107,10 +118,10 @@ final class OllamaBridge {
         } onCancel: { task.cancel() }
     }
 
-    private func request<T: Decodable>(_ endpoint: String, body: Data? = nil) async throws -> T {
+    private func request<T: Decodable>(_ endpoint: String, body: Data? = nil, timeout:TimeInterval=300) async throws -> T {
         try Task.checkCancellation()
         let url = URL(string: "http://127.0.0.1:11434/api/")!.appendingPathComponent(endpoint)
-        var req = URLRequest(url: url, timeoutInterval: body == nil ? 12 : 300)
+        var req = URLRequest(url: url, timeoutInterval: body == nil ? 12 : timeout)
         if let body {
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

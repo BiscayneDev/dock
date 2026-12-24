@@ -1,0 +1,24 @@
+import {test} from "node:test"
+import assert from "node:assert/strict"
+import "../desktop/routing.js"
+const {route,rank,grade}=globalThis.DockRouting
+const connected={codex:"account",claude:"account"}
+const auto=(goal,accounts=connected)=>route(goal,"auto",accounts,true).id
+test("Automatic routing selects an engine without authorizing a tool",()=>{
+  assert.equal(auto("Summarize my notes"),"local")
+  assert.equal(auto("Implement a feedback prompt"),"codex")
+  assert.equal(auto("Review the code and recommend improvements"),"claude")
+  assert.equal(auto("Schedule our weekly review"),"cloud")
+  assert.equal(auto("Fix my project offline"),"local")
+  assert.equal(auto("Fix the API",{claude:"account",codex:"missing"}),"claude")
+  assert.equal(route("Build an app","local",connected,true).id,"local")
+  assert.equal(route("Fix this offline","cloud",connected,true).id,"local")
+})
+test("recommendation prioritizes fit, then response quality, then latency",()=>{
+  const candidates=[{name:"big",bytes:7e9},{name:"a",bytes:2e9},{name:"b",bytes:2e9}]
+  assert.equal(rank(candidates,8)[2].fits,false)
+  assert.equal(rank(candidates,8,{a:{quality:3,seconds:8},b:{quality:2,seconds:1}})[0].name,"a")
+  assert.equal(rank(candidates,8,{a:{quality:3,seconds:8},b:{quality:3,seconds:1}})[0].name,"b")
+  assert.equal(grade('{"P1":{"score":10,"action":"fix login"},"P2":{"score":2,"action":"footer typo"}}'),3)
+  assert.equal(grade("malformed"),0)
+})

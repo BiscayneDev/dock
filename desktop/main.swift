@@ -51,6 +51,10 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     private let entry = Bundle.main.resourceURL!.appendingPathComponent("index.html")
     private let storage = URL.applicationSupportDirectory.appendingPathComponent("Dock Desktop", isDirectory: true)
     private var workspace: URL { storage.appendingPathComponent("workspace.json") }
+    private var workspaceView: NSView?
+    #if canImport(SwiftTerm)
+    private var sessions: [UUID:CrewSession] = [:]
+    #endif
     private let ollama = OllamaBridge()
     private var window: NSWindow!
     private var web: WKWebView!
@@ -116,6 +120,9 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        #if canImport(SwiftTerm)
+        for session in sessions.values { session.stop() }
+        #endif
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         ollama.cancel()
     }
@@ -136,9 +143,34 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
             && url.user == nil && url.password == nil
     }
 
+    private func makeHostedView() -> WKWebView {
+        let config=WKWebViewConfiguration()
+        // Add a Mac-only link to the Home composer. No native API is exposed to hosted content.
+        let source = """
+        if (location.origin === '\(origin)') {
+          const link = () => {
+            if (location.pathname !== '/home') return;
+            const form = document.querySelector('dialog[open][aria-label="Crew brief"] form');
+            if (!form || form.querySelector('[data-mac-route]')) return;
+            const a=document.createElement('a');
+            a.dataset.macRoute='true';
+            a.href='dock-power://route';
+            a.textContent='✦  Auto route on this Mac';
+            a.style.cssText='display:block;text-align:center;color:inherit;border:1px solid var(--line-strong);border-radius:12px;padding:12px;margin-top:10px;font-weight:550';
+            form.appendChild(a);
+          };
+          new MutationObserver(link).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open']});
+          link();
+        }
+        """
+        config.userContentController.addUserScript(WKUserScript(source:source,injectionTime:.atDocumentEnd,
+            forMainFrameOnly:true,in:.world(name:"DockWorkspaceAPI")))
+        return WKWebView(frame:.zero,configuration:config)
+    }
+
     private func openWorkspace(projectID: UUID?, briefID: UUID?) {
         // Separate configuration, cookie store and script controller. This view has no native bridge.
-        let remote = online ?? WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let remote = online ?? makeHostedView()
         online = remote
         remote.navigationDelegate = self
         remote.allowsBackForwardNavigationGestures = true
@@ -157,7 +189,13 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         let overview = NSButton(image: NSImage(systemSymbolName: "house", accessibilityDescription: "Home")!,
                                 target: self, action: #selector(showHome))
         overview.toolTip = "Home (⌘1)"
-        let header = NSStackView(views: [home, overview, back, refresh, location])
+        let power = NSButton(title:"Power your crew",target:self,action:#selector(powerCrew))
+        power.image = NSImage(systemSymbolName:"sparkles",accessibilityDescription:nil)
+        power.imagePosition = .imageLeading
+        power.toolTip = "Set up AI or route your current brief (⌘⇧K)"
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow,for:.horizontal)
+        let header = NSStackView(views: [home, overview, back, refresh, location, spacer, power])
         header.spacing = 8
         for view in [header as NSView, remote as NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -165,7 +203,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         }
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: shell.leadingAnchor, constant: 90),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: shell.trailingAnchor, constant: -20),
+            header.trailingAnchor.constraint(equalTo: shell.trailingAnchor, constant: -20),
             header.centerYAnchor.constraint(equalTo: shell.topAnchor, constant: 23),
             remote.topAnchor.constraint(equalTo: shell.topAnchor, constant: 46),
             remote.leadingAnchor.constraint(equalTo: shell.leadingAnchor),
@@ -184,10 +222,50 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
 
     private var homeURL: URL { onlineURL.deletingLastPathComponent().appendingPathComponent("home") }
     @objc private func showHome() {
+        if workspaceView != nil { leavePower(); web.evaluateJavaScript("window.dismissPower()"); return }
         if showingWorkspace { online?.load(URLRequest(url: homeURL)) }
         else { openWorkspace(projectID: nil, briefID: nil) }
         showWindow()
     }
+    @objc private func powerCrew() {
+        let fromWorkspace = showingWorkspace
+        Task {
+            var goal = "", project = ""
+            // A user gesture reads the visible, unsubmitted Home form only.
+            // Remote pages never receive the local message handler.
+            if fromWorkspace, let online, matchesOrigin(online.url), online.url?.path == "/home" {
+                let js = """
+                if (location.origin !== expected) return [];
+                const form = document.querySelector('dialog[open][aria-label="Crew brief"] form');
+                return [form?.querySelector('textarea')?.value || '',form?.querySelector('select')?.value || ''];
+                """
+                if let input = try? await online.callAsyncJavaScript(js,arguments:["expected":origin],in:nil,
+                            contentWorld:.world(name:"DockWorkspaceAPI")) as? [String], input.count == 2 {
+                    goal = String(input[0].prefix(280))
+                    project = String(input[1].prefix(150))
+                }
+            }
+            if fromWorkspace && showingWorkspace {
+                workspaceView = window.contentView
+                showingWorkspace = false
+                window.contentView = web
+                window.makeFirstResponder(web)
+            }
+            do {
+                _ = try await web.callAsyncJavaScript("window.openPower({goal,project,hosted})",
+                    arguments:["goal":goal,"project":project,"hosted":fromWorkspace],in:nil,contentWorld:.page)
+            } catch { leavePower() }
+        }
+    }
+    private func leavePower() {
+        if let shell = workspaceView {
+            workspaceView = nil
+            window.contentView = shell
+            showingWorkspace = true
+            window.makeFirstResponder(online)
+        }
+    }
+
     @objc private func historyBack() { online?.goBack() }
     @objc private func refreshWorkspace() {
         if online?.url == nil { online?.load(URLRequest(url: homeURL)) }
@@ -211,7 +289,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     }
 
     private func workspaceAPI(project: UUID?, goal: String?, reply: @escaping @MainActor (Any?, String?) -> Void) {
-        let staging = project != nil
+        let staging = goal != nil
         guard let online, matchesOrigin(online.url) else {
             if staging { reply(nil, "Sign in to your Dock workspace first.") }
             else { reply([], nil) }
@@ -225,7 +303,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         if (staging) {
           options.method = 'POST';
           options.headers = {'Content-Type':'application/json'};
-          options.body = JSON.stringify({action:'compose', projectId, goal});
+          options.body = JSON.stringify({action:'compose', projectId: projectId || null, goal});
         }
         const response = await fetch(expected + path, options);
         if (!response.ok || response.url !== expected + path) return null;
@@ -262,6 +340,14 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         if webView === online {
             let url = navigationAction.request.url
+            if url?.absoluteString == "dock-power://route" {
+                decisionHandler(.cancel)
+                if showingWorkspace, navigationAction.navigationType == .linkActivated,
+                   navigationAction.sourceFrame.isMainFrame, matchesOrigin(webView.url), webView.url?.path == "/home" {
+                    powerCrew()
+                }
+                return
+            }
             // WebKit uses about:srcdoc for sandboxed Tinker cards and about:blank
             // while switching preview frames. Never open either as the main page.
             let preview = navigationAction.targetFrame?.isMainFrame == false
@@ -294,6 +380,57 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         }
         do {
             switch action {
+            case "machine":
+                reply(CrewTool.machine(),nil)
+            case "provider":
+                guard let name=body["tool"] as? String, let tool=CrewTool(rawValue:name) else { return reply(nil,"Unknown app.") }
+                Task { reply(await Task.detached { tool.status() }.value,nil) }
+            case "closePower":
+                leavePower()
+                reply(true,nil)
+            case "launchTool":
+                #if canImport(SwiftTerm)
+                guard window.contentView === web, window.attachedSheet == nil,
+                      let name=body["tool"] as? String, let tool=CrewTool(rawValue:name),
+                      let input=body["goal"] as? String, input.utf16.count <= 5000 else { return reply(nil,"Check your task.") }
+                guard let path=tool.binary else {
+                    let url=tool == .claude ? "https://code.claude.com/docs/en/setup" : "https://developers.openai.com/codex/cli/"
+                    return reply(NSWorkspace.shared.open(URL(string:url)!),nil)
+                }
+                let goal = input.trimmingCharacters(in:.whitespacesAndNewlines)
+                let choose = NSOpenPanel()
+                choose.canChooseDirectories = true
+                choose.canChooseFiles = false
+                choose.prompt = "Open in "+tool.title
+                choose.message = goal.isEmpty ? "Choose a trusted folder for this interactive session. Sign in directly in "+tool.title+"." :
+                    "Choose a trusted project. "+tool.title+" will receive your task and can read files here. Provider usage and permissions apply."
+                choose.beginSheetModal(for:window){ [weak self] result in
+                    guard let self, result == .OK, let folder=choose.url else {return reply(false,nil)}
+                    let session=CrewSession(), key=UUID()
+                    sessions[key]=session
+                    session.closed={ [weak self] in self?.sessions[key]=nil }
+                    session.launch(tool:tool,executable:path,folder:folder,goal:goal)
+                    reply(true,nil)
+                }
+                #else
+                reply(nil,"Terminal unavailable in the test host.")
+                #endif
+            case "inventory":
+                Task {
+                    do { reply(try await ollama.inventory(),nil) }
+                    catch { reply(nil,error.localizedDescription) }
+                }
+            case "cloudDraft":
+                guard let goal=body["goal"] as? String, goal.utf16.count<=280, !goal.isEmpty else {return reply(nil,"Shorten your task to 280 characters.")}
+                workspaceAPI(project:(body["projectId"] as? String).flatMap { UUID(uuidString:$0) },goal:goal){ [weak self] result,error in
+                    guard let self,let id=result as? String else{return reply(nil,error ?? "Sign in to Dock first.")}
+                    leavePower()
+                    if !showingWorkspace {openWorkspace(projectID:nil,briefID:nil)}
+                    var url=homeURL
+                    url.append(queryItems:[URLQueryItem(name:"revision",value:id)])
+                    online?.load(URLRequest(url:url))
+                    reply(true,nil)
+                }
             case "projects":
                 workspaceAPI(project: nil, goal: nil, reply: reply)
             case "stage":
@@ -380,7 +517,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
                     return reply(nil, "Choose a model and enter a prompt.")
                 }
                 Task {
-                    do { reply(try await ollama.generate(model: model, prompt: prompt, count: body["count"] as? Int ?? 0), nil) }
+                    do { reply(try await ollama.generate(model: model, prompt: prompt, count: body["count"] as? Int ?? 0, benchmark:body["benchmark"] as? Bool == true), nil) }
                     catch is CancellationError { reply(nil, "Cancelled") }
                     catch { reply(nil, error.localizedDescription) }
                 }
@@ -418,6 +555,9 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let windows = menu("Window")
         windows.addItem(withTitle: "Home", action: #selector(showHome), keyEquivalent: "1").target = self
+        let power = windows.addItem(withTitle:"Power your crew",action:#selector(powerCrew),keyEquivalent:"k")
+        power.target = self
+        power.keyEquivalentModifierMask = [.command,.shift]
         windows.addItem(.separator())
         windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")

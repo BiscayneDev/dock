@@ -5,6 +5,10 @@ src="$(cd "$(dirname "$0")/.." && pwd)"
 resources="$src/../build/Dock.app/Contents/Resources"
 script="$src/test/weekly.js"
 snapshot="$src/../build/weekly.png"
+if [[ "${1:-}" == power ]]; then
+    script="$src/test/power.js"
+    snapshot="$src/../build/power.png"
+fi
 test -f "$resources/index.html" || { echo 'Run npm run desktop:build first.' >&2; exit 1; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/dock-test.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
@@ -18,6 +22,7 @@ def replace(old, new):
 replace('Bundle.main.resourceURL!', 'URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)')
 replace('URL.applicationSupportDirectory.appendingPathComponent("Dock Desktop", isDirectory: true)', 'URL(fileURLWithPath: CommandLine.arguments[4], isDirectory: true)')
 replace('window.setFrameAutosaveName("Dock Desktop")', 'window.setContentSize(NSSize(width: Double(ProcessInfo.processInfo.environment["WIDTH"] ?? "") ?? 1160, height: Double(ProcessInfo.processInfo.environment["HEIGHT"] ?? "") ?? 760))')
+replace('if CommandLine.arguments.contains("--workspace") || UserDefaults.standard.bool(forKey: "reopenWorkspace") {', 'if false {')
 replace('let config = WKWebViewConfiguration()', 'let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()')
 replace('    private func loadPage() {', r'''
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -45,5 +50,5 @@ replace('    private func loadPage() {', r'''
 
 pathlib.Path(sys.argv[2]).write_text(s)
 PY
-swiftc -target arm64-apple-macos14.0 "$tmp/main.swift" "$src/OllamaBridge.swift" -o "$tmp/smoke"
+swiftc -target arm64-apple-macos14.0 "$tmp/main.swift" "$src/OllamaBridge.swift" "$src/Power.swift" -o "$tmp/smoke"
 "$tmp/smoke" "$resources" "$script" "$snapshot" "$tmp/storage"
