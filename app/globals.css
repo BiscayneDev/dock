@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../desktop/typography.css";
 @import "../desktop/workstation.css" (min-width: 1100px);
 
 @theme inline {
@@ -6,7 +7,6 @@
   --color-foreground: #e9eaf0;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-  --font-serif: var(--font-serif-display), Georgia, serif;
 }
 
 /* ── Premium surface tokens ────────────────── */
@@ -41,7 +41,7 @@ html {
 body {
   background: #08080b;
   color: #e9eaf0;
-  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+  font-family: var(--type-sans);
 }
 
 * {
@@ -93,7 +93,7 @@ input::placeholder {
   color-scheme: dark;
   background: var(--ob-bg);
   color: var(--ob-ink);
-  font-family: var(--font-geist-sans, system-ui), sans-serif;
+  font-family: var(--type-sans);
   font-size: 14px;
   line-height: 1.5;
 }
@@ -157,7 +157,7 @@ input::placeholder {
   font-variant-numeric: tabular-nums;
 }
 
-.ob-root .ob-kicker { margin-bottom: 10px; color: var(--ob-ink-2); font-size: 11px; letter-spacing: .05em; }
+.ob-root .ob-kicker { margin-bottom: 10px; color: var(--ob-ink-2); font-size: var(--type-label); letter-spacing: .05em; }
 
 .ob-root .ob-title {
   color: var(--ob-ink);
@@ -196,7 +196,7 @@ input::placeholder {
 .ob-root :is(.ob-goal, .ob-input)::placeholder { color: var(--ob-ink-2); opacity: 1; }
 .ob-root .ob-goal:focus { border-bottom-color: var(--ob-ink-2); }
 .ob-root .ob-goal-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin-top: 8px; }
-.ob-root .ob-counter { margin-inline-start: auto; color: var(--ob-ink-2); font-size: 11px; white-space: nowrap; }
+.ob-root .ob-counter { margin-inline-start: auto; color: var(--ob-ink-2); font-size: var(--type-label); white-space: nowrap; }
 
 .ob-root .ob-input {
   min-height: 40px;
@@ -235,7 +235,7 @@ input::placeholder {
 
 .ob-root .ob-choice[aria-checked="true"] .ob-ring { border-color: var(--ob-ink); background: var(--ob-ink); }
 .ob-root .ob-option-label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.ob-root .ob-recommended { color: var(--ob-ink-3); font-size: 11px; }
+.ob-root .ob-recommended { color: var(--ob-ink-3); font-size: var(--type-label); }
 
 .ob-root .ob-kbd {
   display: inline-grid;
@@ -247,7 +247,7 @@ input::placeholder {
   border: 1px solid var(--ob-line-2);
   border-radius: 4px;
   color: var(--ob-ink-2);
-  font-size: 10px;
+  font-size: var(--type-label);
   line-height: 1;
 }
 
@@ -337,7 +337,7 @@ input::placeholder {
   align-items: center;
   gap: 5px 16px;
   color: var(--ob-ink-3);
-  font-size: 11px;
+  font-size: var(--type-label);
 }
 
 .ob-root .ob-hints > span { display: inline-flex; align-items: center; gap: 4px; }
@@ -361,7 +361,7 @@ input::placeholder {
   padding: 13px 16px;
   border-bottom: 1px solid var(--ob-line);
   color: var(--ob-ink-2);
-  font-size: 11px;
+  font-size: var(--type-label);
   overflow-wrap: anywhere;
 }
 
@@ -439,7 +439,7 @@ input::placeholder {
 
 .ob-root .ob-brief-label {
   color: var(--ob-ink-3);
-  font-size: 11px;
+  font-size: var(--type-label);
   letter-spacing: .045em;
   text-transform: uppercase;
   overflow-wrap: anywhere;
@@ -448,7 +448,7 @@ input::placeholder {
 .ob-root .ob-value { display: inline-block; min-width: 0; overflow-wrap: anywhere; animation: ob-value-enter 300ms var(--ob-ease) both; }
 .ob-root .ob-value[data-muted="true"] { color: var(--ob-ink-3); }
 .ob-root .ob-value[data-skipped="true"] { font-style: italic; }
-.ob-root .ob-edit { color: var(--ob-ink-2); font-size: 10px; letter-spacing: 0; line-height: 1; white-space: nowrap; }
+.ob-root .ob-edit { color: var(--ob-ink-2); font-size: var(--type-label); letter-spacing: 0; line-height: 1; white-space: nowrap; }
 .ob-root button:focus-visible .ob-edit { opacity: 1; }
 
 .ob-root .ob-checklist { margin-top: 20px; padding: 0; border-top: 1px solid var(--ob-line); list-style: none; }
@@ -574,7 +574,7 @@ input::placeholder {
   background: var(--dock-canvas);
   color: var(--dock-ink);
   color-scheme: dark;
-  font: 14px/1.5 var(--font-geist-sans), sans-serif;
+  font: 14px/1.5 var(--type-sans);
 }
 .dock-entry-inner { width: min(100%, 460px); min-width: 0; }
 .dock-entry-wave {
@@ -617,7 +617,7 @@ input::placeholder {
 .dock-entry-header { margin-bottom: 32px; }
 .dock-wordmark { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
 .dock-wordmark > span:first-child { width: 14px; height: 14px; border: 1px solid currentColor; border-radius: 3px; }
-.dock-entry-label { margin: 20px 0 8px; color: var(--dock-ink-2); font: 11px/1.5 var(--font-geist-mono), monospace; }
+.dock-entry-label { margin: 20px 0 8px; color: var(--dock-ink-2); font: var(--type-label)/1.5 var(--type-mono); }
 .dock-entry-progress { display: flex; gap: 4px; }
 .dock-entry-progress span { flex: 1; height: 2px; background: var(--dock-line-2); }
 .dock-entry-progress span[data-filled=true] { background: var(--dock-ink); }
@@ -687,4 +687,22 @@ dialog.dock-connect {
 /* The full-size artifact toolbar replaces the conversation header. */
 [data-tinkering] section:has(> [data-artifact-full]) > [data-thread-header] {
   display: none;
+}
+
+/* Existing Tailwind views use fractional, arbitrary sizes. Consolidate those
+   utilities here so dense tables, chips and hints share a readable baseline.
+   Keep explicit leading on single-line controls and badges. */
+@media (min-width: 890px) {
+  :is([class~="text-[9.5px]"], [class~="text-[10px]"], [class~="text-[10.5px]"],
+      [class~="text-[11px]"], [class~="text-[11.5px]"]) {
+    font-size: var(--type-label);
+  }
+  [class~="text-[12.5px]"] { font-size: var(--type-meta); }
+  [class~="text-[13.5px]"] { font-size: 14px; }
+  .dock-entry-title, .ob-root .ob-title { font: var(--type-title); letter-spacing: -.035em; }
+  .dock-entry-label, .ob-root .ob-kicker { font: var(--type-caption); letter-spacing: .055em; }
+  .dock-entry-copy { font: var(--type-body); max-width: 65ch; }
+  .dock-action { font: var(--type-control); }
+  :is([role="dialog"], dialog) :where(p, label) { line-height: 1.5; }
+  :is([role="status"], [role="alert"]) { overflow-wrap: anywhere; }
 }

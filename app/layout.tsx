@@ -1,16 +1,6 @@
 import type { Metadata, Viewport } from "next"
-import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google"
 import "./globals.css"
 import { ConditionalLayout } from "@/components/ConditionalLayout"
-
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] })
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] })
-const instrumentSerif = Instrument_Serif({
-  variable: "--font-serif-display",
-  weight: "400",
-  style: ["normal", "italic"],
-  subsets: ["latin"],
-})
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -67,7 +57,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable}`}>
+    <html lang="en">
       <body
         className="antialiased"
         style={{ backgroundColor: "#08080b", color: "#e9eaf0" }}

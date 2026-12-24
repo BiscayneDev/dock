@@ -1,0 +1,47 @@
+/* Dock type contract. Next imports this file, the offline bundle links it,
+   and Tinker inlines it without requesting any external font. */
+@font-face {
+  font-family: DockGeist;
+  src: url("./GeistVF.woff") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: DockMono;
+  src: url("./GeistMonoVF.woff") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --type-sans: DockGeist, system-ui, sans-serif;
+  --type-mono: DockMono, monospace;
+  --type-display: 570 clamp(42px, 4vw, 60px)/1.06 var(--type-sans);
+  --type-title: 590 36px/1.14 var(--type-sans);
+  --type-section: 590 24px/1.24 var(--type-sans);
+  --type-subhead: 600 18px/1.35 var(--type-sans);
+  --type-reading: 400 16px/1.65 var(--type-sans);
+  --type-body: 400 14px/1.5 var(--type-sans);
+  --type-control: 500 14px/1.4 var(--type-sans);
+  --type-thread: 500 15px/1.5 var(--type-sans);
+  --type-meta: 13px;
+  --type-label: 12px;
+  --type-caption: 550 var(--type-label)/1.4 var(--type-sans);
+  --type-code: 400 14px/1.55 var(--type-mono);
+  --font-geist-sans: var(--type-sans);
+  --font-geist-mono: var(--type-mono);
+  --ws-sans: var(--type-sans);
+  --ws-mono: var(--type-mono);
+}
+body { font-family: var(--type-sans); }
+:where(button, input, select, textarea, option) { font-family: inherit; }
+:where(pre:not(.font-sans), code, kbd, samp) { font-family: var(--type-mono); }
+:where(h1,h2,h3) { text-wrap: balance; overflow-wrap: anywhere; }
+:where(table, time, [role="timer"]) { font-variant-numeric: tabular-nums; }
+:where(p,li) { text-wrap: pretty; }
+
+/* Desktop reading roles stay fixed when the work panel collapses. */
+@media (min-width: 890px) {
+  [data-ws-chief] [data-answer] :is(h1,h2,h3) {font:var(--type-section);letter-spacing:-.025em}
+  [data-ws-chief] [data-answer] table {font:var(--type-body);font-variant-numeric:tabular-nums}
+  [data-ws-chief] [data-answer] :is(th,td) {vertical-align:top}
+}

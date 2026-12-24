@@ -11,7 +11,15 @@ import s from "./home.module.css"
 
 type Tracker={id:string;tool:string;state:string;revision:number;at:string|null}
 type Draft={project:string;goal:string;brief?:string}
-const documentHtml=actionDocument.replace("<head>",`<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`)
+function trackerDocument(typography:string){
+  return actionDocument.replace("<head>",`<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">`).replace("</head>", () => `<style>
+    ${typography}
+    body {font:var(--type-body)}
+    h1 {font:var(--type-title);letter-spacing:-.035em}
+    .eyebrow {font:var(--type-caption);letter-spacing:.075em}
+    .pill,.trend small,.entry time {font-size:var(--type-label)}
+  </style></head>`)
+}
 const subscribeMounted=()=>()=>{}
 const uuid=/^[0-9a-f-]{36}$/i
 async function board(input:object){
@@ -19,7 +27,8 @@ async function board(input:object){
   if(!res.ok)throw Error("Could not sync actions")
   return res.json()
 }
-export function Home({tracker,unavailable}:{tracker?:Tracker;unavailable?:boolean}){
+export function Home({tracker,unavailable,typography}:{typography:string;tracker?:Tracker;unavailable?:boolean}){
+  const [documentHtml]=useState(()=>trackerDocument(typography))
   const desktop=useStation()
   const [weekly,showWeekly]=useState(false)
   const [summary,update]=useState<Overview|null>()

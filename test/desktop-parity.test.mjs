@@ -28,7 +28,7 @@ test("offline build contains the exact React label and icon markup used by the w
 test("both renderers consume the same stylesheet, fonts, mark and workstation primitives",()=>{
   assert.match(read("app/globals.css"), /@import "..\/desktop\/workstation.css" \(min-width: 1100px\)/)
   assert.match(read("desktop/index.html"), /href="workstation.css"/)
-  const css = read("desktop/workstation.css")
+  const css = read("desktop/workstation.css") + read("desktop/typography.css")
   for (const file of ["GeistVF.woff","GeistMonoVF.woff","sail.svg"])
     assert.ok(css.includes('url("./'+file+'")'))
   const local = read("desktop/dock.js")

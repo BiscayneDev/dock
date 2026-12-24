@@ -8,9 +8,9 @@
 .station header button{padding:4px}
 .context,.activity:not(:empty){padding:18px 0 24px}
 .activity:not(:empty){border-top:1px solid var(--line-strong)}
-.label {font-size:11px;letter-spacing:.105em;font-weight:600;color:#50635d;text-transform:uppercase}
-.station .editor h2,.directory h2 {font:normal 36px/1.06 var(--font-serif);margin:15px 0 12px;letter-spacing:-.02em}
-.directory h2 {font-size:39px;margin-bottom:52px}
+.label {font-size:var(--type-label);letter-spacing:.105em;font-weight:600;color:#50635d;text-transform:uppercase}
+.station .editor h2,.directory h2 {font:var(--type-section);margin:15px 0 12px;letter-spacing:-.02em}
+.directory h2 {font:var(--type-title);margin-bottom:52px}
 .context p,.entry small {color:var(--ink-2);font-size:14px;line-height:1.55}
 .entry {width:100%;justify-content:space-between;text-align:left;font-size:14px;border-bottom:1px solid var(--line);padding:16px 0}
 .entry button {text-align:left;align-items:baseline;flex:1}
@@ -23,7 +23,7 @@
 .activity section[aria-label^="Approval"] header span{color:#9c531e!important}
 .activity a{color:#15695b}
 .editor {display:flex;flex-direction:column;min-height:0;flex:1;background:#fffefa;margin:0 14px 16px;border:1px solid #dcddd4;border-radius:9px;box-shadow:0 5px 12px #1f34240a;padding:32px 22px 18px}
-.editor textarea{resize:none;flex:1;margin:12px 0 20px;font:17px/1.68 Georgia,serif;color:#22322f;outline:none}
+.editor textarea{resize:none;flex:1;margin:12px 0 20px;font:var(--type-reading);color:#22322f;outline:none}
 .editor textarea:focus {box-shadow:-2px 0 #9ab8ac;padding-left:10px}
 .editor small{color:var(--ink-3);margin-bottom:14px}
 .editor footer {border-top:1px solid var(--line);padding-top:14px;flex-wrap:wrap}

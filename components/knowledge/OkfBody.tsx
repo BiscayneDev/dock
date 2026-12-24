@@ -18,7 +18,7 @@ const INLINE_RE = /(\*\*[^*]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\[[^\]\n]+?\]\([^)\n]
 
 const inlineCodeStyle: React.CSSProperties = {
   fontFamily: "var(--font-mono)",
-  fontSize: "11.5px",
+  fontSize: "var(--type-meta)",
   color: "var(--ink)",
   background: "var(--surface-2)",
   border: "1px solid var(--line)",
@@ -204,13 +204,12 @@ function renderInline(text: string): ReactNode[] {
 }
 
 function Heading({ level, text }: { level: number; text: string }) {
-  const size = level <= 1 ? "22px" : level === 2 ? "18px" : level === 3 ? "15px" : "13.5px"
-  const serif = level <= 2
+  const font = level <= 1 ? "var(--type-section)" : level === 2 ? "var(--type-subhead)" : "var(--type-control)"
   return (
     <h3
-      className={serif ? "font-serif" : "font-semibold"}
+      className="tracking-tight"
       style={{
-        fontSize: size,
+        font,
         color: "var(--ink)",
         marginTop: "18px",
         marginBottom: "8px",
@@ -228,7 +227,7 @@ function renderBlock(block: Block, index: number): ReactNode {
       return <Heading key={index} level={block.level} text={block.text} />
     case "paragraph":
       return (
-        <p key={index} style={{ color: "var(--ink-2)", lineHeight: 1.7, marginBottom: "10px" }}>
+        <p key={index} style={{ color: "var(--ink-2)", font: "var(--type-reading)", marginBottom: "12px" }}>
           {renderInline(block.text)}
         </p>
       )

@@ -29,10 +29,7 @@
 }
 .panel h2,
 .panel h3 {
-  font:
-    400 42px/1.15 "Iowan Old Style",
-    Georgia,
-    serif;
+  font: var(--type-title);
   letter-spacing: -0.035em;
   margin: 6px 0 14px;
 }
@@ -43,7 +40,7 @@
 .panel small {
   color: #ffdbaf;
   font:
-    11px var(--font-geist-mono),
+    var(--type-label) var(--font-geist-mono),
     monospace;
   letter-spacing: 0.06em;
 }

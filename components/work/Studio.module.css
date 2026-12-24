@@ -72,10 +72,7 @@
   margin: clamp(28px, 4vw, 54px) 0 0;
 }
 .body h2 {
-  font:
-    400 clamp(34px, 4vw, 52px) / 1.06 "Iowan Old Style",
-    Georgia,
-    serif;
+  font: var(--type-title);
   letter-spacing: -0.04em;
   text-wrap: balance;
   text-shadow: 0 2px 14px #0006;

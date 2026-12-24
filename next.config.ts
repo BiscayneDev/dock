@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+const typeAssets = ["./desktop/typography.css", "./desktop/GeistVF.woff", "./desktop/GeistMonoVF.woff"]
 
 const nextConfig: NextConfig = {
   // Approval previews: the headless Chromium (@sparticuz/chromium) must load from node_modules unbundled,
@@ -9,7 +10,8 @@ const nextConfig: NextConfig = {
     "/*": ["./data/**/*", "./.data/**/*", "./.config/**/*", "./.env*"],
   },
   outputFileTracingIncludes: {
-    "/tinker": ["./app/tinker/canvas.html","./app/tinker/sync.mjs"],
+    "/home": typeAssets,
+    "/tinker": ["./app/tinker/canvas.html","./app/tinker/sync.mjs", ...typeAssets],
     "/tinker/agency": ["./lib/tinker/scene.txt", "./lib/tinker/aex.txt"],
     "/api/worker/tick/pinpoint": ["./scripts/pinpoint-regression.mjs"],
     "/api/worker/tick": ["./node_modules/@sparticuz/chromium/bin/**/*"],
