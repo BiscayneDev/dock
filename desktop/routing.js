@@ -28,11 +28,9 @@ globalThis.DockRouting = (() => {
     }).sort((a,b)=>Number(b.fits)-Number(a.fits)||b.score-a.score)
   }
   function grade(text) {
-    try {
-      const v=JSON.parse(text)
-      return Number(v.P1.score>v.P2.score)+Number(/login|sign.in|auth|access/i.test(v.P1.action))+
-        Number(/copy|typo|spell|text|footer/i.test(v.P2.action))
-    } catch {return 0}
+    const clean=text.trim().replaceAll("*","")
+    if (!/^B\b/i.test(clean))return 0
+    return 1+Number(/log[ -]?in|sign[ -]?in|access|auth/i.test(clean))+Number(clean.split(/\s+/).length<=10)
   }
   return {route,rank,grade}
 })()

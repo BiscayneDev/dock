@@ -19,6 +19,7 @@ test("recommendation prioritizes fit, then response quality, then latency",()=>{
   assert.equal(rank(candidates,8)[2].fits,false)
   assert.equal(rank(candidates,8,{a:{quality:3,seconds:8},b:{quality:2,seconds:1}})[0].name,"a")
   assert.equal(rank(candidates,8,{a:{quality:3,seconds:8},b:{quality:3,seconds:1}})[0].name,"b")
-  assert.equal(grade('{"P1":{"score":10,"action":"fix login"},"P2":{"score":2,"action":"footer typo"}}'),3)
+  assert.equal(grade("B. Restore login access first."),3)
+  assert.equal(grade("A. Fix footer before login."),0)
   assert.equal(grade("malformed"),0)
 })

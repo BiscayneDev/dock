@@ -7,8 +7,8 @@ const pretty=name=>name.replace(/^llama([0-9.]+):(\d+)b/i,"Llama $1 · $2B").rep
 const names={auto:"Automatic",local:"On this Mac",codex:"Codex",claude:"Claude Code",cloud:"Dock Cloud"}
 const button=(id,title,cls="")=>`<button class="${cls}" data-power="${id}" ${(running||testing||scanning)&&!["close","stop"].includes(id)?"disabled":""}>${title}</button>`
 const options=(items,value)=>items.map(([id,title])=>`<option value="${esc(id)}" ${value===id?"selected":""}>${esc(title)}</option>`).join("")
-const ranked=()=>router.rank(inventory,machine.memory||0,state.power?.results)
-const best=()=>ranked().find(m=>m.fits&&(!m.test||m.test.quality>0))
+const ranked=()=>router.rank(inventory,machine.memory||0,state.power?.checks)
+const best=()=>ranked().find(m=>m.fits&&m.test?.quality>0)||router.rank(inventory,machine.memory||0).find(m=>m.fits)
 function providers(){
   return ["codex","claude"].map(id=>{
     const status=accounts[id], ok=status==="account"
@@ -28,13 +28,13 @@ function frame(content){
 function setup(){
   const rec=best(), selected=ranked().find(x=>x.name===current)
   const heading=scanning?"Looking for local models…":rec?pretty(rec.name):"Set up local AI"
-  const fit=rec?.test?`Scored ${rec.test.quality}/3 on a sample review in ${rec.test.seconds.toFixed(1)}s.`:rec?"Fits your memory estimate. Test speed and accuracy on a sample task.":""
+  const fit=rec?.test?`Scored ${rec.test.quality}/3 on a sample review in ${rec.test.seconds.toFixed(1)}s.`:rec?"Fits the memory estimate. Test with a short sample to check performance.":""
   frame(`<div class="powerHead"><h2>On your Mac</h2>${button("scan",icon("refresh-cw",14)+" Refresh")}</div>
    <div class="recommend"><div class="powerLabel">${icon("laptop",15)} ${rec?.test?"Best tested fit":rec?"Suggested fit":"Local inference"}</div>
    <h3>${esc(heading)}</h3><p>${testing?pulse+esc(note):esc(note||fit||(scanning?"Checking available memory and installed apps…":inventory.length?"No tested model fits comfortably. Try a smaller chat model.":"Start Ollama to find models on this Mac."))}</p>
    ${inventory.length?`<div class="row"><select id="powerModel" aria-label="Local model" ${testing||scanning?"disabled":""}>${ranked().map(m=>`<option ${m.fits?"":"disabled"} ${m.name===current?"selected":""} value="${esc(m.name)}">${esc(pretty(m.name))} · ${(m.bytes/1e9).toFixed(1)} GB${m.fits?"":" · Too large"}</option>`).join("")}</select>${testing?button("stop","Stop"):button("test",rec?.test?"Retest":"Test models","outline")}</div>`:
      scanning?"":button("ollama","Open Ollama","outline")+button("download","Get Ollama ↗")}
-   ${ranked().some(m=>m.test)&&!testing?`<details><summary>Compare results</summary>${ranked().map(m=>`<small>${esc(pretty(m.name))} · ${m.test?.quality?m.test.quality+"/3 · "+m.test.seconds.toFixed(1)+"s":m.test?"Failed check":"Not tested"}</small>`).join("")}</details>`:""}</div>
+   ${ranked().some(m=>m.test)&&!testing?`<details><summary>Compare results</summary>${ranked().map(m=>`<small>${esc(pretty(m.name))} · ${m.test?.quality?m.test.quality+"/3 · "+m.test.seconds.toFixed(1)+"s":m.test?esc(m.test.issue||"Check incomplete"):"Not tested"}</small>`).join("")}</details>`:""}</div>
    <h2>Coding tools</h2>${providers()}
    <p>Each tool uses its own sign-in and limits. Dock never needs your password.</p>
    <div class="powerFoot">${button("use","Use "+esc(selected?.fits?pretty(selected.name):"automatic routing")+icon("arrow-right"),"continue")}</div>`)
@@ -84,13 +84,14 @@ async function test(){
       note="Testing "+m.name+" · "+(candidates.indexOf(m)+1)+" of "+candidates.length
       draw()
       const start=performance.now()
-      const text=await native("generate",{model:m.name,count:2,benchmark:true,prompt:"Prioritize two software tasks. P1: customers cannot log in. P2: a typo in the footer. Return each task with urgency score (10 most urgent) and a brief concrete action in English. Mention login and footer respectively."}).catch(()=>"")
+      let issue=""
+      const text=await native("generate",{model:m.name,benchmark:true,prompt:"Which task must be fixed first? A: typo in footer. B: users cannot log in. Answer with the letter and a short reason mentioning the specific issue, under eight words."}).catch(e=>{issue=e.message;return ""})
       if(epoch!==ticket)return
-      results[m.digest||m.name]={quality:router.grade(text),seconds:(performance.now()-start)/1000}
+      results[m.digest||m.name]={quality:router.grade(text),seconds:(performance.now()-start)/1000,issue}
     }
-    state.power={...state.power,results}
+    state.power={...state.power,checks:results}
     current=best()?.name||""
-    if(!current)error="No model passed. Close unused apps, check Ollama and try again."
+    if(!Object.values(results).some(r=>r.quality))error="The sample didn’t finish successfully. This suggestion is based on memory only. See Compare results for details."
     await save()
   }finally{testing=false;note="";draw()}
 }

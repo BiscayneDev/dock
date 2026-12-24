@@ -45,7 +45,7 @@ replace('    private func loadPage() {', r'''
         }
     }
     private func loadPage() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 440) { print("Smoke test timed out"); exit(2) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 480) { print("Smoke test timed out"); exit(2) }
 ''')
 
 pathlib.Path(sys.argv[2]).write_text(s)

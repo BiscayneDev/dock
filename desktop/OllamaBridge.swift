@@ -84,7 +84,12 @@ final class OllamaBridge {
             }
             try Task.checkCancellation()
             var body = try JSONEncoder().encode(Generation(model: model, prompt: prompt))
-            if (2...6).contains(count) {
+            if benchmark {
+                var payload = try JSONSerialization.jsonObject(with: body) as! [String:Any]
+                payload["keep_alive"] = 0
+                payload["options"] = ["num_ctx":1024,"num_predict":24,"num_thread":3,"temperature":0]
+                body = try JSONSerialization.data(withJSONObject:payload)
+            } else if (2...6).contains(count) {
                 let keys = (1...count).map { "P"+String($0) }
                 let row: [String: Any] = ["type":"object","properties":[
                     "score":["type":"integer","minimum":1,"maximum":10] as [String:Any],
@@ -93,13 +98,9 @@ final class OllamaBridge {
                 var payload = try JSONSerialization.jsonObject(with: body) as! [String:Any]
                 payload["format"] = ["type":"object","properties":Dictionary(uniqueKeysWithValues:keys.map{ ($0,row) }),"required":keys,"additionalProperties":false] as [String:Any]
                 payload["options"] = ["num_ctx":3072,"num_predict":512,"num_thread":3]
-                if benchmark {
-                    payload["keep_alive"] = 0
-                    payload["options"] = ["num_ctx":1024,"num_predict":110,"num_thread":3,"temperature":0]
-                }
                 body = try JSONSerialization.data(withJSONObject:payload)
             }
-            let answer: Answer = try await request("generate", body: body, timeout:benchmark ? 65 : 300)
+            let answer: Answer = try await request("generate", body: body, timeout:benchmark ? 180 : 300)
             try Task.checkCancellation()
             let content = answer.response.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !content.isEmpty else { throw Failure("The model returned no text. Try a different prompt or model.") }
