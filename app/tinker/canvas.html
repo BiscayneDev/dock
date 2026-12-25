@@ -444,10 +444,14 @@ function renderAtlas(o){
 <main><canvas aria-label="Drag the globe to tune to the nearest city"></canvas><header><h1></h1><small id=track></small></header><section><small id=tempo></small><h2></h2><small id=coords></small><div id=meter></div><button id=prev aria-label=Previous>←</button><button id=play aria-label=Play>▶</button><button id=next aria-label=Next>→</button></section><nav></nav></main>
 <script>(${atlasApp.toString()})(${JSON.stringify(o).replaceAll('<','\\u003c')},${JSON.stringify(cities)},${JSON.stringify(land)})<\/script>`
 }
-const embedded=parent!==window && new URLSearchParams(location.search).has('thread')
+const threaded=new URLSearchParams(location.search).has('thread')
+const embedded=parent!==window && threaded
+const canvasScope=/*SCOPE*/null
+let canvasSynced=false,revoked=false
+if(threaded){document.body.inert=true;document.body.style.visibility='hidden'}
 let dockTurn=null
 function notifyDock(event,data={}){
- if(embedded)parent.postMessage({channel:'dock-canvas',event,id:dockTurn?.id,...data},location.origin)
+ if(embedded&&!revoked)parent.postMessage({channel:'dock-canvas',scope:canvasScope,event,id:dockTurn?.id,...data},location.origin)
 }
 function selectionName(){return parts().map(a=>a.name+' · v'+a.version).join(' + ')}
 function dockFields(){return dockTurn?{agent:dockTurn.agent,model:dockTurn.model,conversationId:dockTurn.conversationId,context:dockTurn.context}:{}}
@@ -503,11 +507,16 @@ function initDock(){
  if(a){if(pickable(a))selected.add(a.id);refreshPick();center(a)}
  window.reveal()
  window.addEventListener('message',async e=>{
-  if(e.origin!==location.origin||e.source!==parent)return
+  if(revoked||e.origin!==location.origin||e.source!==parent)return
   const d=e.data
   if(d.action==='hello'){
     displayArtifact(board.items.find(a=>a.id===readingId)||board.items.at(-1))
     return notifyDock('ready',{selection:selectionName()})
+  }
+  if(d.action==='stop')return controller?.abort()
+  if(!canvasSynced || d.scope!==canvasScope){
+    if(d.action==='create')notifyDock('failed',{id:d.id,text:'Check canvas sync before building.'})
+    return
   }
   if(d.action==='layout'){
     document.body.classList.toggle('reader',d.reader)
@@ -524,7 +533,6 @@ function initDock(){
     return
   }
   if(d.action==='compare')return compare.click()
-  if(d.action==='stop')return controller?.abort()
   if(building)return
   if(d.action==='tools')return pick()
   if(d.action==='fit')return fit()
@@ -817,7 +825,7 @@ async function htmlDigest(html){
 async function reportPreview(revision,passed){
  const conversationId=new URLSearchParams(location.search).get('thread')
  if(!conversationId)return
- const body=JSON.stringify({conversationId,runId:revision.runId,htmlHash:await htmlDigest(revision.html),passed})
+ const body=JSON.stringify({scope:canvasScope,conversationId,runId:revision.runId,htmlHash:await htmlDigest(revision.html),passed})
  for(let attempt=0;attempt<2;attempt++){
    const res=await fetch('/tinker/preview-check',{method:'POST',keepalive:true,
      headers:{'Content-Type':'application/json','x-tinker':'1'},body}).catch(()=>null)
@@ -885,7 +893,7 @@ async function submitChief(e){
  if(building){controller.abort();return}
  const prompt=$('#ask').value.trim(),s=dockTurn?.fresh?[]:structuredClone(parts())
  if(!prompt)return
- if(!embedded||!queuedBuilds)return notifyDock('failed',{text:'Build queue unavailable.'})
+ if(!embedded||!queuedBuilds||!canvasSynced||revoked)return notifyDock('failed',{text:'Build queue unavailable.'})
  if($('#intent').value==='talk')return notifyDock('failed',{text:'Switch to Chat for questions, or describe a change to build.'})
  building=true;controller=new AbortController()
  try{
@@ -918,7 +926,7 @@ async function submitChief(e){
        try{
          const draft=await openRun(experiment)
          return finish(draft.name+' is ready. Try it on the canvas or select it to make another revision.')
-       }catch{return notifyDock('failed',{text:'The preview didn’t open. Your request is still here. Send it again to rebuild.'})}
+       }catch{return notifyDock('failed',{text:'The build finished but the preview didn’t open. Check Recent builds before submitting again.'})}
      }
      if(['failed','cancelled','canceled','blocked'].includes(run.status))
        return notifyDock('failed',{text:'Builder couldn’t finish this version. Your canvas is unchanged. Try again or simplify the request.'})
@@ -957,18 +965,20 @@ const esc=t=>String(t).replace(/[<>&"]/g,v=>({'<':'&lt;','>':'&gt;','&':'&amp;',
 const catalog={radio:['Postcard Radio','sound',380,.722],orbit:['Pocket Planet','globe',346,.85],beat:['Beat Machine','grid',348,.69],table:['Partnership pipeline','grid',650,.64],html:['HTML artifact','open',560,.68],note:['Thought','note',250,.62]}
 const example={"title":"Partnership pipeline","columns":[{"label":"Company","type":"text"},{"label":"Stage","type":"category"},{"label":"Region","type":"category"},{"label":"Value","type":"usd"},{"label":"Last contact","type":"date","followUpDays":14}],"asOf":"2026-12-22","rows":[["Alder Studio","Proposal","Americas",185000,"2026-12-01"],["Canopy Works","Discovery","Europe",65000,"2026-12-21"],["Daybreak Labs","Pilot","Asia",96000,"2026-12-15"],["Juniper Radio","Pilot","Europe",42000,"2026-12-02"],["Orchid Games","Discovery","Asia",78000,"2026-12-10"],["Tidal Films","Proposal","Americas",112000,"2026-12-18"]]}
 let timer,mode='pointer',active=null,undo=[],drag=null,z=1,x=0,y=0,storage=true
-const token=location.hash.slice(1),session=token.startsWith('snapshot'),key='tinker-04/'+(session?token:location.search)
+const token=location.hash.slice(1),session=token.startsWith('snapshot')
+const key=!threaded&&!session&&/^[a-f0-9]{64}$/.test(canvasScope)
+ ? 'tinker-05/'+canvasScope+'/standalone/'+location.search : null
 function toast(t){$('#hint').textContent=t;$('#hint').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#hint').hidden=true,3200)}
 function item(kind,left,top,angle=0){let [name,,w]=catalog[kind];return {id:uid(),kind,name,left,top,angle,w,version:1,theme:0,bpm:112,seed:6,pattern:'01000100001000101010101010001010',text:'',...(kind==='table'?{spec:structuredClone(example)}:{})}}
 function initial(){return {items:[item('radio',50,113,-5),item('orbit',860,73,5),item('beat',462,334,-2),{...item('note',487,64,4),text:'What if you could hear a place before you go?',w:256}],lines:['M470 122 Q402 58 335 110 M347 86 L333 111 361 109','M749 205 Q783 246 820 179 M801 191 L821 178 819 200','M829 507 Q847 442 873 493 Q910 546 869 540 Q825 528 867 499 Q916 465 970 518','M1020 464 l5 22 19 -12 -14 19 21 5 -23 1 7 21 -15 -17 -13 18 5 -21 -20 -4 20 -5 -6 -23z']}}
 let boardChanged
 let board=embedded?{items:[],lines:[]}:initial()
 if(session)board={items:[],lines:[]}
-else try{board=(embedded&&JSON.parse(localStorage.getItem(key+'/sync'))?.board)||JSON.parse(localStorage.getItem(key))||board}catch{storage=false}
+else if(key)try{board=JSON.parse(localStorage.getItem(key))||board}catch{storage=false}
 function save(){
  window.reveal?.()
  if(embedded)boardChanged?.()
- else if(!session)try{localStorage.setItem(key,JSON.stringify(board));storage=true}catch{storage=false}
+ else if(key)try{localStorage.setItem(key,JSON.stringify(board));storage=true}catch{storage=false}
  $('#status').textContent=(session?'Session only':storage?'Saved locally':'Unsaved')+'  ·  '+board.items.filter(a=>a.kind!=='note').length+' experiments'
  $('#undo').disabled=!undo.length;refreshPick()
 }
@@ -976,37 +986,70 @@ function keep(){undo.push(JSON.stringify(board));if(undo.length>25)undo.shift()}
 function revert(){if(!undo.length)return;board=JSON.parse(undo.pop());active=null;render();fit()}
 function isTracker(a){return a?.kind==='html' && a.html.includes('<meta name="dock-tracker" content="1">')}
 const weeklyTemplate=/*WEEKLY*/null
-const weeklyFrames=new WeakSet()
+const weeklyFrames=new Map()
+function weeklyAccess(allowed){
+ for(const watch of weeklyFrames.values())watch.access(allowed)
+}
 function watchWeekly(f,a){
- weeklyFrames.add(f)
- let busy=false,lastDirectory=0
- async function directory(){
-   try{
-     const res=await fetch('/api/swarm/weekly',{cache:'no-store',signal:AbortSignal.timeout(15000)})
-     if(!res.ok)throw Error()
-     const data=await res.json()
-     const projects=data.projects.map(p=>({name:p.name,updated_at:p.updated,source:p.source,detail:p.detail.slice(0,160)}))
-     if(weeklyFrames.has(f))f.contentWindow?.postMessage({action:'weekly-directory',projects,notice:data.github},'*')
-   }catch{if(weeklyFrames.has(f))f.contentWindow?.postMessage({action:'weekly-directory',notice:'Project list unavailable.'},'*')}
+ const headers={'X-Tinker-Thread':new URLSearchParams(location.search).get('thread'),'X-Tinker-Scope':canvasScope}
+ let pending,lastDirectory=0,paused=true
+ const watch={
+   stop(){
+     clearInterval(timer)
+     pending?.abort()
+     weeklyFrames.delete(f)
+   },
+   access(allowed){
+     if(!f.isConnected)return watch.stop()
+     if(!allowed){
+       paused=true
+       f.style.visibility='hidden'
+       pending?.abort()
+       pending=null
+       lastDirectory=0
+     }else if(paused&&!document.hidden&&!revoked){
+       paused=false
+       f.style.visibility=''
+       void load()
+     }
+   }
  }
  async function load(){
-   if(!f.isConnected||!weeklyFrames.has(f)){clearInterval(timer);return}
-   if(document.hidden||busy||!f.getClientRects().length)return
-   busy=true
-   if(Date.now()-lastDirectory>300000){lastDirectory=Date.now();void directory()}
-   try{
-     const res=await fetch('/tinker/overview',{cache:'no-store',signal:AbortSignal.timeout(14000)})
-     if(!res.ok)throw Error()
-     const overview=await res.json()
-     if(weeklyFrames.has(f))f.contentWindow.postMessage({action:'weekly-data',overview,at:board.automation?.tool===a.id?board.automation.at:null},'*')
-   }catch{if(weeklyFrames.has(f))f.contentWindow?.postMessage({action:'weekly-error'},'*')}
-   finally{busy=false}
+   if(!f.isConnected)return watch.stop()
+   if(document.hidden||paused||pending||!f.getClientRects().length)return
+   const request=pending=new AbortController()
+   const current=()=>pending===request && weeklyFrames.get(f)===watch && f.isConnected &&
+     !revoked && !paused && !document.hidden && f.getClientRects().length
+   async function read(url,directory){
+     try{
+       const res=await fetch(url,{headers,cache:'no-store',signal:request.signal})
+       if(!current())return
+       if(res.status===401||res.status===403)return window.dispatchEvent(new Event('tinker-access-lost'))
+       if(!res.ok)throw Error()
+       const data=await res.json()
+       if(!current())return
+       if(directory){
+         const projects=data.projects.map(p=>({name:p.name,updated_at:p.updated,source:p.source,detail:p.detail.slice(0,160)}))
+         lastDirectory=Date.now()
+         f.contentWindow?.postMessage({action:'weekly-directory',projects,notice:data.github},'*')
+       }else f.contentWindow?.postMessage({action:'weekly-data',overview:data,at:board.automation?.tool===a.id?board.automation.at:null},'*')
+     }catch{
+       if(current())f.contentWindow?.postMessage(directory?{action:'weekly-directory',notice:'Project list unavailable.'}:{action:'weekly-error'},'*')
+     }
+   }
+   const timeout=setTimeout(()=>request.abort(),15000)
+   await Promise.all([read('/tinker/overview',false),Date.now()-lastDirectory>300000&&read('/api/swarm/weekly',true)])
+   clearTimeout(timeout)
+   if(pending===request)pending=null
  }
  const timer=setInterval(load,45000)
- load()
+ weeklyFrames.set(f,watch)
+ watch.access(canvasSynced)
 }
 async function frame(f,a){
- weeklyFrames.delete(f)
+ weeklyFrames.get(f)?.stop()
+ f.style.visibility=''
+ f.onload=null
  let weekly=false
  if(embedded&&weeklyTemplate&&a.sourceReview&&isTracker(a)){
    weekly=a.html===weeklyTemplate||(/*PREVIOUS_WEEKLY*/[]).includes(await htmlDigest(a.html))
@@ -1129,14 +1172,17 @@ function choices(title,list,fn){
 }
 const queuedBuilds=0
 async function runRequest(action,options={}){
+ if(revoked || (!canvasSynced && ['prepare','commit','build'].includes(action)))throw Error('Check canvas sync before building.')
  const res=await fetch('/tinker/runs',{method:'POST',
   headers:{'Content-Type':'application/json','x-tinker':'1'},
-  body:JSON.stringify({action,conversationId:new URLSearchParams(location.search).get('thread'),...options})})
+  body:JSON.stringify({action,conversationId:new URLSearchParams(location.search).get('thread'),...options,scope:canvasScope})})
+ if([401,403].includes(res.status))window.dispatchEvent(new Event('tinker-access-lost'))
  if(!res.ok)throw Error('Run unavailable. Check your workspace and recent runs.')
  return res.json()
 }
 async function openRun(runId,verified){
       const revision=verified||await runRequest('open',{runId:runId})
+      if(revision.runId!==runId)throw Error('A different revision was returned. Reopen the original from Recent builds.')
       const existing=board.items.find(a=>a.runId===runId&&a.html===revision.html)
       if(existing){selected.clear();selected.add(existing.id);refreshPick();center(existing);return existing}
       const parent=board.items.find(a=>a.runId===revision.parentRunId)
@@ -1147,7 +1193,7 @@ async function openRun(runId,verified){
         try{await checkHTML(draft,new AbortController().signal)}
         catch{
           void reportPreview(revision,false).catch(()=>{})
-          throw Error('This version couldn’t start. Send the original request again to rebuild it.')
+          throw Error('This version couldn’t start. Check Recent builds before submitting again.')
         }
         void reportPreview(revision,true).catch(()=>{})
       }
@@ -1167,14 +1213,17 @@ async function recentRuns(){
  }catch(err){toast(err.message)}
 }
 function appendRuns(){
- if(!embedded||!queuedBuilds)return
+ if(!embedded||!queuedBuilds||!canvasSynced||revoked)return
  const b=document.createElement('button')
  b.className='full';b.textContent='Recent experiments';b.onclick=recentRuns;D.append(b)
 }
 async function queueBuild(prompt,parts){
  const parent=parts[0]?.runId
  if(parts.length>1||parts.length&&!parent)throw Error('Start a separate experiment or select a queued revision.')
- if(parent&&(await runRequest('open',{runId:parent})).html!==parts[0].html)throw Error('This copy differs from the queued revision. Reopen the original before revising.')
+ if(parent){
+   const saved=await runRequest('open',{runId:parent})
+   if(saved.runId!==parent||saved.html!==parts[0].html)throw Error('This copy differs from the queued revision. Reopen the original before revising.')
+ }
  const input={prompt,budgetCents:queuedBuilds,...(parent?{parentRunId:parent}:{})}
  if(!confirm('Queue this experiment with a budget of '+queuedBuilds+' cents? You can close Dock after submission.'))throw Error('No run submitted.')
  return runRequest('build',{input})
@@ -1199,7 +1248,7 @@ async function review(a){
    button.disabled=true
    try{
      const response=await fetch('/tinker/agency',{method:'POST',headers:{'Content-Type':'application/json','x-tinker':'1'},
-       body:JSON.stringify({action,upgrade,hash,runId:a.runId,confirm:action==='publish'?'private':undefined})})
+       body:JSON.stringify({action,upgrade,hash,scope:canvasScope,conversationId:new URLSearchParams(location.search).get('thread'),runId:a.runId,confirm:action==='publish'?'private':undefined})})
      const data=await response.json()
      if(!response.ok)throw Error(data.error||'Publisher unavailable.')
      if(data.url){
@@ -1282,12 +1331,53 @@ window.onresize=()=>{
  if(reading()||drag||document.activeElement?.matches('textarea'))return
  if(embedded&&parts().length===1)center(parts()[0]);else fit()
 }
-use('pointer');render();fit()
-if(session&&window.opener)window.opener.postMessage('tinker-ready',location.origin)
-else if(innerWidth<700&&board.items.length)center(board.items[0])
+function startCanvas(){
+ document.body.style.visibility=''
+ document.body.inert=false
+ use('pointer');render();fit()
+ if(session&&window.opener)window.opener.postMessage('tinker-ready',location.origin)
+ else if(innerWidth<700&&board.items.length)center(board.items[0])
 
-setupChief();initDock()
+ setupChief();initDock()
+}
+if(!threaded&&(session||key))startCanvas()
+if(key){
+ // A restored page may still belong to a previous account. Hide it until checked.
+ let ticket=0
+ function suspend(){
+   ticket++
+   document.body.inert=true
+   document.body.style.visibility='hidden'
+ }
+ async function resume(){
+   if(document.hidden)return
+   suspend()
+   const current=ticket
+   try{
+     const res=await fetch('/tinker?access=1',{cache:'no-store',signal:AbortSignal.timeout(10000)})
+     if(ticket!==current)return
+     if(res.status!==204 || res.headers.get('X-Tinker-Scope')!==canvasScope){
+       location.reload()
+       return
+     }
+     document.body.inert=false
+     document.body.style.visibility=''
+   }catch{
+     if(current!==ticket)return
+     document.body.replaceChildren()
+     const reload=document.createElement('button')
+     reload.textContent='Reload to check your workspace'
+     reload.onclick=()=>location.reload()
+     document.body.append(reload)
+     document.body.inert=false
+     document.body.style.visibility=''
+   }
+ }
+ window.addEventListener('pagehide',suspend)
+ window.addEventListener('pageshow',e=>{if(e.persisted)void resume()})
+ document.addEventListener('visibilitychange',()=>document.hidden?suspend():void resume())
+}
 
 /*BOARD*/
-if(embedded && typeof syncCanvas==="function")boardChanged=syncCanvas()
+if(embedded && typeof syncCanvas==="function")boardChanged=syncCanvas(canvasScope,startCanvas,weeklyAccess)
 </script></html>

@@ -1,3 +1,4 @@
+import { weeklyReadContext } from "@/lib/tinker/access"
 import { NextResponse } from "next/server"
 import { assistantContext, type AssistantContext } from "@/lib/assistant-store"
 import { isInstanceOwnerEmail } from "@/lib/owner-gate"
@@ -125,8 +126,8 @@ async function choices(ctx: AssistantContext, ids?: unknown) {
   return { projects, github }
 }
 
-export async function GET() {
-  const ctx = await assistantContext()
+export async function GET(request: Request) {
+  const ctx = await weeklyReadContext(request, assistantContext)
   if (!ctx) return failure("Sign in to Dock.", 401)
   if (ctx.role !== "owner")
     return failure("Weekly reviews require the workspace owner.", 403)

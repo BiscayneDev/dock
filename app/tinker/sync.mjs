@@ -1,16 +1,43 @@
 // Injected into the same-origin canvas at build delivery. Only completed board
 // edits are shared. Zoom, focus and running apps belong to the current device.
-export function syncCanvas(){
+export function syncCanvas(scope,start,weekly){
  const conversationId=new URLSearchParams(location.search).get('thread')
- const cacheKey=key+'/sync'
- let revision=0,dirty=!!(board.items.length||board.lines.length),last=JSON.stringify(board)
- let working=false,conflict=null,debounce,applying=false,loaded=false
- try{
-   const cached=JSON.parse(localStorage.getItem(cacheKey))
-   if(cached){revision=cached.revision;dirty=cached.dirty}
- }catch{}
+ const cacheKey='tinker-05/'+scope+'/sync'
+ let revision=0,dirty=false,last=JSON.stringify(board)
+ let working=false,conflict=null,debounce,applying=false,loaded=false,started=false,status
+ let suspended=false,checkAgain=false
  function state(text,warning=false){
-   notifyDock('sync',{text,warning,revision})
+   if(suspended && !warning)text='Checking workspace…'
+   canvasSynced=text==='Synced'
+   if(canvasSynced)weekly?.(true)
+   status={text,warning,revision}
+   notifyDock('sync',status)
+ }
+ function revoke(){
+   canvasSynced=false
+   notifyDock('sync',{text:'Access changed · Reload',warning:true,revision,revoked:true})
+   revoked=true
+   weekly?.(false)
+   clearTimeout(debounce)
+   document.body.inert=true
+   document.body.replaceChildren()
+   controller?.abort()
+ }
+ function restore(remote){
+   // No browser reads until the server has authenticated this exact board.
+   let cached
+   try{cached=JSON.parse(localStorage.getItem(cacheKey))}catch{}
+   if(cached?.dirty===true && Number.isSafeInteger(cached.revision) && cached.revision>=0 &&
+      Array.isArray(cached.board?.items) && Array.isArray(cached.board.lines)){
+     board=cached.board
+     revision=cached.revision
+     dirty=canonical(board)!==canonical(remote.snapshot)
+     if(dirty && revision!==remote.revision)conflict=remote
+   }else board=remote.snapshot
+   if(!dirty)revision=remote.revision
+   last=JSON.stringify(board)
+   applying=true
+   try{start();started=true;cache()}finally{applying=false}
  }
  function cache(){
    try{
@@ -56,7 +83,7 @@ export function syncCanvas(){
    }finally{applying=false}
  }
  function edit(){
-   if(applying)return
+   if(!started||revoked||applying)return
    const next=JSON.stringify(board)
    if(next===last)return
    last=next;dirty=true;cache()
@@ -66,15 +93,21 @@ export function syncCanvas(){
    debounce=setTimeout(()=>sync(),450)
  }
  async function request(action,keepalive=false){
-   const body=JSON.stringify({action,conversationId,revision,snapshot:action==='save'?board:undefined})
+   const body=JSON.stringify({action,scope,conversationId,revision,snapshot:action==='save'?board:undefined})
    const res=await fetch('/tinker/board',{method:'POST',headers:{'content-type':'application/json','x-tinker':'1'},
       body,keepalive:keepalive&&new Blob([body]).size<60000,signal:AbortSignal.timeout(16000)})
-   if(res.status===409)return null
+   if([401,403,404].includes(res.status)){revoke();throw Error('Access')}
+   if(res.status===409 && action==='save')return null
    if(!res.ok)throw Error(String(res.status))
-   return res.json()
+   const data=await res.json()
+   if(data?.scope!==scope){revoke();throw Error('Scope')}
+   if(!Number.isSafeInteger(data.revision)||data.revision<0)throw Error('Revision')
+   if(action==='save' && data.revision!==revision+1)throw Error('Save')
+   if(action==='read' && data.revision!==revision && data.revision!==0 && !data.snapshot)throw Error('Snapshot')
+   return data
  }
  function resolve(){
-   if(!conflict)return sync()
+   if(suspended||!conflict)return sync()
    panel('Two versions of this canvas','<p>Another device saved changes while you were editing. Choose which layout to keep. You can download this device’s copy first.</p><button class="full" id="backup">Download this copy</button><button class="full" id="useCloud">Use the saved canvas</button><button class="full ink" id="useMine">Keep this device’s canvas</button>')
    $('#backup').onclick=()=>{
      const a=document.createElement('a')
@@ -87,42 +120,86 @@ export function syncCanvas(){
  const canonical=v=>JSON.stringify(v,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?
     Object.fromEntries(Object.keys(item).sort().map(k=>[k,item[k]])):item)
  async function sync(leaving=false){
-   if(working||conflict||drag)return
+   if(revoked||working)return
    working=true
    try{
-     if(!loaded || !dirty){
-       const remote=await request('read')
-       if(remote?.snapshot){
+     // Only a fresh board read can unlock a canvas after a tab switch.
+     let checked
+     if(suspended&&!leaving){
+       if(document.hidden)return
+       checked=await request('read')
+       if(checkAgain || document.hidden || revoked)return
+       suspended=false
+       document.body.inert=false
+       document.body.style.visibility=''
+     }
+     // A pending conflict must not stop access revalidation.
+     if(conflict || drag){
+       if(!checked)await request('read')
+       if(conflict)state('Resolve changes',true)
+       else if(dirty&&!drag)setTimeout(()=>sync(),0)
+       return
+     }
+     if(checked || !loaded || !dirty){
+       const remote=checked || await request('read')
+       if(!started){
+         if(suspended||checkAgain)return
+         if(remote.revision===0)remote.snapshot={items:[],lines:[]}
+         restore(remote)
+         if(conflict){state('Resolve changes',true);return}
+       }else if(remote?.snapshot){
          if(dirty && canonical(remote.snapshot)!==canonical(board)){
            conflict=remote;state('Resolve changes',true);return
          }
-         if(!dirty && (building||drag||D.open||document.activeElement?.matches('textarea,iframe')))return
+         if(!dirty && (building||drag||D.open||document.activeElement?.matches('textarea,iframe'))){
+           state('New revision · Retry',true);return
+         }
          if(!dirty)apply(remote)
          else{revision=remote.revision;dirty=false;cache()}
        }else if(revision && remote.revision===0){
-         revision=0;dirty=true
+         conflict={revision:0,snapshot:{items:[],lines:[]}}
+         state('Resolve changes',true);return
        }
        loaded=true
      }
      if(dirty){
        const sent=last
        const result=await request('save',leaving)
-       if(!result){loaded=false;setTimeout(()=>sync(),150);return}
+       if(!result){state('Checking changes…');loaded=false;setTimeout(()=>sync(),150);return}
        revision=result.revision;dirty=sent!==last;cache()
        if(dirty){setTimeout(()=>sync(),200);return}
      }
      state('Synced')
    }catch(err){
+     if(revoked)return
+     if(suspended||!started){state('Canvas unavailable · Retry',true);return}
      state(err.message==='413'?'Canvas too large':storage?'Saved locally · Retry':'Unsaved · Retry',true)
-   }finally{working=false}
+   }finally{
+     working=false
+     if(checkAgain&&!document.hidden&&!revoked){checkAgain=false;void sync()}
+   }
  }
  window.addEventListener('message',e=>{
-   if(e.origin===location.origin && e.source===parent && e.data?.action==='sync')resolve()
+   if(revoked || e.origin!==location.origin || e.source!==parent)return
+   if(e.data?.action==='sync')resolve()
+   if(e.data?.action==='hello' && status)notifyDock('sync',status)
  })
  window.addEventListener('online',()=>sync())
  window.addEventListener('pagehide',()=>{if(dirty)sync(true)})
- document.addEventListener('visibilitychange',()=>{if(!document.hidden||dirty)sync(document.hidden)})
+ document.addEventListener('visibilitychange',()=>{
+   if(revoked)return
+   suspended=true
+   weekly?.(false)
+   state('Checking workspace…')
+   document.body.inert=true
+   document.body.style.visibility='hidden'
+   if(document.hidden){if(dirty)void sync(true);return}
+   if(working)checkAgain=true
+   else void sync()
+ })
  setInterval(()=>{if(!document.hidden)sync()},20000)
+ window.addEventListener('tinker-access-lost',revoke)
+ if(!/^[a-f0-9]{64}$/.test(scope)){revoke();return}
  state('Syncing…');sync()
  return edit
 }

@@ -1,5 +1,5 @@
 import {adminClient} from "@/lib/tenancy"
-import {publisherContext} from "@/lib/tinker/access"
+import {canvasBinding,publisherContext} from "@/lib/tinker/access"
 import {maxBoardBytes,validBoard} from "@/lib/tinker/board"
 import {isUuid} from "@/lib/mcp-protocol"
 
@@ -16,19 +16,23 @@ export async function POST(request:Request){
   const ctx=await publisherContext()
   if(!ctx)return json({},403)
   const {conversationId,revision,snapshot}=input
-  const {data:thread}=await ctx.supabase.from("conversations").select("id")
-    .eq("workspace_id",ctx.workspaceId).eq("id",conversationId).maybeSingle()
-  if(!thread)return json({},404)
+  const binding=await canvasBinding(ctx,conversationId)
+  if(!binding || input.scope!==binding.scope)return json({},403)
+  const scoped=(value:object)=>json({...value,scope:binding.scope})
   const db=adminClient()
   const scope={workspace_id:ctx.workspaceId,owner_id:ctx.userId,conversation_id:conversationId}
   if(input.action==="read"){
     // Keep idle polling cheap even for boards containing several HTML builds.
-    const head=await db.from("tinker_boards").select("revision").match(scope).maybeSingle()
+    // Conversation IDs are unique across owners. An older owner's board
+    // blocks reuse of this slot. Never present it as an empty editable board.
+    const head=await db.from("tinker_boards").select("revision,owner_id")
+      .match({workspace_id:ctx.workspaceId,conversation_id:conversationId}).maybeSingle()
     if(head.error)return json({},503)
-    if(!head.data)return json({revision:0})
-    if(head.data.revision===revision)return json({revision})
+    if(!head.data)return scoped({revision:0})
+    if(head.data.owner_id!==ctx.userId)return json({},403)
+    if(head.data.revision===revision)return scoped({revision})
     const {data,error}=await db.from("tinker_boards").select("revision,snapshot").match(scope).single()
-    return error?json({},503):json(data)
+    return error||!data?json({},503):scoped(data)
   }
   if(input.action!=="save"||!validBoard(snapshot))return json({},400)
   // Only a signed-in owner's explicit sync action can activate automation.
@@ -45,5 +49,11 @@ export async function POST(request:Request){
     db.from("tinker_boards").update(row).match({...scope,revision})
   const {data,error}=await write.select("revision").maybeSingle()
   if(error && error.code!=="23505")return json({},503)
-  return data?json(data):json({},409)
+  if(data)return scoped(data)
+  if(error?.code==="23505"){
+    const own=await db.from("tinker_boards").select("revision").match(scope).maybeSingle()
+    if(own.error)return json({},503)
+    if(!own.data)return json({},403)
+  }
+  return json({},409)
 }

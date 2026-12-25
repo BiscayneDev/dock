@@ -9,7 +9,7 @@ import {useStation} from "@/components/assistant/Station"
 import {BriefCard} from "@/components/assistant/BriefCard"
 import s from "./home.module.css"
 
-type Tracker={id:string;tool:string;state:string;revision:number;at:string|null}
+type Tracker={id:string;scope:string;tool:string;state:string;revision:number;at:string|null}
 type Draft={project:string;goal:string;brief?:string}
 function trackerDocument(typography:string){
   return actionDocument.replace("<head>",`<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">`).replace("</head>", () => `<style>
@@ -120,14 +120,14 @@ export function Home({tracker,unavailable,typography}:{typography:string;tracker
       const start=t.revision
       if(state)saving=true
       try{
-        const data=await board({action:"read",conversationId:t.id,revision:state?0:start})
+        const data=await board({action:"read",scope:t.scope,conversationId:t.id,revision:state?0:start})
         if(stopped||(!state&&(t.revision!==start||saving)))return
         if(!state)post("home-connected")
         const card=data.snapshot?.items?.find((a:{id:string})=>a.id===t.tool)
         if(state){
           if(!card||data.revision!==start)throw Error()
           card.trackerState=state
-          const next=await board({action:"save",conversationId:t.id,revision:start,snapshot:data.snapshot})
+          const next=await board({action:"save",scope:t.scope,conversationId:t.id,revision:start,snapshot:data.snapshot})
           t.revision=next.revision;t.state=state
           post("home-saved",{revision:t.revision})
         }else if(card&&data.revision>start){
