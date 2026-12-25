@@ -13,7 +13,11 @@ import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
 import { BriefCard, LedgerPanel } from "./BriefCard"
+import type { ResearchReceipt } from "@/lib/chief-sources"
 import { Prose } from "./Prose"
+import { SourceReceipts } from "./SourceReceipts"
+import { useDeviceDraft } from "./useDeviceDraft"
+import { readDraft, saveDraft, stationKey, type DraftScope } from "@/lib/device-draft"
 import { Station, useStation, type Sheet } from "./Station"
 import { ApprovalCards } from "./ApprovalCard"
 import { stripBriefBlocks } from "@/lib/brief-text"
@@ -98,14 +102,15 @@ function RunTrace({ conversationId, runId }: { conversationId: string; runId: st
 }
 
 // Composer edits and unrelated stream updates must not reparse completed answers.
-const AnswerBody = memo(function AnswerBody({ visible, onRefine }: {
+const AnswerBody = memo(function AnswerBody({ visible, onRefine, research }: {
+  research?: ResearchReceipt
   visible: string
   onRefine?: (draft: string) => void
 }) {
   const { cleanedMarkdown: prose, previews } = extractHtmlPreviewsFromMarkdown(visible)
   return (
     <>
-      {prose && <Prose text={prose}/>}
+      {prose && <Prose text={prose} research={research}/>}
       {previews.map((preview) => (
         <InlineHtmlPreview
           key={preview.id}
@@ -121,7 +126,7 @@ const AnswerBody = memo(function AnswerBody({ visible, onRefine }: {
 })
 
 function AnswerMessage({
-  saved,
+  research, answerId, saved,
   review,
   edit,
   onRefine,
@@ -139,6 +144,8 @@ function AnswerMessage({
   onSettled,
   onMakeTask,
 }: {
+  research?: ResearchReceipt
+  answerId: string
   saved?: SavedArtifact
   review?: () => void
   edit?:()=>void
@@ -178,7 +185,8 @@ function AnswerMessage({
         <span><strong>{saved.title}</strong><small>Saved artifact · v{saved.version}</small></span>
         Review latest <ChevronRight size={16} aria-hidden/>
       </button>}
-      <AnswerBody visible={visible} onRefine={onRefine} />
+      <AnswerBody visible={visible} onRefine={onRefine} research={research?.answerId===answerId?research:undefined} />
+      <SourceReceipts receipt={research} answerId={answerId} />
       {briefIds?.map((id) => (
         <BriefCard key={id} briefId={id} onSettled={onSettled} />
       ))}
@@ -243,7 +251,7 @@ export function ChatThread({
   onAgentChange,
   initialMessages,
   onRefresh,
-  pendingMessage,
+  pendingMessage, pendingClientId, draftScope, isChief,
   onPendingSent,
   integrations,
   catalog,
@@ -265,6 +273,9 @@ export function ChatThread({
   initialMessages: UIMessage[]
   onRefresh: () => Promise<void>
   pendingMessage?: string | null
+  pendingClientId?: string
+  draftScope?: DraftScope
+  isChief?: boolean
   onPendingSent?: () => void
   integrations: IntegrationStatus[]
   catalog: ModelCatalog
@@ -273,17 +284,28 @@ export function ChatThread({
   onProjectChange?: (projectId: string | null) => void
   projectEditable?: boolean
 }) {
-  const [input, setInput] = useState(initialMessages.length ? "" : sketchDraft ?? "")
+  const scope = draftScope && draftScope.agent === agent.id && draftScope.conversationId === conversationId &&
+    draftScope.projectId === (projectId ?? null) && draftScope.mode === "hosted" ? draftScope : undefined
+  const local = useDeviceDraft(scope,initialMessages)
+  const [canvasInput, setCanvasInput] = useState(initialMessages.length ? "" : sketchDraft ?? "")
+  const input = tinkering ? canvasInput : local.text
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const chatInput = useRef(local.text)
+  const {edit:changeText,reattach:needsReattach}=local
+  const edit = useCallback((text:string, needsFiles=attachments.length>0 || needsReattach)=>{
+    chatInput.current=text
+    changeText(text,needsFiles)
+  }, [changeText, needsReattach, attachments])
+  const setInput = tinkering ? setCanvasInput : edit
   const [requested, setRequested] = useState(initialMessages.length ? undefined : sketchDraft || undefined)
   const [jump,setJump] = useState<{id:string}>()
   const log = useRef<HTMLDivElement>(null)
   const scrollThread = useCallback(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[])
   const composer = useRef<HTMLDivElement>(null)
   const refine = useCallback((draft: string) => {
-    setInput(current => current ? `${current}\n\n${draft}` : draft)
+    edit([chatInput.current,draft].filter(Boolean).join("\n\n"))
     composer.current?.querySelector("textarea")?.focus()
-  }, [])
-  const [attachments, setAttachments] = useState<Attachment[]>([])
+  }, [edit])
   const [attachError, setAttachError] = useState<string | null>(null)
   // Effective model: null = Auto (no `model` field is sent).
   const [choice, setModelState] = useState<ModelRef>()
@@ -296,6 +318,7 @@ export function ChatThread({
   const follow = useRef(true)
   const [away, setAway] = useState(false)
   const draft = useRef<{text:string; files:Attachment[]}>({text:"", files:[]})
+  const [keyedSend,setKeyedSend] = useState(false)
   const [reviewId, setReviewId] = useState<string>()
   const [finished, setFinished] = useState(0)
   const { messages, sendMessage, status, error, clearError, setMessages, regenerate, stop } = useChat({
@@ -325,16 +348,20 @@ export function ChatThread({
   // A message typed on the assistant home is sent once the thread mounts and
   // the catalog has settled, so the default model is known before sending.
   useEffect(() => {
-    if (!pendingMessage || !catalog.loaded) return
-    const dedupeKey = `${conversationId}:${pendingMessage}`
+    if (!pendingMessage || !catalog.loaded || (pendingClientId && (!scope || !isChief))) return
+    const dedupeKey = `${conversationId}:${pendingClientId ?? pendingMessage}`
     if (sentInitialPrompts.has(dedupeKey)) return
     sentInitialPrompts.add(dedupeKey)
     onPendingSent?.()
     const chosen = readStoredModel(catalog.defaultModel)
     draft.current = {text:pendingMessage, files:[]}
-    sendMessage({ text: pendingMessage }, chosen ? { body: { model: chosen } } : undefined).catch(() => null)
+    if (pendingClientId && scope && isChief) {
+      if (local.remember(pendingMessage,pendingClientId,false)) sendKeyed(pendingMessage,pendingClientId,chosen)
+    } else if (!pendingClientId) {
+      sendMessage({ text: pendingMessage }, chosen ? { body: { model: chosen } } : undefined).catch(() => null)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingMessage, catalog.loaded, conversationId])
+  }, [pendingMessage, pendingClientId, catalog.loaded, conversationId, scope, isChief])
 
   const busy = status === "submitted" || status === "streaming"
 
@@ -360,6 +387,7 @@ export function ChatThread({
       }
       next.push({ name: file.name, size: file.size, content: await file.text() })
     }
+    if (next.length) edit(chatInput.current,true)
     setAttachments((prev) => [...prev, ...next])
   }
 
@@ -396,15 +424,25 @@ export function ChatThread({
 
   function restoreDraft() {
     const {text,files} = draft.current
-    setInput(current=>[text,current].filter(Boolean).join("\n"))
+    draft.current={text:"",files:[]}
+    if(text && text!==chatInput.current) edit([text,chatInput.current].filter(Boolean).join("\n"),!!files.length || local.reattach)
     setAttachments(current=>[...files,...current])
     clearError()
     composer.current?.querySelector("textarea")?.focus()
   }
 
+  function sendKeyed(text:string,id:string,chosen:ModelRef) {
+    setKeyedSend(true)
+    clearError()
+    setMessages(current=>current.filter(message=>message.id!==id))
+    void sendMessage({ id, role:"user", parts:[{type:"text",text}] },
+      { body:{ expectedChiefScope:scope, ...(chosen ? {model:chosen} : {}) } }).catch(()=>null)
+  }
+
   function submit(sendToCanvas?: () => void) {
     const text = input.trim()
     if ((!text && attachments.length === 0) || busy || queueing) return
+    if (!tinkering && (local.sending || (local.reattach && !attachments.length))) return
     if (onTinker && (sendToCanvas || (autoTinker && !background && !attachments.length))) {
       const intent = tinkerIntent(text, messages.slice(-20).map(message => ({
         role: message.role,
@@ -415,10 +453,12 @@ export function ChatThread({
       // navigation requests here too so they never become a literal build.
       if (intent && (!sendToCanvas || intent.action === "open" || intent.prompt !== text)) {
         if (intent.action === "create") {
-          setInput(intent.prompt)
+          if (!tinkering) edit("",false)
+          setCanvasInput(intent.prompt)
           setRequested(intent.prompt)
         } else {
-          setInput("")
+          if (!tinkering) edit("",false)
+          setCanvasInput("")
           if (intent.experiment) setJump({ id: intent.experiment })
         }
         onTinker()
@@ -429,13 +469,17 @@ export function ChatThread({
     const body = attachments.map((a) => `\n\n--- Attached: ${a.name} ---\n${a.content}`).join("")
     follow.current = true
     draft.current = {text, files:attachments}
-    setInput("")
+    const keyed = scope && isChief && !background && !/^@/.test(text) ? crypto.randomUUID() : undefined
+    if (keyed && !local.remember(text,keyed,!!attachments.length)) return
+    edit("",false)
     setAttachments([])
     const full = `${text || "Here are the attached files."}${body}`
     if (background) {
       queueBackground(full, model, runTarget).catch(() => null)
       return
     }
+    if (keyed) return sendKeyed(full,keyed,model)
+    setKeyedSend(false)
     sendMessage({ text: full }, model ? { body: { model } } : undefined).catch(() => null)
   }
 
@@ -448,6 +492,7 @@ export function ChatThread({
         const request = `Make this a task for the team:\n\n${text}`
         // makeTask tells the server to send the whole thread so the chief can decide the task from it.
         draft.current = {text:"", files:[]}
+        setKeyedSend(false)
         sendMessage({ text: request }, { body: { makeTask: true, ...(model ? { model } : {}) } }).catch(() => null)
       }
     : undefined
@@ -455,12 +500,40 @@ export function ChatThread({
   const desktop = useStation()
   const side = desktop && !tinkering
   const canEdit = useStation(890) && !tinkering
-  const pending = !busy && messages.at(-1)?.role === "user" ? messages.at(-1) : undefined
+  const pending = !busy && messages.at(-1)?.role === "user" &&
+    (!keyedSend || messages.at(-1)?.id===initialMessages.at(-1)?.id) ? messages.at(-1) : undefined
   const last = messages.at(-1)
   const confirmed = last?.role === "assistant" && last.id === initialMessages.at(-1)?.id &&
     !!(last.metadata as {briefIds?:string[]})?.briefIds?.length
   const refreshKey = messages.length + finished
-  const [sheet,update] = useState<Sheet|null>(null)
+  const [sheet,setSheet] = useState<Sheet|null>(null)
+  const openTicket=useRef(0)
+  async function openDraft(sourceId:string,source:string) {
+    if(sheet?.sourceId===sourceId && sheet.source===source) {
+      setSheet({...sheet,reading:false})
+      return
+    }
+    const kept=sheet?.status==="saved" || sheet?.status==="restored"
+    if(sheet && !kept && sheet.source!==sheet.text && !window.confirm("Replace your edited draft?"))return
+    const ticket=++openTicket.current
+    const original={sourceId,source,text:source}
+    if(!scope || !initialMessages.some(m=>m.id===sourceId && m.role==="assistant")) {
+      setSheet(original)
+      return
+    }
+    const key=await stationKey(scope,sourceId,source).catch(()=>"")
+    if(ticket!==openTicket.current)return
+    const copy=readDraft(key)
+    setSheet({...original,key,text:copy?.text??source,revision:copy?.revision,
+      status:copy?"restored":copy===undefined?"failed":undefined})
+  }
+  function update(next:Sheet|null) {
+    openTicket.current++
+    if(!next?.key || next.text===sheet?.text)return setSheet(next)
+    const result=saveDraft(next.key,next.revision,next.text===next.source?null:{text:next.text})
+    if(typeof result==="string")setSheet({...next,status:result})
+    else setSheet({...next,revision:result?.revision,status:result?"saved":undefined})
+  }
   const sources = useMemo(()=>{
     const result=new Map<string,string>()
     if(canEdit) for (const m of messages) {
@@ -482,12 +555,11 @@ export function ChatThread({
       answers.set(saved.id, { title: saved.title + " · v" + saved.version, open: () => setReviewId(saved.id) })
     }
     const source=sources.get(m.id)
-    if(source && !saved && !meta?.briefIds?.length) answers.set(m.id,{title:source.replace(/[*#]/g,"").split("\n")[0],open:()=>{
-      if(sheet && sheet.source===source){update({...sheet,reading:false});return}
-      if(sheet && sheet.source!==sheet.text && !window.confirm("Replace your edited draft?"))return
-      update({source,text:source})
-    }})
+    if(source && !saved && !meta?.briefIds?.length) answers.set(m.id,{
+      title:source.replace(/[*#]/g,"").split("\n")[0],open:()=>void openDraft(m.id,source),
+    })
   }
+  const uncertain = local.sending
   return (
     <div data-station-body className="flex min-h-0 flex-1">
     {reviewId && <ArtifactReview id={reviewId}
@@ -498,13 +570,42 @@ export function ChatThread({
       model={model} open={tinkering} conversationId={conversationId} agent={agent}
       composer={canvas => (
       <div ref={composer} className={tinkering ? "px-2 pt-2 pb-1" : "mx-auto w-full max-w-[740px] px-3 pb-5 pt-2 md:px-6"}>
-        {pending && !tinkering ? <p role="status" className="text-sm mb-2">
+        {!tinkering && local.notice && <div role="status" className="mb-1 text-xs text-[var(--ink-2)]">{local.notice}</div>}
+        {!tinkering && local.reattach && !attachments.length && <p className="mb-1 text-sm">
+          Files weren’t saved. Reattach them or{" "}
+          <button type="button" className="underline" onClick={()=>edit(input,false)}>continue without files</button>.
+        </p>}
+        {!tinkering && uncertain ? !busy && <div role="status" className="mb-2 text-sm">
+          {!local.checked ? "Checking delivery…" : <>
+            <p className="truncate">Delivery unconfirmed · {uncertain.text || "Attached files"}</p>
+            {uncertain.reattach ? <span>Files weren’t saved. Check history first. Sending again creates a new request and may duplicate work. </span>
+              : isChief && scope && uncertain.clientId && <button type="button" className="underline mr-3"
+                onClick={()=>{
+                  if (local.isCurrent(uncertain) && uncertain.clientId) sendKeyed(uncertain.text,uncertain.clientId,model)
+                }}>Retry same message</button>}
+            {uncertain.reattach && <button type="button" className="underline mr-3" onClick={()=>{
+              if(!local.isCurrent(uncertain))return
+              if(!window.confirm("Check history first. Restoring starts a new draft. Sending it may duplicate the original request. Continue?"))return
+              if(input && input!==uncertain.text && !window.confirm("Replace the current draft with this message?"))return
+              edit(uncertain.text,uncertain.reattach || !!attachments.length)
+              local.forget(uncertain)
+              clearError()
+              composer.current?.querySelector("textarea")?.focus()
+            }}>Restore as new draft</button>}
+            <button type="button" className="underline" onClick={()=>{
+              if(!window.confirm("Check history first. Dismissing loses the retry key. Sending again may duplicate the original request."))return
+              local.forget(uncertain)
+              clearError()
+            }}>Dismiss</button>
+          </>}
+        </div> : pending && !tinkering ? <p role="status" className="text-sm mb-2">
           No saved reply yet.{" "}
           <button type="button" className="underline" onClick={() => {
+            setKeyedSend(false)
             clearError()
             void regenerate({ messageId: pending.id, body: model ? {model} : undefined }).catch(() => null)
           }}>Retry this request</button>
-        </p> : error && !confirmed && <p role="alert">Response interrupted. Check the chat before resending.{" "}
+        </p> : error && !confirmed && !keyedSend && <p role="alert">Response interrupted. Check the chat before resending.{" "}
           <button className="underline" onClick={restoreDraft}>{draft.current.text || draft.current.files.length ? "Restore draft" : "Dismiss"}</button></p>}
         {away && !tinkering && <button className="block mx-auto text-xs pb-2" onClick={()=>{follow.current=true;scrollThread();setAway(false)}}>Latest ↓</button>}
         {!tinkering && attachError && (
@@ -515,6 +616,7 @@ export function ChatThread({
         <Composer
           value={input}
           onChange={setInput}
+          sendBlocked={!tinkering && (!!uncertain || (local.reattach && !attachments.length))}
           onSubmit={() => submit(canvas?.send)}
           tinker={canvas}
           onStop={canvas ? canvas.stop : busy ? stop : undefined}
@@ -526,7 +628,11 @@ export function ChatThread({
           integrations={integrations}
           attachments={attachments}
           onAttach={(files) => attach(files).catch(() => null)}
-          onRemoveAttachment={(i) => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
+          onRemoveAttachment={(i) => {
+            const remaining=attachments.filter((_, idx) => idx !== i)
+            setAttachments(remaining)
+            edit(chatInput.current,remaining.length>0)
+          }}
           showQuickActions
           models={catalog.providers}
           model={model}
@@ -553,7 +659,7 @@ export function ChatThread({
         )}
       </div>
       )}
-      jump={jump} input={input} setInput={setInput} busy={busy} messages={messages} refresh={onRefresh} scroll={scrollThread}>
+      jump={jump} input={canvasInput} setInput={setCanvasInput} busy={busy} messages={messages} refresh={onRefresh} scroll={scrollThread}>
       <div data-conversation ref={log} onScroll={e=>{
         const el=e.currentTarget
         follow.current = el.scrollHeight-el.clientHeight-el.scrollTop < 64
@@ -578,7 +684,7 @@ export function ChatThread({
                 </div>
               )
             }
-            const meta = message.metadata as {briefId?:string;status?:string;briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
+            const meta = message.metadata as {research?:ResearchReceipt;briefId?:string;status?:string;briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
             if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
               <p className="whitespace-pre-wrap">{getText(message).replace("Crew access is read-only and can be changed in the card options.", "Manage crew access in artifact options.")}</p>
               {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Open artifact ↗</button>}
@@ -586,13 +692,14 @@ export function ChatThread({
             return (
               <AnswerMessage
                 key={message.id}
+                research={meta?.research} answerId={message.id}
                 saved={meta?.saved}
                 review={meta?.saved && !busy ? () => setReviewId(meta.saved?.id) : undefined}
                 edit={answers.get(message.id)?.open}
                 text={getText(message)}
                 agent={agents.find(a=>a.id===meta?.agent) ?? (meta?.kind==="result" && meta.agent ? {...agent,name:agentLabel(meta.agent)} : agent)}
                 isLast={index === lastAssistantIndex && !busy && !pending && !meta?.saved && !meta?.briefIds?.length && meta?.kind !== "result"}
-                onRegenerate={() => {draft.current={text:"",files:[]};regenerate(model ? { body: { model } } : undefined).catch(() => null)}}
+                onRegenerate={() => {setKeyedSend(false);draft.current={text:"",files:[]};regenerate(model ? { body: { model } } : undefined).catch(() => null)}}
                 conversationId={conversationId}
                 runId={(message.metadata as { runId?: string } | undefined)?.runId}
                 briefId={meta?.briefId}
@@ -603,7 +710,7 @@ export function ChatThread({
                 onSettled={() => {
                   onRefresh().catch(() => null)
                 }}
-                onMakeTask={tinkering || busy || queueing || meta?.saved || meta?.briefIds?.length ? undefined : makeTask}
+                onMakeTask={uncertain || tinkering || busy || queueing || meta?.saved || meta?.briefIds?.length ? undefined : makeTask}
                 onRefine={busy || tinkering ? undefined : refine}
               />
             )
@@ -626,7 +733,7 @@ export function ChatThread({
     </Tinker>
     {(side || (canEdit && sheet && !sheet.reading)) && <Station compact={!side} goal={goal} project={projects?.find(p=>p.id===projectId)}
       sheet={sheet} update={update} busy={busy||queueing}
-      answers={[...answers.values()].reverse()} propose={makeTask}
+      answers={[...answers.values()].reverse()} propose={uncertain ? undefined : makeTask}
       activity={side && <>
         <ApprovalCards conversationId={conversationId} refreshKey={refreshKey}/>
         {[...briefs].reverse().map(id=><BriefCard key={id} briefId={id} onSettled={onRefresh}/>)}

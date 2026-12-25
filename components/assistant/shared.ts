@@ -1,3 +1,5 @@
+import type { DraftScope } from "@/lib/device-draft"
+import { readResearch } from "@/lib/chief-sources"
 import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { savedArtifact } from "@/lib/saved-artifact"
 import type { UIMessage } from "ai"
@@ -17,6 +19,7 @@ export interface ConversationSummary {
 }
 
 export interface ConversationDetail extends ConversationSummary {
+  draftScope?: DraftScope
   messages: Array<{
     id: string
     role: "user" | "assistant" | "agent"
@@ -73,6 +76,9 @@ export function toInitialMessages(detail: ConversationDetail | null): UIMessage[
     parts: [{ type: "text", text: message.text }],
     metadata: {
       agent: message.agent,
+      turnOwner: message.role === "user" ? message.meta?.turnOwner : undefined,
+      projectId: message.meta?.projectId,
+      research: message.role === "assistant" ? readResearch(message.meta?.research,message.id,message.text) : undefined,
       saved: detail.editable ? savedArtifact(message, detail.projectId) : undefined,
       experiment: message.meta?.experiment,
       runId: message.runId ?? (typeof message.meta?.runId === "string" ? readDeepLinkId(message.meta.runId) : undefined),

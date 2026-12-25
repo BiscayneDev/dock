@@ -1,0 +1,7 @@
+.sources {border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem;color:var(--ink-2);font-size:var(--type-meta);line-height:1.55;overflow-wrap:anywhere;min-width:0}
+.sources header {display:flex;align-items:baseline;gap:.25rem 1rem;flex-wrap:wrap;justify-content:space-between}
+.sources h3 {font:var(--type-subhead);color:var(--ink)}
+.sources article {margin-top:1rem}
+.sources a {color:var(--dock-ready);font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:.22em}
+.sources blockquote {white-space:pre-wrap;border-inline-start:2px solid var(--line-strong);padding-inline-start:.9rem;margin:.5rem 0 0;color:var(--ink);font:var(--type-reading)}
+.sources p {margin-top:.5rem}

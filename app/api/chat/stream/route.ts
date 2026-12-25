@@ -42,6 +42,7 @@ import { recordTurn } from "@/lib/memory"
 import { buildProtocolPrompt, MAKE_TASK_INSTRUCTION, parseBriefBlocks, parseMention, pickChief } from "@/lib/briefs"
 import { identifyTurn, requestsDelegation, requestedMutation } from "@/lib/chief-turn"
 import { createBriefs, recoverTurnBrief, loadRoster, maxBriefBudgetCents } from "@/lib/briefs-store"
+import { turnKey } from "@/lib/chief-turn"
 import { buildChiefExecutiveTools } from "@/lib/chief-chat-tools"
 import { CHIEF_EXECUTIVE_TOOLS_PROMPT, parseChiefBriefs } from "@/lib/chief-chat-tools-pure"
 
@@ -108,6 +109,7 @@ export async function POST(request: Request) {
     taskId?: string
     model?: unknown
     makeTask?: boolean
+    expectedChiefScope?: { userId:string; workspaceId:string; projectId:string|null; agent:string; conversationId?:string; mode?:string }
     trigger?: string
   }
 
@@ -147,7 +149,7 @@ export async function POST(request: Request) {
   if (!agent) agent = chiefAgent
 
   // Never write single-owner file shadows on Vercel or for non-owner beta workspaces.
-  const allowFileShadow = (!ctx || ctx.isOwner) && !process.env.VERCEL && !process.env.VERCEL_ENV
+  const allowFileShadow = body.expectedChiefScope === undefined && (!ctx || ctx.isOwner) && !process.env.VERCEL && !process.env.VERCEL_ENV
   if (allowFileShadow) {
     await ensureConversation(conversationId, {
       title: conversationId === "main-chat" ? "Main chat" : "Untitled conversation",
@@ -185,6 +187,14 @@ export async function POST(request: Request) {
   const clientId = latestUserMessage?.id
   const regenerate = body.trigger === "regenerate-message"
   const keyed = typeof clientId === "string" && clientId.length > 0 && clientId.length <= 256
+  const expected = body.expectedChiefScope
+  if (expected !== undefined && (!expected || !keyed || !ctx || !assistantChat?.owned || !isChiefWithWorkspace ||
+      expected.userId !== ctx.userId || expected.workspaceId !== ctx.workspaceId || expected.projectId !== projectId ||
+      expected.agent !== agent || assistantChat.agent !== agent || (body.agent && body.agent !== agent) ||
+      (expected.conversationId !== undefined && expected.conversationId !== conversationId) ||
+      (expected.mode !== undefined && expected.mode !== "hosted"))) {
+    return new Response("Conversation changed. Reload before sending.", {status:409})
+  }
   const turn = isChiefWithWorkspace && ctx && keyed
     ? identifyTurn(ctx, conversationId, projectId, saved, {
         id: clientId, prompt, agent, makeTask: body.makeTask === true, regenerate,
@@ -611,14 +621,19 @@ export async function POST(request: Request) {
 
           const artifact = isChiefWithWorkspace && !truncated && !upstreamStreamError ? delivery(storedText, chiefToolBundle?.htmlPreviews ?? []) : null
           if (artifact?.fromTool) storedText = `${storedText.slice(0, 95000)}\n\n${fence(artifact)}`
+          const answerId = turn?.response ? randomUUID() : turn?.responseId
+          const research = turn && answerId && assistantChat.owned && !truncated && !upstreamStreamError
+            ? chiefToolBundle?.sources.bind(storedText,turn.requestId,answerId) : undefined
           await appendAssistantMessage(ctx, conversationId, {
-            id: turn?.response ? undefined : turn?.responseId,
+            id: answerId,
             role: "assistant",
             content: storedText,
             agent,
             meta: {
               runId,
               projectId,
+              ...(research && {research, researchBinding: turnKey("response","research-v1",ctx.workspaceId,ctx.userId,
+                conversationId,projectId,agent,storedText,JSON.stringify(research))}),
               ...(artifact && { artifactId: artifact.id, artifactTitle: artifact.title, artifactVersion: 1 }),
               ...(allBriefIds.length > 0 ? { briefIds: allBriefIds } : {}),
               ...(toolsUsed.length > 0 ? { toolsUsed } : {}),

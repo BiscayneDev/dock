@@ -20,6 +20,7 @@ export interface AssistantContext {
 }
 
 export interface AssistantConversation {
+  owned?: boolean
   id: string
   title: string
   agent: string
@@ -63,6 +64,7 @@ export async function assistantContext(): Promise<AssistantContext | null> {
 
 interface ConversationRow {
   id: string
+  owner_id?: string
   title: string
   agent: string
   project_id: string | null
@@ -74,10 +76,11 @@ interface ConversationRow {
 
 const SELECT = "id, title, agent, project_id, preview, created_at, updated_at, projects(name)"
 
-function toConversation(row: ConversationRow): AssistantConversation {
+function toConversation(row: ConversationRow, viewer?: string): AssistantConversation {
   const project = Array.isArray(row.projects) ? row.projects[0] : row.projects
   return {
     id: row.id,
+    ...(viewer && { owned: row.owner_id === viewer }),
     title: row.title,
     agent: row.agent,
     projectId: row.project_id,
@@ -96,14 +99,14 @@ export async function listAssistantConversations(ctx: AssistantContext): Promise
     .order("updated_at", { ascending: false })
     .limit(200)
   if (error) throw new Error(`conversations: ${error.message}`)
-  return ((data ?? []) as unknown as ConversationRow[]).map(toConversation)
+  return ((data ?? []) as unknown as ConversationRow[]).map(row => toConversation(row))
 }
 
 export async function getAssistantConversation(ctx: AssistantContext, id: string): Promise<AssistantConversation | null> {
   if (!isUuid(id)) return null
-  const { data, error } = await ctx.supabase.from("conversations").select(SELECT).eq("workspace_id", ctx.workspaceId).eq("id", id).maybeSingle()
+  const { data, error } = await ctx.supabase.from("conversations").select(SELECT + ", owner_id").eq("workspace_id", ctx.workspaceId).eq("id", id).maybeSingle()
   if (error) throw new Error(`conversations: ${error.message}`)
-  return data ? toConversation(data as unknown as ConversationRow) : null
+  return data ? toConversation(data as unknown as ConversationRow, ctx.userId) : null
 }
 
 /** Project belongs to the workspace (RLS also enforces this on write). */
@@ -126,10 +129,10 @@ export async function createAssistantConversation(
       title: input.title?.trim().slice(0, 200) || NEW_CHAT_TITLE,
       agent: input.agent ?? CHIEF_RUNTIME_KEY,
     })
-    .select(SELECT)
+    .select(SELECT + ", owner_id")
     .single()
   if (error || !data) throw new Error(`conversations: ${error?.message ?? "insert failed"}`)
-  return toConversation(data as unknown as ConversationRow)
+  return toConversation(data as unknown as ConversationRow, ctx.userId)
 }
 
 export async function updateAssistantConversation(

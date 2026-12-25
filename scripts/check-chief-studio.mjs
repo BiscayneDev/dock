@@ -18,7 +18,7 @@ const result=await build({outfile:'test.js',bundle:true,write:false,jsx:'automat
     const workspaceId='00aabbcc-0000-4000-8111-000000000000'
     window.fetch=async (url,opts={})=>{
       calls.push([url,opts.method||'GET'])
-      if(url==='/api/workspace')return Response.json({workspaceId,workspace:{id:workspaceId},chief:{displayName:'Chief',runtimeAgent:'vic'},projects:[]})
+      if(url==='/api/workspace')return Response.json({viewerId:'fixture-viewer',workspaceId,workspace:{id:workspaceId},chief:{displayName:'Chief',runtimeAgent:'vic'},projects:[]})
       if(url==='/api/ventures/architect')return Response.json({error:'Intercepted'},{status:400})
       return Response.json([])
     }
