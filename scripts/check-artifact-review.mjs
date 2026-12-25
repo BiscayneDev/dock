@@ -23,6 +23,7 @@ const bundle = await build({
     import { createRoot } from 'react-dom/client'
     import { ArtifactReview } from './components/artifacts/ArtifactReview'
     const root = createRoot(document.querySelector('main'))
+    window.reads = []
     window.saved = []
     window.posts = []
     window.pushes = []
@@ -51,6 +52,7 @@ const bundle = await build({
         })
       }
       if (path !== '/api/inbox/artifacts/sample') throw Error(path)
+      if (!init.method) window.reads.push(url)
       const version = Number(new URLSearchParams(query).get('version')) || latest
       if (window.failRefresh && !query && !init.method) {
         window.failRefresh = false
@@ -62,14 +64,17 @@ const bundle = await build({
         if (status === 409 || (!query && status === 200)) latest++
         if (status !== 200) return new Response(null, { status })
       }
-      const v = query ? version : latest
-      return Response.json({ id:'sample', title:'Field Notes',
+      const v = query && !window.wrongVersion ? version : latest
+      return Response.json({ id:window.wrongId ? 'other' : 'sample', title:'Field Notes',
         version:v, html:'<!doctype html><style>body{margin:7%;background:#f7f5ed;color:#15382e;font:16px system-ui}h1{font:normal clamp(48px,10vw,120px)/.96 Georgia;letter-spacing:-.06em;margin:16vh 0 24px}header{border-bottom:1px solid;padding-bottom:16px;font:12px monospace}button{background:#15382e;color:white;border:0;border-radius:40px;padding:14px 22px}</style><header>FIELD NOTES &nbsp; / &nbsp; Draft '+v+'</header><h1>Out of<br>the office.</h1><button>Read the journal →</button>',
         history:Array.from({length:v}, (_,i)=>({version:i+1,note:'Make the headline feel more editorial. Keep the green.'})),
         landingBinding })
     }
-    root.render(<StrictMode><ArtifactReview id="sample" onClose={()=>root.unmount()}
-      onSaved={v=>saved.push(v)} /></StrictMode>)
+    window.renderReview = pinnedVersion => root.render(<StrictMode>
+      <ArtifactReview id="sample" pinnedVersion={pinnedVersion} onClose={()=>root.render(null)}
+        onSaved={v=>saved.push(v)} />
+    </StrictMode>)
+    window.renderReview()
   ` },
 })
 const { css } = await postcss([tailwind()]).process(
@@ -139,6 +144,25 @@ try {
   const draft = 'Make the headline shorter'
   assert.ok(await page.$eval(send, b => b.disabled))
   await page.type('textarea', draft)
+  // A failed dropdown read must not expose another version or any edits.
+  const writesBefore = await page.evaluate(()=>[window.posts,window.pushes,window.saved])
+  await page.select(select,'1')
+  await finish(404)
+  await page.waitForSelector('dialog [role=alert]')
+  const failedRead = await page.evaluate(()=>({
+    selection:document.querySelector('dialog select').value,
+    preview:!!document.querySelector('dialog iframe'),
+    edits:!!document.querySelector('dialog form,dialog textarea,dialog aside'),
+  }))
+  assert.deepEqual(failedRead,{selection:'1',preview:false,edits:false})
+  await clickButtonByText('Retry')
+  await finish(200)
+  await preview(1)
+  assert.equal(await page.evaluate(()=>window.reads.at(-1)),'/api/inbox/artifacts/sample?version=1')
+  await page.select(select,'2')
+  await preview(2)
+  assert.equal(await page.$eval('textarea',t=>t.value),draft)
+  assert.deepEqual(await page.evaluate(()=>[window.posts,window.pushes,window.saved]),writesBefore)
   await page.select(select, '1')
   await page.waitForFunction(() => window.pending.length)
   await page.select(select, '2')
@@ -177,6 +201,38 @@ try {
   assert.equal(await page.$eval('textarea', t => t.value), '')
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('dialog'))
+  // A pinned read must stay pinned after failure, even when the server
+  // responds with a different artifact or silently returns the latest.
+  const before = await page.evaluate(() => {
+    window.reads = []
+    window.renderReview(1)
+    return [window.posts, window.pushes, window.saved]
+  })
+  for (const failure of ["missing", "wrongVersion", "wrongId"]) {
+    await page.evaluate(key => {
+      window.wrongVersion = key === "wrongVersion"
+      window.wrongId = key === "wrongId"
+    },failure)
+    await finish(failure === "missing" ? 404 : 200)
+    await page.waitForSelector('[data-pinned-version="1"] [role=alert]')
+    assert.equal(await page.$("dialog iframe,dialog form,dialog select"), null)
+    await clickButtonByText('Retry')
+  }
+  await page.evaluate(()=>{window.wrongId = false})
+  await finish(200)
+  await preview(1)
+  assert.deepEqual(await page.evaluate(()=>window.reads), Array(4).fill('/api/inbox/artifacts/sample?version=1'))
+  for(const width of [890,1099,1100,1440]){
+    await page.setViewport({width,height:width===890?620:900})
+    assert.equal(await page.$('dialog textarea,dialog form,dialog select,dialog aside'),null)
+    assert.match(await page.$eval("dialog",el=>el.innerText),/v1 · Read-only/)
+    assert.ok(await page.$eval("dialog",el=>el.scrollWidth<=innerWidth))
+    assert.equal(await page.$eval('iframe',el=>el.getAttribute('sandbox')),'allow-scripts')
+  }
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(()=>!document.querySelector('dialog'))
+  assert.deepEqual(await page.evaluate(()=>[window.posts,window.pushes,window.saved]),before)
+  console.log('PASS: pinned artifact, exact retry, mismatched ID and version rejection, zero writes')
   console.log('PASS: native modal, responsive preview, viewport switcher, GitHub PR staging, sandbox, history, cancellation, draft, duplicate submit, conflict recovery and save')
 } finally {
   await browser.close()

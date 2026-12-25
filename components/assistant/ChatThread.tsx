@@ -147,7 +147,7 @@ function AnswerMessage({
   research?: ResearchReceipt
   answerId: string
   saved?: SavedArtifact
-  review?: () => void
+  review?: (version?: number) => void
   edit?:()=>void
   onRefine?: (draft: string) => void
   text: string
@@ -180,11 +180,15 @@ function AnswerMessage({
           {toolsUsed.map((name,i)=><p key={i} className="py-1">{name.replaceAll("_"," ")}</p>)}
         </details>}
       </div>
-      {saved && <button type="button" className={styles.saved} onClick={review} disabled={!review}>
-        <FilePenLine size={18} aria-hidden/>
-        <span><strong>{saved.title}</strong><small>Saved artifact · v{saved.version}</small></span>
-        Review latest <ChevronRight size={16} aria-hidden/>
-      </button>}
+      {saved && <div className={styles.saved}>
+        <button type="button" onClick={() => review?.()} disabled={!review}>
+          <FilePenLine size={18} aria-hidden/>
+          <span><strong>{saved.title}</strong><small>Saved artifact · v{saved.version}</small></span>
+          Review latest <ChevronRight size={16} aria-hidden/>
+        </button>
+        <button type="button" onClick={() => review?.(saved.version)} disabled={!review}
+          title={`Read the saved version of ${saved.title}`}>Open v{saved.version}</button>
+      </div>}
       <AnswerBody visible={visible} onRefine={onRefine} research={research?.answerId===answerId?research:undefined} />
       <SourceReceipts receipt={research} answerId={answerId} />
       {briefIds?.map((id) => (
@@ -319,7 +323,7 @@ export function ChatThread({
   const [away, setAway] = useState(false)
   const draft = useRef<{text:string; files:Attachment[]}>({text:"", files:[]})
   const [keyedSend,setKeyedSend] = useState(false)
-  const [reviewId, setReviewId] = useState<string>()
+  const [review, setReview] = useState<{id:string; version?:number}>()
   const [finished, setFinished] = useState(0)
   const { messages, sendMessage, status, error, clearError, setMessages, regenerate, stop } = useChat({
     id: `chat-${conversationId}-${agent.id}`,
@@ -552,7 +556,7 @@ export function ChatThread({
     if(!canEdit || meta?.kind==="tinker")continue
     const saved = meta?.saved
     if (saved && side) {
-      answers.set(saved.id, { title: saved.title + " · v" + saved.version, open: () => setReviewId(saved.id) })
+      answers.set(saved.id, { title: saved.title + " · v" + saved.version, open: () => setReview({id:saved.id,version:saved.version}) })
     }
     const source=sources.get(m.id)
     if(source && !saved && !meta?.briefIds?.length) answers.set(m.id,{
@@ -562,8 +566,8 @@ export function ChatThread({
   const uncertain = local.sending
   return (
     <div data-station-body className="flex min-h-0 flex-1">
-    {reviewId && <ArtifactReview id={reviewId}
-      onClose={() => {setReviewId(undefined); void onRefresh().catch(() => null)}}
+    {review && <ArtifactReview id={review.id} pinnedVersion={review.version}
+      onClose={() => {setReview(undefined); if (review.version === undefined) void onRefresh().catch(() => null)}}
       onSaved={() => {void onRefresh().catch(() => null)}} />}
     <Tinker requested={requested} catalogReady={catalog.loaded}
       onConsume={() => { setRequested(undefined); onSketchConsumed?.() }}
@@ -694,7 +698,7 @@ export function ChatThread({
                 key={message.id}
                 research={meta?.research} answerId={message.id}
                 saved={meta?.saved}
-                review={meta?.saved && !busy ? () => setReviewId(meta.saved?.id) : undefined}
+                review={meta?.saved && !busy ? version => setReview({id:meta.saved!.id,version}) : undefined}
                 edit={answers.get(message.id)?.open}
                 text={getText(message)}
                 agent={agents.find(a=>a.id===meta?.agent) ?? (meta?.kind==="result" && meta.agent ? {...agent,name:agentLabel(meta.agent)} : agent)}

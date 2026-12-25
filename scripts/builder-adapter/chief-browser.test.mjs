@@ -161,6 +161,23 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
   const size=width=>page.setViewport({width,height:width===890?620:900})
   const send=async text=>{await page.waitForSelector(composer);await page.focus(composer);await page.keyboard.sendCharacter(text);await page.keyboard.press("Enter")}
   const button=async text=>(await page.waitForFunction(label=>[...document.querySelectorAll("button")].reverse().find(b=>!b.disabled&&b.innerText.includes(label)),{},text)).asElement()
+  const openStationVersion=async version=>{
+    const before=writes.length
+    const control=await page.waitForFunction(v=>[...document.querySelectorAll("[data-ws-panel] .ws-sources button")]
+      .find(b=>!b.disabled && b.innerText.trim().endsWith("· v"+v)),{},version)
+    const request=page.waitForRequest(req=>req.method()==="GET" && new URL(req.url()).pathname.startsWith("/api/inbox/artifacts/"))
+    await control.asElement().click()
+    const url=new URL((await request).url())
+    assert.equal(url.search,"?version="+version)
+    const modal='dialog[open][data-pinned-version="'+version+'"]'
+    await page.waitForFunction(selector=>document.querySelector(selector+" iframe")?.srcdoc.includes("Partner forecast"),{},modal)
+    assert.equal(await page.$eval(modal+" iframe",el=>el.srcdoc.includes("Last contact")),version===2)
+    assert.equal(await page.$eval(modal,d=>!!d.querySelector("form,select,textarea,input")),false)
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("dialog[open]",{hidden:true})
+    assert.equal(writes.length,before)
+    return url.pathname
+  }
   const snap=async name=>{
     await new Promise(r=>setTimeout(r,350))
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
@@ -182,6 +199,7 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
     assert.equal(writes.length,1)
     await send(suite.prompts[0])
     await button("Saved artifact · v1")
+    const stationPath=await openStationVersion(1)
     await page.focus(composer)
     await page.keyboard.sendCharacter(delegate)
     await (await button("Saved artifact · v1")).click()
@@ -206,6 +224,53 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
     await page.reload()
     await button("Saved artifact · v2")
     await snap("return")
+    await t.test("reopen exact read-only versions or deliberately review latest",async()=>{
+      const before = writes.length
+      const reads = []
+      const record = req => {
+        const url = new URL(req.url())
+        if(req.method()==="GET" && url.pathname.startsWith("/api/inbox/artifacts/")) reads.push(url)
+      }
+      page.on("request",record)
+      try {
+        for(const width of [890,1099,1100,1440]){
+          await size(width)
+          for(const version of [1,2]){
+            const open=await button("Open v"+version)
+            await open.scrollIntoView()
+            assert.ok(await open.evaluate(el=>{
+              const r=el.getBoundingClientRect()
+              return r.left>=0 && r.right<=innerWidth && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+            }),"Version control at "+width)
+            await open.click()
+            await page.waitForFunction(v=>{
+              const d=document.querySelector("dialog[open][data-pinned-version]")
+              return d?.dataset.pinnedVersion===String(v) && d.querySelector("iframe")?.srcdoc.includes("Partner forecast")
+            },{},version)
+            assert.equal(reads.at(-1).searchParams.get("version"),String(version))
+            const state=await page.$eval("dialog[open]",d=>({
+              text:d.innerText, writable:!!d.querySelector("form,select,textarea,input"),
+              revised:d.querySelector("iframe").srcdoc.includes("Last contact")
+            }))
+            assert.match(state.text,/Read-only/)
+            assert.equal(state.writable,false)
+            assert.equal(state.revised,version===2)
+            await page.keyboard.press("Escape")
+            await page.waitForSelector("dialog[open]",{hidden:true})
+          }
+        }
+        assert.equal(await openStationVersion(2),stationPath)
+        assert.equal(new Set(reads.map(url=>url.pathname)).size,1)
+        assert.ok(reads.every(url=>url.searchParams.has("version")))
+        await (await button("Saved artifact · v1")).click()
+        await page.waitForSelector(note)
+        assert.ok(await page.$eval("dialog iframe",el=>el.srcdoc.includes("Last contact")))
+        assert.equal(reads.at(-1).search,"")
+        await page.keyboard.press("Escape")
+        await inputIs(composer,delegate)
+        assert.equal(writes.length,before)
+      } finally { page.off("request",record) }
+    })
     // Lose the assistant insert after the proposal commits. Reopening must
     // reconstruct the card from the proposal, without resubmitting anything.
     await db.query(`
@@ -266,7 +331,12 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
       assert.equal((await db.query("select id from messages where id=$1 and content=$2",[responseId,reply])).rowCount,1)
       const edited="Hello Fir, would Tuesday at 3 work? Please bring the pilot timeline."
       const edit=async expected=>{
-        await (await button("Edit draft")).click()
+        // After reload there are several Edit draft buttons. Bind the control
+        // to the answer and activate it by keyboard while the log settles.
+        const action=await page.waitForFunction(answer=>[...document.querySelectorAll("button")].find(b=>
+          b.innerText==="Edit draft" && !b.disabled && b.parentElement.parentElement.innerText.includes(answer)
+        ),{},reply)
+        await action.asElement().press("Enter")
         await inputIs(editor,expected)
       }
       await edit(reply)

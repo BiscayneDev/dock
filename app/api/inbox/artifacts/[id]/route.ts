@@ -12,8 +12,10 @@ function reply(status: number, body: unknown = null) {
 export async function GET(req: Request, { params }: Params) {
   const ctx = await assistantContext()
   if (!ctx) return reply(401)
-  const v = new URL(req.url).searchParams.get("version")
-  const doc = await load(ctx, (await params).id, v === null ? undefined : Number(v))
+  const versions = new URL(req.url).searchParams.getAll("version")
+  const [v] = versions
+  if (versions.length > 1 || (v !== undefined && (!/^[1-9]\d*$/.test(v) || !Number.isSafeInteger(Number(v))))) return reply(400)
+  const doc = await load(ctx, (await params).id, v === undefined ? undefined : Number(v))
   return doc
     ? reply(200, { ...doc.artifact, history: doc.history, landingBinding: doc.landingBinding })
     : reply(404)

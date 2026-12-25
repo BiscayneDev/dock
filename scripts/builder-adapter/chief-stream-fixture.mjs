@@ -64,6 +64,11 @@ export async function startChief(t) {
     `)
   })
   t.after(() => rmSync(directory, { recursive: true, force: true }))
+  return bindChief({db,session})
+}
+
+// Share one loopback database with the approval runner in desktop acceptance tests.
+export async function bindChief({db,session}) {
   process.env.VERCEL = "1" // disable file shadows
   delete process.env.SHIPYARD_INFERENCE_URL
   const reconnect = async () => {
