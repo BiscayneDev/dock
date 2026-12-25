@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
+import { withSettlement } from "@/lib/venture-settlement"
 import {
   loadProfile,
   loadVentureProfile,
@@ -323,7 +324,7 @@ export async function loadHydratedVenturePlaybook(
   const profileSnapshot = profileViewToVentureSnapshot(effectiveProfile, projectGoal)
   const effectiveGoal = profileSnapshot.goal || projectGoal
 
-  return buildVenturePlaybook({
+  const book = buildVenturePlaybook({
     projectId,
     name: projectName,
     goal: effectiveGoal,
@@ -333,6 +334,7 @@ export async function loadHydratedVenturePlaybook(
     briefs,
     readiness,
   })
+  return withSettlement(supabase, workspaceId, book, options?.isOwner === true)
 }
 
 export async function listWorkspaceVentures(
@@ -523,5 +525,10 @@ export async function listWorkspaceVentures(
     (requestedId ? hydratedById.get(requestedId) : null) ??
     (ventures.length > 0 ? (hydratedById.get(ventures[0].projectId) ?? null) : null)
 
-  return { ventures, activeVenture }
+  return {
+    ventures,
+    activeVenture: activeVenture
+      ? await withSettlement(supabase, workspaceId, activeVenture, options?.isOwner === true)
+      : null,
+  }
 }
