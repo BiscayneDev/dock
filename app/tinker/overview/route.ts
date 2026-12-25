@@ -1,11 +1,11 @@
-import {publisherContext} from "@/lib/tinker/access"
+import {publisherContext,weeklyReadContext} from "@/lib/tinker/access"
 import {weeklyTeam} from "@/lib/weekly-review"
 import {updatePrompt} from "@/lib/tinker/flow"
 import {trackerCheck} from "@/lib/tinker/records"
 
 // Keep task outputs, private notes and raw payloads out of the artifact.
-export async function GET() {
-  const ctx=await publisherContext()
+export async function GET(request:Request) {
+  const ctx=await weeklyReadContext(request,publisherContext)
   if(!ctx)return new Response(null,{status:403})
   const scope={workspace_id:ctx.workspaceId,owner_id:ctx.userId}
   const runs=()=>ctx.supabase.from("task_runs")

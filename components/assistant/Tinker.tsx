@@ -1,10 +1,11 @@
 "use client"
 import {TrackerCheck} from "./TrackerCheck"
 
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
-import { useSearchParams } from "next/navigation"
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { Ellipsis, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle } from "lucide-react"
+import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
 import { getText, type AgentDef } from "./shared"
@@ -20,6 +21,7 @@ export function TinkerToggle({open, change}:{open:boolean; change:(open:boolean)
 }
 
 type Props = {
+  identity?:DraftScope
   model:string|null; open:boolean; conversationId:string; agent:AgentDef
   composer:(canvas?:CanvasControls)=>ReactNode; input:string; setInput:(value:string)=>void
   busy:boolean; messages:UIMessage[]; refresh:()=>Promise<void>; scroll:()=>void
@@ -27,7 +29,10 @@ type Props = {
   requested?:string; catalogReady:boolean; onConsume:()=>void
 }
 type Turn = {id:string; prompt:string; agent:string; name:string}
-export function Tinker({model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,requested,catalogReady,onConsume}:Props) {
+export function Tinker({identity,model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,requested,catalogReady,onConsume}:Props) {
+  const binding=identity && JSON.stringify(["tinker:v1",identity.workspaceId,identity.userId,conversationId,identity.projectId])
+  const [verified,setVerified]=useState<{binding:string;scope:string}>()
+  const scope=binding && binding===verified?.binding ? verified.scope : undefined
   const frame = useRef<HTMLIFrameElement>(null)
   const [ready,setReady] = useState(false)
   const [wasMounted,setWasMounted] = useState(open)
@@ -36,6 +41,7 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
   const [error,setError] = useState("")
   const [turn,setTurn] = useState<Turn>()
   const lastJump = useRef<Props["jump"]>(undefined)
+  const router = useRouter()
   const build = useSearchParams().get("build")
   const [expanded,setExpanded]=useState(!!build)
   const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;items:{id:string;name:string;version:number;compare:boolean}[]}>({current:"",tracker:false,reader:true,items:[]})
@@ -47,43 +53,67 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
   const full=open && expanded && (!!current || !ready || sync.text==="Syncing…") && !error && !turn && !sync.warning
   const focus=()=>base.current?.querySelector("textarea")?.focus({preventScroll:true})
   const mounted = open || !!turn
-  if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
-  function post(action:string, data:Record<string,unknown>={}) {
-    frame.current?.contentWindow?.postMessage({action,...data},location.origin)
-  }
+  const synced=!!scope && ready && sync.text==="Synced" && !sync.warning
+  const submitted=useRef(false)
+  const completed=useRef<string|undefined>(undefined)
+  useEffect(()=>{
+    if(!mounted || !binding)return
+    let active=true
+    void globalThis.crypto?.subtle?.digest("SHA-256",new TextEncoder().encode(binding)).then(hash=>{
+      if(active)setVerified({binding,scope:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")})
+    }).catch(()=>{if(active)setError("Could not verify this canvas.")})
+    return ()=>{active=false}
+  },[mounted,binding])
+  if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setArtifact({current:"",tracker:false,reader:true,items:[]});setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
+  const post=useCallback((action:string, data:Record<string,unknown>={})=>{
+    frame.current?.contentWindow?.postMessage({action,...data,scope},location.origin)
+  },[scope])
   useEffect(()=>{
     if(!mounted){focused.current=null;return}
-    const timer = window.setTimeout(()=>{if(!ready)setError("Artifact unavailable. Reload Dock to reconnect.")},10000)
+    const timer = window.setTimeout(()=>{if(!ready)setError(previous=>previous || "Artifact unavailable. Reload Dock to reconnect.")},10000)
     function receive(e:MessageEvent) {
       if(e.origin!==location.origin || e.source!==frame.current?.contentWindow || e.data?.channel!=="dock-canvas") return
       const data=e.data
+      if(!scope || data.scope!==scope)return
       if(data.event==="weekly-inbox"){
-        location.assign("/inbox"+(typeof data.decision==="string"&&/^[a-f0-9-]{36}$/i.test(data.decision)?"?d="+data.decision:""))
+        router.push("/inbox"+(typeof data.decision==="string"&&/^[a-f0-9-]{36}$/i.test(data.decision)?"?d="+data.decision:""))
         return
       }
       if(data.event==="artifacts"){setArtifact(data);return}
-      if(data.event==="sync"){setRevision(data.revision);setSync({text:data.text,warning:!!data.warning});return}
+      if(data.event==="sync"){
+        setRevision(data.revision)
+        setSync({text:data.text,warning:!!data.warning})
+        if(data.revoked){
+          setReady(false)
+          setSelection("")
+          setArtifact({current:"",tracker:false,reader:true,items:[]})
+          setError("Canvas access changed. Reload Dock to check your workspace.")
+          if(turn){setTurn(undefined);submitted.current=false}
+        }
+        return
+      }
       if(data.event==="ready"){setReady(true);setError("");setSelection(data.selection);return}
       if(data.event==="selection"){setSelection(data.selection);return}
       if(data.event==="draft"){setExpanded(false);setInput(data.text);focus();return}
       if(data.event==="notice"){setError(data.text);return}
-      if(!turn || turn.id!==data.id)return
+      if(!turn || turn.id!==data.id || completed.current===turn.id)return
       if(data.event==="progress"){setProgress(data.text);return}
       if(data.event==="failed"){
-        setError(data.text);setTurn(undefined);setInput(turn.prompt);return
+        submitted.current=false;setError(data.text);setTurn(undefined);setInput(turn.prompt);return
       }
       if(data.event!=="done")return
+      completed.current=turn.id
       setProgress("Saving conversation…")
       fetch("/tinker/turn",{method:"POST",headers:{"Content-Type":"application/json","x-tinker":"1"},
-        body:JSON.stringify({conversationId,agent:turn.agent,prompt:turn.prompt,reply:data.text,experiment:data.experiment})})
+        body:JSON.stringify({scope,conversationId,agent:turn.agent,prompt:turn.prompt,reply:data.text,experiment:data.experiment})})
         .then(async r=>{if(!r.ok)throw Error();await refresh();requestAnimationFrame(scroll)})
         .catch(()=>setError("Could not sync the conversation. Check the local artifact before reloading."))
-        .finally(()=>{setTurn(undefined);focus()})
+        .finally(()=>{submitted.current=false;setTurn(undefined);focus()})
     }
     window.addEventListener("message",receive)
     if(!ready)post("hello")
     return ()=>{window.clearTimeout(timer);window.removeEventListener("message",receive)}
-  },[mounted,ready,turn,conversationId,setInput,refresh,scroll])
+  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router])
   useEffect(()=>{
     if(open&&!full){requestAnimationFrame(scroll);focus()}
   },[open,messages,scroll,full])
@@ -91,14 +121,14 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     if(ready && open && sync.text === "Synced" && jump && lastJump.current!==jump){
       lastJump.current=jump;post("focus",{experiment:jump.id})
     }
-  },[jump,open,ready,sync.text])
+  },[jump,open,ready,sync.text,post])
   // Let the remote layout arrive before opening a revision on a new device.
   useEffect(()=>{
     if (ready && open && sync.text === "Synced" && build && /^[a-f0-9-]{36}$/.test(build) && focused.current !== build) {
       focused.current = build
       post("focus", {experiment: build})
     }
-  }, [ready, open, sync.text, build])
+  }, [ready, open, sync.text, build, post])
   // Claim each handoff before posting. Repeated iframe ready messages and
   // Strict Mode effects must never enqueue a second build.
   const claimed = useRef(false)
@@ -113,16 +143,17 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
     }
     if (claimed.current) return
     // Changing the prompt or switching back to Chat cancels a pending handoff.
-    const cancelled = !open || input !== requested
-    if (!cancelled && (!ready || sync.text !== "Synced" || !catalogReady || busy || turn)) return
+    const cancelled = !open || input !== requested || sync.warning || !!error || !binding
+    if (!cancelled && (!synced || !catalogReady || busy || turn)) return
     claimed.current = true
     consume(!cancelled)
-  }, [requested, open, input, ready, sync.text, catalogReady, busy, turn])
+  }, [requested, open, input, synced, sync.warning, error, binding, catalogReady, busy, turn])
   function send(){
     if(turn){post("stop");return}
     const prompt=input.trim()
     if(prompt.length<5 || prompt.length>1400){setError("Use 5 to 1,400 characters for a build.");return}
-    if(!ready || busy)return
+    if(!synced || busy || submitted.current)return
+    submitted.current=true
     const next={prompt,id:crypto.randomUUID(),agent:agent.id,name:agent.name}
     setTurn(next);setProgress("Reading your idea…");setError("");setInput("")
     const context=messages.slice(-6).map(m=>m.role+" · "+getText(m).split("--- Attached:")[0].slice(-650)).join("\n").slice(-1350)
@@ -141,9 +172,11 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
         {open && turn && <div className={s.status} role="status">
           <span>{turn.prompt}</span><b>{progress}</b>
         </div>}
-        {open && artifact.tracker && current && <TrackerCheck resync={()=>post("sync")} key={current.id+":"+revision} canvasId={conversationId} toolId={current.id} synced={sync.text==="Synced"}/>}
+        {open && synced && scope && artifact.tracker && current && <TrackerCheck
+          key={scope+":"+current.id+":"+revision} scope={scope} canvasId={conversationId}
+          toolId={current.id} synced={synced} resync={()=>post("sync")}/>}
         {composer(open ? {send,selection,clear:()=>post("clear"),tools:()=>post("tools"),fit:artifact.reader?undefined:()=>post("fit"),recent:()=>post("recent"),
-          busy:!ready||!!turn||!!requested,stop:turn?()=>post("stop"):undefined} : undefined)}
+          busy:!synced||!!turn||!!requested,stop:turn?()=>post("stop"):undefined} : undefined)}
         {open && <div className={s.sync}>
           <button type="button" onClick={()=>post("sync")} data-warning={sync.warning} aria-live="polite">
             {sync.warning?<CloudOff size={14}/>:sync.text==="Synced"?<CloudCheck size={14}/>:<LoaderCircle size={14}/>}
@@ -171,8 +204,8 @@ export function Tinker({model,open,conversationId,agent,composer,input,setInput,
         {full && <button title={sync.text} aria-label={sync.text} onClick={()=>post("sync")}>{sync.text==="Synced"?<CloudCheck size={16}/>:<LoaderCircle size={16}/>}</button>}
         {current && <button aria-label="Artifact options" title="Artifact options" onClick={()=>post("options")}><Ellipsis size={18}/></button>}
       </div>
-      <iframe ref={frame} className={s.canvas} title="Tinker artifact"
-        onLoad={()=>post("hello")} src={"/tinker?thread="+encodeURIComponent(conversationId)}/>
+      {!binding ? <p role="alert">Open your own conversation to use Tinker.</p> : scope && <iframe ref={frame} className={s.canvas} title="Tinker artifact"
+        onLoad={()=>post("hello")} src={"/tinker?thread="+encodeURIComponent(conversationId)+"&expectedScope="+scope}/>}
     </section>}
   </div>
 }

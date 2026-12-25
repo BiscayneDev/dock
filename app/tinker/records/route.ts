@@ -2,7 +2,7 @@ import { syncTracker } from "@/lib/tinker/automation"
 import { updatePrompt } from "@/lib/tinker/flow"
 import { key } from "@/lib/tinker/stable-id"
 import { after } from "next/server"
-import { publisherContext } from "@/lib/tinker/access"
+import { canvasBinding, publisherContext } from "@/lib/tinker/access"
 import { adminClient } from "@/lib/tenancy"
 import { enqueueRun } from "@/lib/queue"
 import { resolveModelRef } from "@/lib/inference"
@@ -28,6 +28,8 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null)
   if (!isUuid(body?.canvasId) || !isUuid(body?.toolId)) return json({}, 400)
   const { toolId, canvasId } = body
+  const binding = await canvasBinding(ctx, canvasId)
+  if (!binding || binding.scope !== body.scope) return json({}, 403)
   const admin = adminClient()
   const scope = { workspaceId: ctx.workspaceId, ownerId: ctx.userId }
   const result = await readRecords(admin, scope, { canvasId, toolId })

@@ -20,25 +20,28 @@ test('assembled inline canvas parses',()=>{
   new Script(code.slice(code.indexOf('<script>')+8,code.lastIndexOf('</script>')))
 })
 test('two independent device caches restore notes and protect concurrent edits',async()=>{
+  const scope='a'.repeat(64)
   let server={revision:0}
   const fetch=async(_,opts)=>{
     const req=JSON.parse(opts.body)
+    assert.equal(req.scope,scope)
     if(req.action==='save'){
       if(req.revision!==server.revision)return new Response(null,{status:409})
       server={snapshot:req.snapshot,revision:server.revision+1}
     }
-    return Response.json(req.revision===server.revision?{revision:req.revision}:server)
+    return Response.json({scope,...(req.revision===server.revision?{revision:req.revision}:server)})
   }
   const settle=()=>new Promise(r=>setImmediate(r))
   function device(board){
     const cache=new Map(),events=[],timers=[]
-    const ctx={board,fetch,AbortSignal,key:'thread',location:{search:'?thread=abc'},URLSearchParams,
+    if(board.items.length)cache.set('tinker-05/'+scope+'/sync',JSON.stringify({revision:0,dirty:true,board}))
+    const ctx={board:{items:[],lines:[]},fetch,AbortSignal,scope,revoked:false,canvasSynced:false,start(){ctx.visible=ctx.board.items[0]?.id},location:{search:'?thread=abc'},URLSearchParams,
       localStorage:{getItem:k=>cache.get(k)??null,setItem:(k,v)=>cache.set(k,v)},
       window:{addEventListener(){}},document:{hidden:false,addEventListener(){}},notifyDock:(_,v)=>events.push(v.text),
       setInterval:fn=>{ctx.poll=fn},setTimeout:fn=>timers.push(fn),clearTimeout(){},parts:()=>[],
       reading:()=>true,pickable:c=>c.kind==='html',center:c=>{ctx.visible=c.id},refreshPick(){},
       storage:true,selected:new Set(),undo:[],active:null,building:false,drag:null,D:{open:false},render(){},fit(){}}
-    const edit=runInNewContext('('+syncCanvas.toString()+')()',ctx)
+    const edit=runInNewContext('('+syncCanvas.toString()+')(scope,start)',ctx)
     return {ctx,events,timers,edit}
   }
   const a=device({items:[{...note}],lines:[]})

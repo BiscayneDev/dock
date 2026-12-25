@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   const { runId, htmlHash, passed } = body
   if (typeof runId !== "string" || !isUuid(runId) || typeof passed !== "boolean" || typeof htmlHash !== "string" ||
       !/^[a-f0-9]{64}$/.test(htmlHash) ||
-      Object.keys(body).some(key => !["conversationId", "runId", "htmlHash", "passed"].includes(key))) {
+      Object.keys(body).some(key => !["conversationId", "scope", "runId", "htmlHash", "passed"].includes(key))) {
     return reply(400)
   }
 

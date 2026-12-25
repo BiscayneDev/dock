@@ -11,7 +11,7 @@ const read = name => readFileSync(new URL("../app/tinker/" + name, import.meta.u
 const hash = input => createHash("sha256").update(input).digest("hex")
 const runId = "e966bec6-4c90-47fd-a57e-5b9a71a56b01"
 const html = '<!doctype html><html><body><button data-smoke onclick="this.textContent=2">1</button><script>let x=0</script></body></html>'
-const body = { conversationId: "thread", runId, htmlHash: hash(html), passed: true }
+const body = { conversationId: "thread", scope:hash("fixture"), runId, htmlHash: hash(html), passed: true }
 const row = { id:runId, workspace_id:"ws", owner_id:"owner", status:"succeeded", output:"\n" + html,
   payload:{ tinker:{ version:1, chief:"chief", parentRunId:null } } }
 
@@ -81,7 +81,7 @@ const reporting = section("async function htmlDigest(", "function checkHTML(")
 test("the canvas retries failed persistence without rechecking or leaking HTML", async () => {
   const attempts = []
   const context = {
-    crypto, TextEncoder, URLSearchParams, location:{search:"?thread=thread"},
+    crypto, TextEncoder, URLSearchParams, canvasScope:body.scope, location:{search:"?thread=thread"},
     fetch:async (url,opts) => {
       assert.equal(url,"/tinker/preview-check")
       assert.equal(opts.keepalive,true)
@@ -132,7 +132,7 @@ test("real sandbox smoke probe separates working and inert buttons", {skip:!proc
 test("instant previews count only after an identical saved commit", async () => {
   const reports=[]
   const ctx = {
-    building:false, controller:null, dockTurn:{fresh:true}, embedded:true, queuedBuilds:100,
+    building:false, controller:null, dockTurn:{fresh:true}, embedded:true, queuedBuilds:100, canvasSynced:true, revoked:false,
     $:selector=>({value:selector==="#ask"?"Build a CRM":"auto"}), AbortController,
     statusLine(){}, refreshPick(){}, notifyDock(){}, checkHTML:async()=>{},
     runRequest:async action=>action==="prepare"?{available:true,html}:{runId,html:"different"},
@@ -148,4 +148,42 @@ test("instant previews count only after an identical saved commit", async () => 
   ctx.checkHTML=async()=>{throw Error("Failed")}
   await submit(event)
   assert.equal(reports.length,1)
+})
+
+
+test("a direct Tinker submission waits for a synchronized and authorized canvas",async()=>{
+  const attempts=[]
+  const ctx={
+    building:false, dockTurn:{fresh:true}, embedded:true, queuedBuilds:100,
+    $:()=>({value:"Build a CRM"}), AbortController, notifyDock(){},
+    statusLine(){}, refreshPick(){}, controller:null,
+    runRequest:async action=>attempts.push(action),
+  }
+  const submit=runInNewContext(section("async function submitChief(", "function setupChief(")+"\nsubmitChief",ctx)
+  for(const [canvasSynced,revoked] of [[false,false],[true,true]]){
+    Object.assign(ctx,{canvasSynced,revoked})
+    await submit({preventDefault(){}})
+  }
+  assert.deepEqual(attempts,[])
+})
+
+test("a mismatched run or edited parent never opens, confirms or queues a revision",async()=>{
+  let revision={runId:"different",html}
+  const actions=[]
+  const ctx={
+    queuedBuilds:100,board:{items:[{runId,html}]},selected:new Set(),refreshPick(){},center(){},
+    runRequest:async action=>{ actions.push(action);return revision },
+    confirm:()=>{actions.push("confirm");return true},
+  }
+  const open=runInNewContext(opening+"\nopenRun",ctx)
+  const queue=runInNewContext(section("async function queueBuild(", "function pick(")+"\nqueueBuild",ctx)
+  await assert.rejects(open(runId),/different revision/)
+  for(const saved of [{runId:"different",html},{runId,html:html+"edited"}]){
+    revision=saved
+    await assert.rejects(queue("Revise",[{runId,html}]),/differs/)
+  }
+  assert.deepEqual(actions,["open","open","open"])
+  revision={runId,html}
+  await queue("Revise",[{runId,html}])
+  assert.deepEqual(actions.slice(3),["open","confirm","build"])
 })

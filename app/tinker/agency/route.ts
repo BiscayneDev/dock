@@ -1,6 +1,6 @@
 import {randomBytes} from "node:crypto"
 import {publisherStore} from "@/lib/tinker/agency-store"
-import {publisherContext} from "@/lib/tinker/access"
+import {canvasBinding,publisherContext,standaloneScope} from "@/lib/tinker/access"
 import {agency,ReconnectRequired,exchange,rpc,seal,unseal,verifyIdentity,type Login} from "@/lib/tinker/agency-auth"
 import {digest,pack,snapshot} from "@/lib/tinker/package"
 import {readRevision} from "@/lib/tinker/runs"
@@ -21,6 +21,11 @@ export async function POST(request:Request){
   const body=await request.json().catch(()=>null)
   if(!body || typeof body.action!=="string")return fail("Invalid request",400)
   const {action,runId}=body
+  if(action==="review" || action==="publish"){
+    const expected=body.conversationId===null ? standaloneScope(ctx)
+      : isUuid(body.conversationId) ? (await canvasBinding(ctx,body.conversationId))?.scope : null
+    if(!expected || body.scope!==expected)return fail("Canvas access changed. Reload Dock.",403)
+  }
   const {root,acquire,release,load,save,validate}=publisherStore(ctx,key,handle)
   if(action==="connect"){
     const verifier=randomBytes(40).toString("base64url"),state=randomBytes(24).toString("base64url")

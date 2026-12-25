@@ -39,4 +39,4 @@ for attempt in {1..30}; do
 done
 kill -0 "$pid"
 "${clean[@]}" CHROME_PATH="$CHROME_PATH" POSTGREST_BIN="$POSTGREST_BIN" DOCK_CHIEF_BROWSER=1 \
-  node --test --test-concurrency=1 scripts/builder-adapter/{chief-browser,chief-home,chief-journey}.test.mjs
+  node --test --test-concurrency=1 scripts/builder-adapter/{chief-browser,chief-home,chief-journey,chief-tinker}.test.mjs

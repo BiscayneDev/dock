@@ -23,11 +23,13 @@ type Check = {
   error?: string
 }
 export function TrackerCheck({
+  scope,
   canvasId,
   toolId,
   synced,
   resync,
 }: {
+  scope: string
   canvasId: string
   toolId: string
   synced: boolean
@@ -40,8 +42,12 @@ export function TrackerCheck({
     const res = await fetch("/tinker/records", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-tinker": "1" },
-      body: JSON.stringify({ action, canvasId, toolId, ...extra }),
+      body: JSON.stringify({ action, canvasId, toolId, ...extra, scope }),
     })
+    if (res.status === 403) {
+      resync()
+      throw Error("Canvas access changed. Reload Dock.")
+    }
     const data = await res.json()
     if (!res.ok) throw Error(data.error || "Crew check unavailable.")
     return data as Check
@@ -70,9 +76,9 @@ export function TrackerCheck({
       gone = true
       clearTimeout(timer)
     }
-    // request only depends on the two scoped IDs.
+    // The parent remounts this control when the scope, tool or revision changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasId, toolId, synced, refresh])
+  }, [scope, canvasId, toolId, synced, refresh])
   const { tool, run } = view
   if (!tool)
     return view.error ? (
@@ -93,7 +99,7 @@ export function TrackerCheck({
       resync()
       setRefresh((n) => n + 1)
     } catch (e) {
-      setView({ ...view, error: (e as Error).message })
+      setView({ error: (e as Error).message })
     } finally {
       setBusy(false)
     }
@@ -110,7 +116,7 @@ export function TrackerCheck({
       setView(data)
       setRefresh((n) => n + 1)
     } catch (e) {
-      setView({ ...view, error: (e as Error).message })
+      setView({ error: (e as Error).message })
     } finally {
       setBusy(false)
     }

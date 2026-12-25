@@ -1,5 +1,5 @@
 import {redirect} from "next/navigation"
-import {publisherContext} from "@/lib/tinker/access"
+import {canvasBinding,publisherContext} from "@/lib/tinker/access"
 import {adminClient} from "@/lib/tenancy"
 import {key} from "@/lib/tinker/stable-id"
 import { embeddedTypography } from "@/lib/embedded-typography"
@@ -23,8 +23,10 @@ export default async function HomePage(){
     const id=board.conversation_id
     const first=board.first as {id:string;sourceReview:string;trackerState:string}
     if(!first||first.id!==key(id+"/card")||key([ctx.workspaceId,ctx.userId,first.sourceReview,"actions"].join("/"))!==id)continue
+    const binding=await canvasBinding(ctx,id)
+    if(!binding)continue
     const sync=board.automation as {tool:string;at:string}|null
-    return <Home typography={typography} key={id} tracker={{id,tool:first.id,state:first.trackerState,revision:board.revision,at:sync?.tool===first.id?sync.at:null}}/>
+    return <Home typography={typography} key={binding.scope} tracker={{id,scope:binding.scope,tool:first.id,state:first.trackerState,revision:board.revision,at:sync?.tool===first.id?sync.at:null}}/>
   }
   return <Home typography={typography} unavailable={!!error}/>
 }
