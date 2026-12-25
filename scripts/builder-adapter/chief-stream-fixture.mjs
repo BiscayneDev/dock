@@ -22,7 +22,7 @@ const stubs = {
     export const parseModelRef = null, listConfiguredProviders = null, buildModel = null
   `,
   "@/lib/conversations": `
-    export const deleteConversation=null, updateConversation=null, appendEvent=null, appendMessage=null, ensureConversation=null, finishRun=null, startRun=null,
+    export const createConversation=null, deleteConversation=null, updateConversation=null, appendEvent=null, appendMessage=null, ensureConversation=null, finishRun=null, startRun=null,
       listConversations=async()=>[], getConversation=async()=>null
   `,
   "@/lib/shipyard-connect-server": "export const resolveRuntimeShipyardKey = async () => null, inferenceOrigin = null",
@@ -37,7 +37,7 @@ const stubs = {
       loadWorkspaceVenturePnl=null, stageCommerceProposalDecision=async a=>globalThis.chiefStreamFixture.stage(a)
   `,
   "./tinker/automation.ts": "export const writeProgress=async (...a)=>globalThis.chiefStreamFixture.update(...a)",
-  "@/lib/worker-tools": "export const executePublicWebSearch=null",
+  "@/lib/worker-tools": "export const executePublicWebSearch=(...args)=>globalThis.chiefStreamFixture.search(...args)",
   "@/lib/creator-permissions-server": "export const resolveCreatorPermissions=null",
 }
 registerHooks({
@@ -71,5 +71,5 @@ export async function startChief(t) {
     return store.assistantContext()
   }
   const ctx = await reconnect()
-  return {fixture,store,detailForUser,POST,db,reconnect,ctx}
+  return {fixture,session,store,detailForUser,POST,db,reconnect,ctx}
 }

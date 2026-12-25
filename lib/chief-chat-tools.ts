@@ -30,6 +30,7 @@ import {
   MAX_HTML_PREVIEW_BYTES,
   validateHtmlPreviewPayload,
 } from "@/lib/html-preview-pure"
+import { SourceRecords } from "./chief-sources.ts"
 import { executePublicWebSearch } from "@/lib/worker-tools"
 import { resolveCreatorPermissions } from "@/lib/creator-permissions-server"
 
@@ -51,6 +52,7 @@ export interface ChiefExecutiveToolBundle {
   stagedBriefIds: string[]
   htmlPreviews: StagedHtmlPreview[]
   usedTools: string[]
+  sources: SourceRecords
   toolSpans: ChiefToolSpan[]
 }
 
@@ -68,6 +70,7 @@ export function buildChiefExecutiveTools(input: {
   const stagedBriefIds: string[] = []
   const maxBudgetCents = Math.min(200, maxBriefBudgetCents())
   const htmlPreviews: StagedHtmlPreview[] = []
+  const sources = new SourceRecords()
   const usedTools: string[] = []
   const toolSpans: ChiefToolSpan[] = []
 
@@ -114,7 +117,7 @@ export function buildChiefExecutiveTools(input: {
         required: ["query"],
       }),
       execute: async ({ query, limit }) =>
-        withSpan("web_search", () => executePublicWebSearch(query, limit ?? 5)),
+        withSpan("web_search", () => sources.search(() => executePublicWebSearch(query, limit ?? 5))),
     }),
 
     google_calendar_events: tool({
@@ -629,5 +632,5 @@ export function buildChiefExecutiveTools(input: {
   for (const name of ["tinker_update", "create_usdc_paylink", "propose_x402_endpoint"]) {
     if (name !== mutation?.tool) delete tools[name]
   }
-  return { tools, stagedBriefIds, htmlPreviews, usedTools, toolSpans }
+  return { tools, sources, stagedBriefIds, htmlPreviews, usedTools, toolSpans }
 }

@@ -42,7 +42,7 @@ export function Directory({projects,goal,select}:{projects:ProjectOption[];goal?
 }
 
 const work=(id:string)=>"/work?tab=projects&venture="+encodeURIComponent(id)
-export type Sheet = {source:string;text:string;reading?:boolean}
+export type Sheet = {source:string;text:string;reading?:boolean;sourceId?:string;key?:string;revision?:string;status?:"saved"|"failed"|"conflict"|"restored"}
 export function Station({compact,project,goal,sheet,update,activity,propose,busy,answers}:{
   compact?:boolean;project?:ProjectOption;goal?:string;sheet:Sheet|null;update:(sheet:Sheet|null)=>void
   activity:ReactNode;propose?:(text:string)=>void;busy:boolean
@@ -74,14 +74,14 @@ export function Station({compact,project,goal,sheet,update,activity,propose,busy
   },[sheet,update])
   useEffect(()=>{editor.current?.focus()},[sheet?.source,sheet?.reading])
   useEffect(()=>{
-    if(!sheet || sheet.source===sheet.text)return
+    if(!sheet || sheet.source===sheet.text || sheet.status==="saved" || sheet.status==="restored")return
     const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true}
     window.addEventListener("beforeunload",warn)
     return ()=>window.removeEventListener("beforeunload",warn)
   },[sheet])
   const name=project?.name || "Conversation"
   function close(){
-    if(sheet && sheet.text!==sheet.source && !window.confirm("Discard your changes to this draft?"))return
+    if(sheet && sheet.status!=="saved" && sheet.status!=="restored" && sheet.text!==sheet.source && !window.confirm("Discard your changes to this draft?"))return
     hide(false)
     update(null)
   }
@@ -111,7 +111,17 @@ export function Station({compact,project,goal,sheet,update,activity,propose,busy
         <button onClick={()=>setPreview(!preview)}>{preview?"Edit":"Preview"}</button></div>
       {preview?<div className={s.preview}><Prose text={sheet.text}/></div>:
       <textarea aria-label="Working draft" ref={editor} value={sheet.text} onChange={e=>update({...sheet,text:e.target.value})}/>}
-      <small>Temporary draft · Download to keep your edits</small>
+      <small role="status">
+        {sheet.status==="restored"?"Restored from this device":sheet.status==="saved"?"Saved on this device":
+          sheet.status==="conflict"?"Another tab has newer edits. This copy is unsaved.":
+          sheet.status==="failed"?"Not saved on this device. Download to keep edits.":"Working copy · Original unchanged"}
+        {sheet.text!==sheet.source && <button type="button" className="underline" onClick={()=>{
+          if(window.confirm("Discard your edits and restore the original answer?")){
+            setPreview(false)
+            update({...sheet,text:sheet.source})
+          }
+        }}>Discard edits</button>}
+      </small>
       <footer>
         <button onClick={async()=>{try{await navigator.clipboard.writeText(sheet.text);label("Copied")}catch{label("Copy failed")}setTimeout(()=>label("Copy"),1800)}}>
           {copy==="Copied"?<Check size={15}/>:<Clipboard size={15}/>}{copy}

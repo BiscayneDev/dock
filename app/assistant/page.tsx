@@ -1,6 +1,7 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { draftKey, readDraft, saveDraft, type DraftScope } from "@/lib/device-draft"
 import { consumeExploreDraft } from "@/lib/explore-draft"
 import { useRouter, useSearchParams } from "next/navigation"
 import styles from "./Chief.module.css"
@@ -53,6 +54,7 @@ const ink = { color: "var(--ink)" }
 interface WorkspaceAgents {
   mainGoal?: string
   workspaceId: string
+  viewerId?: string
   chief: { id: string; displayName: string; role: string; runtimeAgent: string } | null
 }
 
@@ -73,6 +75,7 @@ function useAgents() {
   const router = useRouter()
   const [fileRoster, setFileRoster] = useState<AgentRecord[]>([])
   const [workspace, setWorkspace] = useState<WorkspaceAgents | null>(null)
+  const [identityFailed, setIdentityFailed] = useState(false)
   const chief = workspace?.chief
   useEffect(() => {
     let cancelled = false
@@ -85,14 +88,15 @@ function useAgents() {
     fetch("/api/workspace", { cache: "no-store" })
       .then((r) => (r.ok ? (r.json() as Promise<WorkspaceAgents>) : null))
       .then((ws) => {
-        if (cancelled || !ws) return
+        if (cancelled) return
+        if (!ws?.viewerId || !ws.workspaceId) return setIdentityFailed(true)
         if (!ws.chief) {
           router.replace("/onboarding")
           return
         }
         setWorkspace(ws)
       })
-      .catch(() => null)
+      .catch(() => { if (!cancelled) setIdentityFailed(true) })
     return () => {
       cancelled = true
     }
@@ -118,7 +122,7 @@ function useAgents() {
         : AGENTS.map((a) => ({ ...a, emoji: "" })),
     [roster],
   )
-  return { agents, goal: workspace?.mainGoal, workspaceId: workspace?.workspaceId }
+  return { agents, identityFailed, goal: workspace?.mainGoal, workspaceId: workspace?.workspaceId, viewerId: workspace?.viewerId }
 }
 
 function useIntegrations(): IntegrationStatus[] {
@@ -177,7 +181,14 @@ function defaultAgent(agents: AgentDef[]): AgentDef {
   return base.emoji ? { ...base, emoji: "" } : base
 }
 
-type FirstMessage = { conversationId: string; text: string; tinker?: string }
+type FirstMessage = { conversationId: string; text: string; tinker?: string; clientId?: string }
+
+function matchesScope(scope:DraftScope|undefined,viewerId:string|undefined,workspaceId:string|undefined,
+  conversationId:string,projectId:string|null,agent:string):scope is DraftScope {
+  return !!scope && scope.mode==="hosted" && !!viewerId && !!workspaceId &&
+    scope.userId===viewerId && scope.workspaceId===workspaceId && scope.conversationId===conversationId &&
+    scope.agent===agent && scope.projectId===projectId
+}
 
 function HomeView({
   agents,
@@ -186,7 +197,7 @@ function HomeView({
   prefill,
   explore,
   goal,
-  workspaceId,
+  workspaceId, viewerId,
   onFirstMessage,
   projects,
 }: {
@@ -197,6 +208,7 @@ function HomeView({
   explore: string | null
   goal?: string
   workspaceId?: string
+  viewerId?: string
   onFirstMessage: (message: FirstMessage) => void
   projects: ProjectOption[]
 }) {
@@ -263,8 +275,46 @@ function HomeView({
 
   const selected = agents.find((a) => a.id === agentId) ?? defaultAgent(agents)
 
+  // Incoming Explore/prefill text is ephemeral. It must not overwrite a
+  // previously saved Home draft, even when the URL is cleaned up.
+  const [incoming] = useState(explore !== null || !!prefill)
+  const homeKey = !incoming && !sketch && workspaceId && viewerId
+    ? draftKey({workspaceId,userId:viewerId,mode:"hosted",agent:selected.id,projectId,conversationId:"home"},"home") : ""
+  const scopeKey = JSON.stringify([viewerId,workspaceId,selected.id,projectId,sketch,homeKey])
+  const current = useRef<{key:string;revision?:string}>({key:""})
+  const [hydrated,setHydrated] = useState("")
+  const ready = !!viewerId && !!workspaceId && hydrated===scopeKey
+  const [storage,setStorage] = useState("")
+  // Invalidate a late create even on A → B → A or unmount. Mask the old
+  // composer in the render that changes scope, before any effect runs.
+  const generation = useRef(0)
+  useLayoutEffect(()=>{
+    const token=++generation.current
+    const timer=window.setTimeout(()=>{
+      if(token!==generation.current)return
+      const saved=homeKey?readDraft(homeKey):null
+      const switching=!!current.current.key && current.current.key!==scopeKey
+      current.current={key:scopeKey,revision:saved?.revision}
+      setStorage(saved===undefined?"Not saved on this device":saved?"Restored from this device":"")
+      if(!incoming || switching)setText(saved?.text ?? "")
+      setSending(false)
+      setHydrated(scopeKey)
+    },0)
+    return ()=>{generation.current=token+1;window.clearTimeout(timer)}
+  },[scopeKey,homeKey,incoming])
+  function editHome(value:string){
+    if(!ready || current.current.key!==scopeKey)return
+    setText(value)
+    if (!homeKey) return
+    const result=saveDraft(homeKey,current.current.revision,value?{text:value}:null)
+    current.current={key:scopeKey,revision:typeof result==="object"?result?.revision:current.current.revision}
+    setStorage(result==="failed"?"Not saved on this device":result==="conflict"?"Newer edits in another tab. Copy this text before reloading.":result?"On this device":"")
+  }
   const start = useCallback(
     async (message: string) => {
+      if(!ready || current.current.key!==scopeKey)return
+      const token=generation.current
+      const submitted=current.current.revision
       const trimmed = message.trim()
       if ((!sketch && !trimmed) || sending) return
       const intent = tinkerEnabled && selected.id === defaultAgent(agents).id ? tinkerIntent(trimmed) : null
@@ -275,19 +325,42 @@ function HomeView({
         const res = await fetch("/api/conversations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: trimmed.slice(0, 60) || "Tinker", agent: selected.id, projectId }),
+          body: JSON.stringify({ title: trimmed.slice(0, 60) || "Tinker", agent: selected.id, projectId,
+            ...(viewerId && workspaceId && {expectedViewer:{userId:viewerId,workspaceId}}) }),
         })
         if (!res.ok) throw new Error("create failed")
-        const conversation = (await res.json()) as { id: string }
+        const conversation = (await res.json()) as { id: string; draftScope?: DraftScope }
+        if(token!==generation.current)return
+        let clientId: string | undefined
+        if(!canvas && selected.id===defaultAgent(agents).id && !trimmed.startsWith("@") && viewerId && workspaceId){
+          const scope=conversation.draftScope
+          if(!matchesScope(scope,viewerId,workspaceId,conversation.id,projectId,selected.id)){
+            report("The conversation changed. Check the project before sending.")
+            setSending(false)
+            return
+          }
+          clientId=crypto.randomUUID()
+          const pending=saveDraft(draftKey(scope,"pending"),undefined,{text:trimmed,clientId})
+          if(pending==="conflict"){
+            report("This conversation has an unresolved send. Open it from history before trying again.")
+            setSending(false)
+            return
+          }
+          if(pending && pending!=="failed" && homeKey && submitted){
+            // CAS the submitted revision only. Equal text can be a newer edit.
+            saveDraft(homeKey,submitted,null)
+          }
+        }
         // Only an explicit Send hands text to the thread. Keep it out of browser history.
-        onFirstMessage({ conversationId: conversation.id, text: intent?.action === "open" ? "" : trimmed, tinker: canvas ? selected.id : undefined })
+        onFirstMessage({ conversationId: conversation.id, clientId, text: intent?.action === "open" ? "" : trimmed, tinker: canvas ? selected.id : undefined })
         router.push(`/assistant?id=${encodeURIComponent(conversation.id)}`)
       } catch {
-        report("Couldn’t open a conversation. Your draft is still here.")
+        if(token!==generation.current)return
+        report("Couldn’t confirm the conversation. Check history before starting another. Your draft is still here.")
         setSending(false)
       }
     },
-    [sketch, router, selected.id, sending, projectId, onFirstMessage, agents, tinkerEnabled],
+    [ready,scopeKey,sketch, router, selected.id, sending, projectId, onFirstMessage, agents, tinkerEnabled, homeKey, viewerId, workspaceId],
   )
 
   return (
@@ -300,9 +373,9 @@ function HomeView({
         <div>
           {problem && <p role="alert">{problem}</p>}
           {tinkerEnabled && <div className="mb-4"><TinkerToggle open={sketch} change={setSketch}/></div>}
-          <Composer
+          {ready ? <Composer key={scopeKey}
             value={text}
-            onChange={setText}
+            onChange={editHome}
             onSubmit={() => start(text)}
             tinker={sketch ? {home:true} : undefined}
             placeholder={sketch?"Describe an experiment…":"Ask a question, draft an idea or plan work…"}
@@ -320,14 +393,15 @@ function HomeView({
             projects={projects}
             projectId={projectId}
             onProjectChange={setProjectId}
-          />
+          /> : <p role="status">Loading draft…</p>}
+          {ready && storage && <p className="mt-2 text-sm" role="status" style={dim}>{storage}</p>}
         </div>
 
         <div className={styles.starters}>
           {(sketch ? ["Make a project cost calculator", "Draw a kaleidoscope"].map(prompt => ({label:prompt, prompt, icon:Hammer})) : SUGGESTIONS).map(({label,prompt,icon:Icon}) => (
-            <button key={label} type="button" disabled={sending}
+            <button key={label} type="button" disabled={sending || !ready}
               onClick={e => {
-                setText(old => old.trim() ? prompt + old : prompt)
+                editHome(text.trim() ? prompt + text : prompt)
                 e.currentTarget.closest("div")?.parentElement?.querySelector("textarea")?.focus()
               }}><Icon size={15}/>{label}</button>
           ))}
@@ -386,7 +460,7 @@ function ThreadView({
   integrations,
   catalog,
   conversationId,
-  sketch, firstMessage,
+  sketch, firstMessage, pendingClientId, viewerId, workspaceId,
   clearFirstMessage,
   projects,
 }: {
@@ -397,6 +471,9 @@ function ThreadView({
   goal?: string
   sketch?: FirstMessage
   firstMessage: string | null
+  pendingClientId?: string
+  viewerId?: string
+  workspaceId?: string
   clearFirstMessage: () => void
   projects: ProjectOption[]
 }) {
@@ -496,6 +573,8 @@ function ThreadView({
 
   const initialMessages = useMemo(() => toInitialMessages(detail), [detail])
 
+  const draftScope = matchesScope(detail?.draftScope,viewerId,workspaceId,conversationId,currentProjectId,agent.id)
+    ? detail.draftScope : undefined
   const library = (
     <>
         {historyError && <p role="alert">History unavailable. <button onClick={()=>fetchConversations().catch(()=>setHistoryError(true))}>Retry</button></p>}
@@ -597,17 +676,20 @@ function ThreadView({
             {notice}
           </p>
         )}
-        {!detail ? <div className="m-auto p-5" role="status">{failed ? <>Couldn’t load this chat. Check your workspace. <button className="underline" onClick={()=>fetchDetail(conversationId)}>Retry</button></> : "Loading conversation…"}</div> :
+        {!detail || !viewerId || !workspaceId ? <div className="m-auto p-5" role="status">{failed ? <>Couldn’t load this chat. Check your workspace. <button className="underline" onClick={()=>fetchDetail(conversationId)}>Retry</button></> : "Loading conversation…"}</div> :
         <ChatThread goal={goal} tinkering={tinker} sketchDraft={seed?.text} onTinker={()=>setTinker(true)}
           autoTinker={tinkerEnabled && agent.id === defaultAgent(agents).id}
           onSketchConsumed={() => setSeed(undefined)}
-          key={conversationId}
+          key={JSON.stringify([conversationId,viewerId,workspaceId,currentProjectId,agent.id,!!draftScope])}
+          draftScope={draftScope}
+          pendingClientId={pendingClientId}
+          isChief={agent.id===defaultAgent(agents).id}
           conversationId={conversationId}
           agent={agent}
           agents={agents}
           onAgentChange={setAgent}
           initialMessages={initialMessages}
-          pendingMessage={firstMessage ?? pending}
+          pendingMessage={pendingClientId && !draftScope ? null : firstMessage ?? pending}
           onPendingSent={() => {
             clearFirstMessage()
             setPending(null)
@@ -633,7 +715,7 @@ function AssistantInner() {
   const id = explore === null ? searchParams.get("id") : null
   const [firstMessage, setFirstMessage] = useState<FirstMessage | null>(null)
   const prefill = searchParams.get("prefill")
-  const { agents, goal, workspaceId } = useAgents()
+  const { agents, identityFailed, goal, workspaceId, viewerId } = useAgents()
   const integrations = useIntegrations()
   const catalog = useModelCatalog()
   const projects = useProjects()
@@ -641,8 +723,10 @@ function AssistantInner() {
     <div data-ws-chief className={styles.desk}>
       <div className="flex min-h-0 flex-1 flex-col">
         {searchParams.has("missingBuild") && <p role="status" className="p-4 text-sm" style={dim}>The original canvas is unavailable. You can still preview this update in your <a className="underline" href="/inbox">Inbox</a>.</p>}
-        {id ? (
-          <ThreadView goal={goal}
+        {identityFailed ? <p role="alert" className="m-auto">Workspace unavailable. <button className="underline" onClick={()=>location.reload()}>Reload</button></p> :
+        id ? (
+          <ThreadView goal={goal} viewerId={viewerId} workspaceId={workspaceId}
+            pendingClientId={firstMessage?.conversationId===id?firstMessage.clientId:undefined}
             key={id}
             agents={agents}
             integrations={integrations}
@@ -653,15 +737,15 @@ function AssistantInner() {
             clearFirstMessage={() => setFirstMessage(null)}
             projects={projects}
           />
-        ) : (
-          <HomeView
+        ) : !viewerId || !workspaceId ? <p className="m-auto" role="status">Loading workspace…</p> : (
+          <HomeView key={JSON.stringify([workspaceId,viewerId])}
             agents={agents}
             integrations={integrations}
             catalog={catalog}
             prefill={prefill}
             explore={explore}
             goal={goal}
-            workspaceId={workspaceId}
+            workspaceId={workspaceId} viewerId={viewerId}
             onFirstMessage={setFirstMessage}
             projects={projects}
           />

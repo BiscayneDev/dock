@@ -1,3 +1,4 @@
+import { readResearch } from "./chief-sources.ts"
 import { turnKey, turnProposal } from "./chief-turn.ts"
 import { listConversations, getConversation, type ConversationRecord, type ConversationSummary } from "@/lib/conversations"
 import {
@@ -20,7 +21,27 @@ export interface ApiConversationSummary extends ConversationSummary {
   editable: boolean
 }
 
+export function draftScope(ctx: AssistantContext, row: AssistantConversation) {
+  if (!row.owned) return
+  return {userId:ctx.userId,workspaceId:ctx.workspaceId,projectId:row.projectId,
+    conversationId:row.id,agent:row.agent,mode:"hosted" as const}
+}
+
+function scopedMetadata(ctx: AssistantContext, row: AssistantConversation, message: AssistantMessage, turns: Map<string,AssistantMessage>) {
+  const {research, researchBinding, ...meta} = message.meta
+  if (!row.owned || message.role !== "assistant" || !research || meta.projectId !== row.projectId) return meta
+  const receipt = readResearch(research,message.id,message.content)
+  if (!receipt) return meta
+  const request = turns.get(receipt.requestId)
+  if (!request || request.role !== "user" || request.agent !== message.agent ||
+      request.meta.turnOwner !== ctx.userId || request.meta.projectId !== row.projectId ||
+      researchBinding !== turnKey("response","research-v1",ctx.workspaceId,ctx.userId,row.id,row.projectId,
+        message.agent,message.content,JSON.stringify(receipt))) return meta
+  return {...meta,research:receipt}
+}
+
 export interface ApiConversationDetail extends ApiConversationSummary {
+  draftScope?: ReturnType<typeof draftScope>
   messages: Array<{
     id: string
     role: "user" | "assistant" | "agent"
@@ -144,10 +165,12 @@ export async function detailForUser(
         listAssistantMessages(ctx, id),
         listForUser(ctx),
       ])
+      const turns = new Map(messages.map(m => [m.id, m]))
       const summary = summaries.find((s) => s.id === id)
       const base = summary ?? fromSupabase(row, undefined, messages.length)
       return {
         ...base,
+        draftScope: draftScope(ctx,row),
         messages: (await withRecoveredBriefs(ctx, row, messages)).map((m) => ({
           id: m.id,
           role: m.role,
@@ -155,7 +178,7 @@ export async function detailForUser(
           agent: m.agent,
           timestamp: Date.parse(m.createdAt),
           runId: typeof m.meta.runId === "string" ? m.meta.runId : undefined,
-          meta: m.meta,
+          meta: scopedMetadata(ctx,row,m,turns),
         })),
         runs: file?.runs ?? [],
         events: file?.events ?? [],

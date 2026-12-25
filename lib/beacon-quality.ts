@@ -23,7 +23,7 @@ export type Signals = {
   published?: boolean
 }
 
-function citationUrls(text: string): string[] {
+export function citationUrls(text: string): string[] {
   const urls: string[] = []
   const re = /https?:\/\//gi
   let match: RegExpExecArray | null
@@ -189,7 +189,7 @@ export function assess(row: Evidence, signals: Signals, rated: boolean | null): 
         return outcome("pass", "Repository names", "Repository names matched the GitHub lookup.")
       case "matched-links":
         return outcome(
-          "pass",
+          "unknown",
           "Source links",
           "The cited links appeared in the tool results. Claims were not graded.",
         )

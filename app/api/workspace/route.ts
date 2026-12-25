@@ -10,5 +10,5 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 })
   const ws = await ensureWorkspace(supabase, user)
   const state = await loadWorkspaceState(supabase, ws.id)
-  return NextResponse.json(state)
+  return NextResponse.json({ ...state, viewerId: user.id }, { headers: { "Cache-Control": "private, no-store" } })
 }

@@ -171,7 +171,7 @@ export type CanvasControls = {
 }
 
 export function Composer({
-  tinker, onStop,
+  tinker, onStop, sendBlocked,
   value,
   onChange,
   onSubmit,
@@ -199,6 +199,7 @@ export function Composer({
 }: {
   tinker?: CanvasControls
   onStop?: ()=>void
+  sendBlocked?:boolean
   value: string
   onChange: (v: string) => void
   onSubmit: () => void
@@ -265,7 +266,7 @@ export function Composer({
       onKeyDown={e=>{if(e.key==="Escape" && expanded && !e.defaultPrevented)setControls(undefined)}}
       onSubmit={(e) => {
         e.preventDefault()
-        if(!busy)onSubmit()
+        if(!busy && !sendBlocked)onSubmit()
       }}
       className="relative w-full rounded-[26px] border border-[var(--line-strong)] bg-[var(--surface-2)] p-2 shadow-[0_3px_14px_#00000009] transition-shadow focus-within:shadow-[0_0_0_2px_#729b881f,0_5px_20px_#0000000c]"
     >
@@ -352,7 +353,7 @@ export function Composer({
             }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault()
-              onSubmit()
+              if (!sendBlocked) onSubmit()
             }
           }}
           placeholder={placeholder}
@@ -383,7 +384,7 @@ export function Composer({
             <SlidersHorizontal size={17}/>
           </button>
           {tinker && value.length>1200 && <small>{value.length}/1400</small>}
-          <button type={onStop?"button":"submit"} onClick={onStop} disabled={!onStop&&(busy||(!value.trim()&&(tinker?!tinker.home:!attachments.length)))}
+          <button type={onStop?"button":"submit"} onClick={onStop} disabled={!onStop&&(busy||sendBlocked||(!value.trim()&&(tinker?!tinker.home:!attachments.length)))}
             aria-label={onStop?(tinker?"Stop waiting for build":"Stop response"):tinker?(tinker.home?"Create artifact":"Send to Tinker"):"Send"}
             title={tinker?.home?"Create artifact":undefined}
             className="grid size-9 shrink-0 place-items-center rounded-full transition-opacity disabled:opacity-30"

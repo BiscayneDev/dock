@@ -2,7 +2,8 @@ import {test} from "node:test"
 import assert from "node:assert/strict"
 import puppeteer from "puppeteer-core"
 import {benchmark} from "../../lib/factory/benchmark.ts"
-import {workspace, projects} from "./chief-fixture.mjs"
+import {turnKey} from "../../lib/chief-turn.ts"
+import {workspace, projects, peer} from "./chief-fixture.mjs"
 import {startChief} from "./chief-stream-fixture.mjs"
 
 // Run only against a local build with the session middleware omitted. Every API
@@ -21,8 +22,8 @@ function pipeline(revised) {
     01 MARCH 2026<h1>Partner forecast · $${forecast}</h1><label><input type="checkbox" id="leads"> Leads only</label>
     <table><thead><tr><th>Partner<th>Stage<th>Value<th>Odds${revised?"<th>Last contact<th>Status":""}</thead><tbody>${cells}</tbody></table></body></html>`
 }
-test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!process.env.DOCK_CHIEF_BROWSER}, async t=>{
-  const {fixture,store,detailForUser,POST,db,ctx} = await startChief(t)
+test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!process.env.DOCK_CHIEF_BROWSER,timeout:180000}, async t=>{
+  const {fixture,store,detailForUser,POST,db,ctx,session} = await startChief(t)
   const artifact = await import("../../app/api/inbox/artifacts/[id]/route.ts")
   const {getBrief} = await import("../../lib/briefs-store.ts")
   const [projectId,other] = projects
@@ -33,9 +34,38 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
     await store.appendAssistantMessage(ctx,key,{agent:"vic",role:"assistant",content:"I have the three partner records for this project."})
   }
   const delegate = "Stage one proposed brief for Growth to draft a follow-up for Fir. Do not send it."
+  const partner="Could you draft an unsent reply to Fir? No actions."
+  const reply="Hello Fir, could we meet next week about the pilot?"
+  const research="Compare Fir subscription prices in these listings. Do not delegate."
+  const listings=[
+    {title:"March bulletin",published_date:"2026-03-01",url:"https://example.org/pricing_(bar)",snippet:"Fir was $19 on 2026-03-01."},
+    {title:"April bulletin",url:"https://example.org/april",snippet:"Trial $0 then $25 on 2026-04-01."},
+  ]
+  const calls=[]
+  const disputed="https://example.org/disputed"
+  fixture.search=async query=>query==="official" ? {results:[],note:"timeout"} : {results:[...listings,{url:disputed,snippet:"A trial only."}]}
   fixture.infer = async ({message,history,tools})=>{
     assert.deepEqual(JSON.parse(history[0].content),suite.cases[0].deals)
     assert.doesNotMatch(JSON.stringify(history),/Ash|Pine|Yew/)
+    calls.push(message)
+    if(message===partner||message===research)assert.equal(tools.stage_swarm_brief,undefined)
+    if(message===partner)return {textStream:[reply],steps:[]}
+    if(message===research){
+      const toolResults=[]
+      for(const query of ["pricing","official"]){
+        const toolCallId="search-"+query
+        const output=await tools.web_search.execute({query},{toolCallId,messages:[]})
+        toolResults.push({toolName:"web_search",output,toolCallId})
+      }
+      const text=[
+        "The two listings disagree. The official source timed out, so current pricing is uncertain.",
+        "| Listing | Terms |","| --- | --- |",
+        ...listings.map(r=>"| ["+r.title+"]("+r.url+") | "+r.snippet+" |"),
+        "Unconfirmed: [unsupported](https://example.org/invented)",
+        "[src99]("+disputed+")[src3]("+disputed+")",
+      ].join("\n")
+      return {textStream:[text],steps:[{toolResults,content:[],finishReason:"stop"}]}
+    }
     let text = ""
     if (message===delegate) {
       assert.ok((await tools.stage_swarm_brief.execute({goal:"Draft a follow-up for Fir",budgetCents:5,
@@ -58,7 +88,29 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
   t.after(()=>browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(15000)
-  const errors=[],writes=[]
+  const errors=[],writes=[],sends=[]
+  let viewer=ctx, mismatchedMode=false, drop=null
+  const newer="Hold this for me. Check with operations before replying."
+  const composer='textarea[placeholder^="Message"]'
+  const editor='textarea[aria-label="Working draft"]'
+  const inputIs=(selector,value)=>page.waitForFunction((s,v)=>document.querySelector(s)?.value===v,{},selector,value)
+  const replace=async(selector,text)=>{
+    await page.focus(selector)
+    await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control")
+    if(text)await page.keyboard.sendCharacter(text)
+    else await page.keyboard.press("Backspace")
+    await inputIs(selector,text)
+  }
+  const dropped=[]
+  // Earlier navigation can cancel another stream. Count only injected faults.
+  const injected=new WeakSet()
+  const firstDrop=new Promise(resolve=>{
+    page.on("requestfailed",q=>{
+      if(!injected.has(q))return
+      dropped.push(q.failure()?.errorText)
+      resolve()
+    })
+  })
   page.on("pageerror",e=>errors.push(e.message))
   await page.setRequestInterception(true)
   async function handle(q){
@@ -70,13 +122,35 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
     if(method!=="GET")writes.push(s)
     const req=new Request(u,{method,headers:{origin,"content-type":"application/json"},body:q.postData()})
     const respond=async r=>q.respond({status:r.status,headers:Object.fromEntries(r.headers),body:await r.text()})
-    if(s==="/api/chat/stream")return respond(await POST(req))
+    if(s==="/api/chat/stream"){
+      const body=JSON.parse(q.postData())
+      sends.push(body.messages.filter(m=>m.role==="user").at(-1).id)
+      const fault=drop
+      if(fault)injected.add(q)
+      drop=null
+      if(fault==="before")return q.abort("failed")
+      const response=await POST(req)
+      if(fault==="after"){
+        // Let the real route finish writing both rows. The browser never
+        // receives the stream. Compose a newer revision before dropping it.
+        assert.equal(response.status,200)
+        await response.text()
+        await inputIs(composer,"")
+        await replace(composer,newer)
+        return q.abort("failed")
+      }
+      return respond(response)
+    }
     if(s.startsWith("/api/inbox/artifacts/"))return respond(await artifact[method](req,{params:Promise.resolve({id:s.split("/").at(-1)})}))
     if(method!=="GET")throw Error("Unexpected write "+s)
-    if(s==="/api/conversations/"+id)return json(await detailForUser(ctx,id))
+    if(s==="/api/conversations/"+id || s==="/api/conversations/"+second.id){
+      const detail=await detailForUser(viewer,s.split("/").at(-1))
+      if(mismatchedMode)detail.draftScope={...detail.draftScope,mode:"local"}
+      return json(detail)
+    }
     if(s==="/api/conversations")return json([{id,title:"Partner pipeline",projectId,agent:"vic",updatedAt:Date.now()}])
-    if(s.startsWith("/api/briefs/"))return json(await getBrief(fixture.client,s.split("/").at(-1)))
-    if(s==="/api/workspace")return json({workspaceId:workspace,projects:[{id:projectId,name:"Partnerships"},{id:other,name:"Launch"}],chief:{id:"chief",displayName:"Chief",role:"Chief of Staff",runtimeAgent:"vic"}})
+    if(s.startsWith("/api/briefs/"))return json(await getBrief(viewer.supabase,s.split("/").at(-1)))
+    if(s==="/api/workspace")return json({viewerId:viewer.userId,workspaceId:workspace,projects:[{id:projectId,name:"Partnerships"},{id:other,name:"Launch"}],chief:{id:"chief",displayName:"Chief",role:"Chief of Staff",runtimeAgent:"vic"}})
     if(s==="/api/setup/status")return json({userName:"Alex"})
     if(s==="/api/swarm/weekly")return json({projects:[]})
     if(s==="/api/approvals")return json({cards:[]})
@@ -85,7 +159,6 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
   }
   page.on("request",q=>handle(q).catch(e=>{errors.push(String(e));return q.abort()}))
   const size=width=>page.setViewport({width,height:width===890?620:900})
-  const composer='textarea[placeholder^="Message"]'
   const send=async text=>{await page.waitForSelector(composer);await page.focus(composer);await page.keyboard.sendCharacter(text);await page.keyboard.press("Enter")}
   const button=async text=>(await page.waitForFunction(label=>[...document.querySelectorAll("button")].reverse().find(b=>!b.disabled&&b.innerText.includes(label)),{},text)).asElement()
   const snap=async name=>{
@@ -140,7 +213,11 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
       begin if new.role='assistant' then raise exception 'interrupted'; end if; return new; end; $$;
       create trigger interrupt before insert on messages for each row execute function fail_reply();
     `)
-    await send(delegate)
+    // The unsent text survives revision and reload. Only Enter sends it.
+    await inputIs(composer,delegate)
+    assert.equal(sends.length,2)
+    await page.focus(composer)
+    await page.keyboard.press("Enter")
     await page.waitForSelector('a[href^="/work?brief="]')
     await db.query("drop trigger interrupt on messages")
     assert.ok(!await page.evaluate(()=>document.body.innerText.includes("Restore draft")))
@@ -165,6 +242,176 @@ test("desktop Chief opens, revises and recovers a scoped handoff", {skip:!proces
     assert.deepEqual(saved.map(m=>m.meta.artifactVersion),[1,2])
     assert.equal(saved[0].meta.artifactId,saved[1].meta.artifactId)
     assert.deepEqual(writes,["/api/chat/stream","/api/chat/stream","/api/inbox/artifacts/"+saved[0].meta.artifactId,"/api/chat/stream"])
+    await t.test("a lost reply cannot erase newer text, resend, or move a private draft",async()=>{
+      drop="after"
+      await send(partner)
+      await inputIs(composer,newer)
+      await firstDrop
+      await page.waitForFunction(()=>!document.body.innerText.includes("Waiting for Chief"))
+      assert.deepEqual(dropped,["net::ERR_FAILED"])
+      await page.reload()
+      await inputIs(composer,newer)
+      await page.waitForFunction(text=>document.body.innerText.includes(text),{},reply)
+      await page.waitForFunction(()=>!/(Checking delivery|Delivery unconfirmed|Retry same message)/.test(document.body.innerText))
+      assert.ok(await page.evaluate(()=>document.body.innerText.includes("On this device")))
+      assert.equal(sends.length,4)
+      assert.match(sends.at(-1),/^[0-9a-f]{8}-[0-9a-f-]{27}$/)
+      const key=turnKey("request",workspace,ctx.userId,id,sends.at(-1))
+      const rows=await db.query("select id,meta from messages where conversation_id=$1 and role='user' and content=$2",[id,partner])
+      assert.equal(rows.rowCount,1)
+      assert.equal(rows.rows[0].id,key)
+      assert.equal(rows.rows[0].meta.turnOwner,ctx.userId)
+      assert.equal(rows.rows[0].meta.projectId,projectId)
+      const responseId=turnKey("response",key)
+      assert.equal((await db.query("select id from messages where id=$1 and content=$2",[responseId,reply])).rowCount,1)
+      const edited="Hello Fir, would Tuesday at 3 work? Please bring the pilot timeline."
+      const edit=async expected=>{
+        await (await button("Edit draft")).click()
+        await inputIs(editor,expected)
+      }
+      await edit(reply)
+      await replace(editor,edited)
+      await page.click('[aria-label="Close draft"]')
+      await page.reload()
+      await inputIs(composer,newer)
+      await edit(edited)
+      await snap("working-copy")
+      await page.click('[aria-label="Close draft"]')
+      assert.equal((await db.query("select id from messages where content=any($1)",[[newer,edited]])).rowCount,0)
+      // A second member can read the shared conversation, never this user's edits.
+      viewer={...ctx,userId:peer,role:"member",isOwner:false,supabase:session("authenticated",peer)}
+      await page.reload()
+      await edit(reply)
+      assert.equal(await page.$eval(composer,el=>el.value),"")
+      viewer=ctx
+      mismatchedMode=true
+      await page.reload()
+      await edit(reply)
+      assert.equal(await page.$eval(composer,el=>el.value),"")
+      mismatchedMode=false
+      await page.goto(origin+"/assistant?id="+second.id)
+      await button("Edit draft")
+      assert.equal(await page.$eval(composer,el=>el.value),"")
+      await page.goto(origin+"/assistant?id="+id)
+      await inputIs(composer,newer)
+      await edit(edited)
+      page.once("dialog",dialog=>dialog.accept())
+      await (await button("Discard edits")).click()
+      await page.reload()
+      await inputIs(composer,newer)
+      await edit(reply)
+      await page.click('[aria-label="Close draft"]')
+      assert.equal(sends.length,4)
+      assert.equal(calls.filter(m=>m===partner).length,1)
+    })
+    await t.test("a dropped request retries explicitly with its original key and citations reopen",async()=>{
+      await replace(composer,research)
+      drop="before"
+      await page.focus(composer)
+      await page.keyboard.press("Enter")
+      await button("Retry same message")
+      await page.reload()
+      const retry=await button("Retry same message")
+      assert.equal(sends.length,5)
+      assert.equal((await db.query("select id from messages where content=$1",[research])).rowCount,0)
+      assert.equal(await page.evaluate(()=>document.body.innerText.includes("Restore text")),false)
+      await retry.click()
+      await page.waitForSelector("[data-source-receipts]")
+      assert.equal(sends.length,6)
+      assert.deepEqual(dropped,["net::ERR_FAILED","net::ERR_FAILED"])
+      assert.equal(sends[4],sends[5])
+      assert.notEqual(sends[4],sends[3])
+      await page.reload()
+      await page.waitForSelector("[data-source-receipts]")
+      for(const width of [890,1099,1100,1440]){
+        await size(width)
+        await page.$eval("[data-source-receipts]",el=>el.scrollIntoView({block:"center"}))
+        await snap("research-"+width)
+        const sources=await page.$eval("[data-source-receipts]",el=>({
+          text:el.innerText,
+          quotes:[...el.querySelectorAll("blockquote")].map(b=>b.textContent),
+          links:[...el.querySelectorAll("a")].map(a=>[a.href,a.rel]),
+          fits:el.scrollWidth<=el.clientWidth+1,
+        }))
+        assert.ok(sources.fits)
+        assert.match(sources.text,/Claims unchecked/i)
+        assert.match(sources.text,/Coverage is incomplete/i)
+        assert.match(sources.text,/Published Mar 1, 2026/)
+        assert.match(sources.text,/Publication date unknown/)
+        assert.equal(sources.links.length,2)
+        for(const {snippet,url} of listings){
+          assert.ok(sources.quotes.some(q=>q.includes(snippet)))
+          assert.ok(sources.links.some(([href,rel])=>href===url&&rel.includes("noreferrer")&&rel.includes("noopener")))
+        }
+        const table=await page.$eval('[data-answer] table:has(a[href="https://example.org/april"])',el=>({
+          headers:[...el.querySelectorAll("thead th[scope=col]")].map(th=>th.textContent),
+          rows:[...el.querySelectorAll("tbody tr")].map(tr=>{
+            const anchor=tr.cells[0].querySelector("a")
+            return [anchor?.textContent,anchor?.href,anchor?.target,anchor?.relList.contains("noopener"),
+              anchor?.relList.contains("noreferrer"),tr.cells[1].textContent]
+          }),
+          prose:el.closest("[data-answer]").innerText,
+        }))
+        assert.deepEqual(table.headers,["Listing","Terms"])
+        assert.deepEqual(table.rows,listings.map(r=>[r.title,r.url,"_blank",true,true,r.snippet]))
+        assert.ok(table.prose.includes("unsupported (source unavailable)"))
+        assert.ok(!table.prose.includes("https://example.org/invented"))
+        assert.equal(await page.$('a[href="https://example.org/invented"]'),null)
+        assert.equal(await page.$('a[href="'+disputed+'"]'),null)
+        for(const link of await page.$$("[data-source-receipts] a")){
+          await link.scrollIntoView()
+          assert.ok(await link.evaluate(el=>{
+            const r=el.getBoundingClientRect()
+            return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+          }))
+        }
+      }
+      assert.equal(calls.filter(m=>m===research).length,1)
+      assert.equal(sends.length,6)
+      assert.equal((await db.query("select * from project_briefs")).rowCount,1)
+      assert.equal((await db.query("select * from task_runs")).rowCount,0)
+      assert.equal(writes.length,7)
+    })
+    await t.test("attachments stay out of device storage and require a reattach decision",async()=>{
+      const marker="attachment-only-sentinel"
+      await replace(composer,"Unsent note for Fir")
+      const attach=()=>page.$eval('input[type=file]',(input,marker)=>{
+        const files=new DataTransfer()
+        files.items.add(new File([marker],"private-fixture.txt",{type:"text/plain"}))
+        input.files=files.files
+        input.dispatchEvent(new Event("change",{bubbles:true}))
+      },marker)
+      await attach()
+      await page.waitForSelector('button[aria-label="Remove private-fixture.txt"]')
+      const stored=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))
+      assert.ok(!stored.includes(marker)&&!stored.includes("private-fixture.txt"))
+      await page.reload()
+      await inputIs(composer,"Unsent note for Fir")
+      const skip=await button("continue without files")
+      await page.focus(composer)
+      await page.keyboard.press("Enter")
+      await skip.click()
+      assert.equal(sends.length,6)
+      assert.equal(writes.length,7)
+      await attach()
+      await page.waitForSelector('button[aria-label="Remove private-fixture.txt"]')
+      drop="before"
+      await page.focus(composer)
+      await page.keyboard.press("Enter")
+      await button("Restore as new draft")
+      await page.reload()
+      const restore=await button("Restore as new draft")
+      const warning=await page.evaluate(()=>document.body.innerText)
+      assert.match(warning,/may duplicate work/)
+      assert.doesNotMatch(warning,/Retry same message/)
+      await replace(composer,newer)
+      page.once("dialog",d=>d.dismiss())
+      await restore.click()
+      await inputIs(composer,newer)
+      assert.equal(sends.length,7)
+      assert.equal(writes.length,8)
+      assert.ok(!await page.evaluate(s=>JSON.stringify(localStorage).includes(s),marker))
+    })
     assert.deepEqual(errors,[])
   } catch(e) {
     console.log(errors,writes,await page.evaluate(()=>document.body.innerText.slice(-850)))
