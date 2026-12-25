@@ -1,0 +1,172 @@
+// Use only an isolated Next fixture serving /assistant and /work on loopback.
+// All browser API requests are intercepted. The real Chief and approval routes
+// share disposable PostgreSQL, with synthetic user and model adapters.
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import puppeteer from "puppeteer-core"
+import { EVENT } from "../../lib/task-runs.ts"
+import { owner, workspace, projects } from "./chief-fixture.mjs"
+import { setup } from "./specialist-fixture.mjs"
+
+const origin = "http://127.0.0.1:3457"
+test("Chief → one approval with a lost response → Work → original Chief result", {
+  skip: !process.env.DOCK_CHIEF_BROWSER, timeout: 150000,
+}, async t => {
+  // Ordinary unmarked execution, no specialist schema, enrollment or dispatch flag.
+  const services = await setup(t, false)
+  const { db, api, fx } = services
+  const { bindChief } = await import("./chief-stream-fixture.mjs")
+  const { fixture, store, ctx, POST, detailForUser } = await bindChief(services)
+  const projectId = projects[0]
+  const thread = await store.createAssistantConversation(ctx, { projectId, title: "Fir partnerships" })
+  const other = await store.createAssistantConversation(ctx, { projectId, title: "Different project thread" })
+  const prompt = "Stage one proposed brief for Growth to draft a follow-up for Fir. Do not send it."
+  const goal = "Draft an unsent Fir follow-up"
+  let stages = 0
+  fixture.infer = async ({ message, tools }) => {
+    assert.equal(message, prompt)
+    assert.equal(++stages, 1)
+    const proposal = await tools.stage_swarm_brief.execute({
+      goal, budgetCents: 40, assignments: [{ agentKey: "growth", prompt: "Draft an unsent reply to Fir." }],
+    })
+    assert.ok(proposal.ok)
+    return { textStream: [""], steps: [] }
+  }
+  fx.output = "Fir, could we review the pilot timeline on Tuesday?"
+  fx.costUsd = null
+  const rows = async (sql, args = []) => (await db.query(sql, args)).rows
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_PATH, args: ["--no-sandbox","--disable-dev-shm-usage","--disable-gpu"],
+  })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(18000)
+  await page.setViewport({ width: 1440, height: 900 })
+  const writes = [], reviews = [], errors = []
+  let briefId, runId
+  const chief = "/assistant?id=" + thread.id
+  const params = id => ({ params: Promise.resolve({ id }) })
+  async function intercept(q) {
+    const url = new URL(q.url()), path = url.pathname, method = q.method()
+    if (url.origin !== origin) return q.abort()
+    if (!/^\/(api|tinker)\//.test(path)) return q.continue()
+    const req = new Request(url, { method, headers: { origin, "content-type": "application/json" }, body: q.postData() })
+    const json = value => q.respond({ status: 200, contentType: "application/json", body: JSON.stringify(value) })
+    const respond = async r => q.respond({ status: r.status, headers: Object.fromEntries(r.headers), body: await r.text() })
+    if (method !== "GET") {
+      writes.push([method,path])
+      assert.equal(method, "POST")
+      if (path === "/api/chat/stream" && writes.length === 1) return respond(await POST(req))
+      if (path === "/api/briefs/" + briefId + "/approve" && writes.length === 2) {
+        const approval = await api.approve(req, params(briefId))
+        const result = await approval.json()
+        assert.equal(approval.status, 201, JSON.stringify(result))
+        runId = result.brief.runId
+        assert.deepEqual(result.runIds, [runId])
+        // Lose the acknowledgement only once the durable handoff has committed.
+        return q.abort("failed")
+      }
+      throw Error("Unexpected mutation " + path)
+    }
+    if (path === "/api/conversations/" + thread.id) return json(await detailForUser(ctx, thread.id))
+    if (path === "/api/conversations") return json([thread,other])
+    if (path.startsWith("/api/briefs/")) return respond(await api.progress(req, params(path.split("/").at(-1))))
+    if (path === "/api/swarm") {
+      assert.equal(url.search, "?review=" + briefId)
+      const response = await api.review(req)
+      const data = await response.json()
+      assert.equal(response.status, 200, JSON.stringify(data))
+      assert.deepEqual(data.briefs.map(b => [b.id,b.conversationId,b.economics.meteredCostUsd,b.runs.map(r => r.id)]),
+        [[briefId,thread.id,null,[runId]]])
+      reviews.push(briefId)
+      return json(data)
+    }
+    if (path === "/api/workspace") return json({
+      viewerId: owner, workspaceId: workspace, projects: [{ id: projectId, name: "Partnerships" }],
+      chief: { id: "chief", displayName: "Chief", role: "Chief of Staff", runtimeAgent: "vic" },
+    })
+    if (path === "/api/ventures") return json({ ventures: [] })
+    if (path === "/api/setup/status") return json({ userName: "Alex" })
+    if (path === "/api/swarm/weekly") return json({ projects: [] })
+    if (path === "/api/approvals") return json({ cards: [] })
+    if (path === "/tinker/overview") return json({ crew: [] })
+    if (path === "/api/pnl" || path === "/api/connect/readiness") return q.respond({status:503})
+    return json([])
+  }
+  await page.setRequestInterception(true)
+  page.on("pageerror", e => errors.push(e.message))
+  page.on("request", q => intercept(q).catch(e => {
+    errors.push(String(e))
+    if (!q.isInterceptResolutionHandled()) return q.abort()
+  }))
+  const see = text => page.waitForFunction(s => document.body.innerText.includes(s), {}, text)
+  const follow = async href => {
+    const link = await page.waitForSelector('a[href="' + href + '"]', {visible:true})
+    await link.click()
+    await page.waitForFunction(expected => location.pathname + location.search === expected, {}, href)
+  }
+  try {
+    await page.goto(origin + chief)
+    const input = await page.waitForSelector('textarea[placeholder^="Message"]')
+    await input.focus()
+    await page.keyboard.sendCharacter(prompt)
+    await page.keyboard.press("Enter")
+    await see("Approve in background")
+    const proposals = await rows("select id,state,conversation_id from project_briefs")
+    assert.equal(proposals.length, 1)
+    briefId = proposals[0].id
+    assert.equal(proposals[0].state, "proposed")
+    assert.equal(proposals[0].conversation_id, thread.id)
+    assert.deepEqual(await rows("select id from task_runs"), [])
+    assert.equal(fx.calls, 0)
+    const approve = await page.waitForFunction(() => [...document.querySelectorAll("button")].find(b => b.innerText.includes("Approve in background")))
+    await approve.asElement().click()
+    await see("Could not confirm")
+    await see("Waiting for a worker")
+    assert.equal(fx.kicks.length, 2) // approval runner and stubbed knowledge sync
+    await page.reload()
+    await see("Waiting for a worker")
+    assert.equal(fx.calls, 0)
+    const [run] = await rows("select * from task_runs")
+    assert.equal(run.id, runId)
+    assert.equal(run.payload.specialistReceipt, undefined)
+    assert.equal(run.status, "queued")
+    assert.equal(run.spent_cents, 0)
+    for (const kick of fx.kicks.splice(0)) await kick()
+    await page.reload()
+    await see(fx.output)
+    await see("Cost unavailable")
+    await follow("/work?brief=" + briefId)
+    await see(goal)
+    await see("Metered cost unavailable")
+    assert.ok(reviews.length)
+    await follow(chief)
+    await see(fx.output)
+    await page.reload()
+    await see(fx.output)
+    await see("Work finished")
+    assert.deepEqual(writes,[["POST","/api/chat/stream"],["POST","/api/briefs/" + briefId + "/approve"]])
+    assert.deepEqual(errors, [])
+    assert.equal(fx.calls, 1)
+    assert.equal(fx.kicks.length, 0)
+    assert.equal(stages, 1)
+    assert.deepEqual(await rows("select id,state from project_briefs"), [{id:briefId,state:"succeeded"}])
+    assert.deepEqual(await rows("select id,status,attempts,workspace_id,owner_id,project_id from task_runs"),
+      [{id:runId,status:"succeeded",attempts:1,workspace_id:workspace,owner_id:owner,project_id:projectId}])
+    const receipts = await rows("select conversation_id,content,meta from messages where role='agent'")
+    assert.equal(receipts.length, 1)
+    assert.equal(receipts[0].conversation_id, thread.id)
+    assert.equal(receipts[0].content, fx.output)
+    assert.equal(receipts[0].meta.runId, runId)
+    assert.equal(receipts[0].meta.briefId, briefId)
+    assert.deepEqual(await rows("select id from messages where conversation_id=$1",[other.id]),[])
+    const events = await rows("select kind from task_run_events where run_id=$1",[runId])
+    for (const event of [EVENT.completed,EVENT.modelCall,EVENT.costUnknown]) {
+      assert.equal(events.filter(row => row.kind === event).length,1,event)
+    }
+    assert.equal((await rows("select id from ledger_entries where run_id=$1 and cost_cents is not null",[runId])).length,1)
+  } catch (e) {
+    console.error({errors,writes,reviews,url:page.url(),screen:await page.evaluate(()=>document.body.innerText.slice(-900))})
+    throw e
+  }
+})

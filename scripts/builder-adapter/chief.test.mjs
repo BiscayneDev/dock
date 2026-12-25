@@ -90,6 +90,7 @@ test("Chief partnership pipeline persists versions, reloads scoped history and s
     for (const [user,active] of [[peer,workspace],[outsider,workspace],[owner,other]]) {
       await login(user, active)
       assert.equal((await request(id)).status,404)
+      assert.equal((await request(id,undefined,"?version=1")).status,404)
       assert.equal((await request(id,edit)).status,404)
       assert.deepEqual(await (await list()).json(),[])
     }
@@ -112,7 +113,15 @@ test("Chief partnership pipeline persists versions, reloads scoped history and s
     assert.deepEqual(model.filter,expected.leads)
     assert.deepEqual(model.flags,expected.flags)
     assert.deepEqual(model.dates,expected.deals.map(d=>d[4]))
-    assert.equal((await (await request(id,undefined,"?version=1")).json()).html,draft.html)
+    const original = await request(id,undefined,"?version=1")
+    assert.equal(original.headers.get("cache-control"),"private, no-store")
+    const snapshot = await original.json()
+    assert.deepEqual([snapshot.id,snapshot.version,snapshot.html],[id,1,draft.html])
+    assert.equal((await request(id,undefined,"?version=3")).status,404)
+    for (const query of ["", "1.0", "1e0", "1&version=2", "0", "9007199254740993"]) {
+      assert.equal((await request(id,undefined,"?version="+query)).status,400)
+    }
+    assert.equal(fixture.calls,index+1)
     const messages = await store.listAssistantMessages(reopened,conversation.id)
     assert.deepEqual(messages.map(m=>[m.meta.projectId,m.meta.artifactId,m.meta.artifactVersion]),[[projectId,id,1],[projectId,id,2]])
     assert.equal(messages[1].id,nextId(draft))
@@ -192,6 +201,7 @@ test("Chief partnership pipeline persists versions, reloads scoped history and s
     // Also protect already-moved rows in older databases. Moving back restores access.
     await store.updateAssistantConversation(ownerContext,conversationId,{projectId:projects[1]})
     assert.equal((await request(id)).status,404)
+    assert.equal((await request(id,undefined,"?version=1")).status,404)
     assert.equal((await request(id,{version:2,note:"Wrong project"})).status,404)
     assert.deepEqual((await (await list()).json()).map(item=>item.id),[threads[1].id])
     assert.equal((await patch({projectId:projects[0]})).status,200)

@@ -5,7 +5,7 @@ import { ArrowUp, ChevronDown, X } from "lucide-react"
 import { INLINE_PREVIEW_SANDBOX } from "@/lib/html-preview-pure"
 import { forkSrcDoc } from "@/lib/preview-fork"
 
-type Props = { id: string; onClose: () => void; onSaved: (version: number) => void }
+type Props = { id: string; pinnedVersion?: number; onClose: () => void; onSaved: (version: number) => void }
 type LandingBindingShape = {
   productRepo: string
   landingRepo: string
@@ -31,12 +31,12 @@ type StagedPr = {
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--dock-ready)]"
 const secondary = `min-h-11 cursor-pointer rounded-lg px-3 text-sm hover:bg-[var(--dock-selection)] ${focus}`
 
-export function ArtifactReview({ id, onClose, onSaved }: Props) {
+export function ArtifactReview(props: Props) {
   // A different artifact must never inherit a draft, pending save or cached HTML.
-  return <Review key={id} id={id} onClose={onClose} onSaved={onSaved} />
+  return <Review key={JSON.stringify([props.id, props.pinnedVersion])} {...props} />
 }
 
-function Review({ id, onClose, onSaved }: Props) {
+function Review({ id, pinnedVersion, onClose, onSaved }: Props) {
   const titleId = useId()
   const noteId = useId()
   const repoId = useId()
@@ -46,7 +46,7 @@ function Review({ id, onClose, onSaved }: Props) {
   const url = `/api/inbox/artifacts/${encodeURIComponent(id)}`
   const [latest, setLatest] = useState<Artifact>()
   const [past, setPast] = useState<Artifact>()
-  const [loading, setLoading] = useState<number | "latest" | null>("latest")
+  const [loading, setLoading] = useState<number | "latest" | null>(pinnedVersion ?? "latest")
   const [saving, setSaving] = useState(false)
   const [draft, setDraft] = useState("")
   const [error, setError] = useState("")
@@ -63,7 +63,8 @@ function Review({ id, onClose, onSaved }: Props) {
   const initializedInputs = useRef(false)
   const lastVersionRef = useRef<number | undefined>(undefined)
 
-  const shown = past ?? latest
+  const [failedVersion, setFailedVersion] = useState<number>()
+  const shown = failedVersion === undefined ? past ?? latest : undefined
   const srcDoc = useMemo(() => shown && forkSrcDoc(shown.html, id), [shown, id])
 
   useEffect(() => {
@@ -89,7 +90,7 @@ function Review({ id, onClose, onSaved }: Props) {
     }
   }, [])
 
-  const load = useCallback(async (version?: number) => {
+  const load = useCallback(async (version: number | undefined = pinnedVersion) => {
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
@@ -99,6 +100,7 @@ function Review({ id, onClose, onSaved }: Props) {
       if (!response.ok) throw new Error()
       const data: Artifact = await response.json()
       if (signal.aborted) return
+      if (data.id !== id || (version !== undefined && data.version !== version)) throw new Error()
       if (version === undefined) {
         setRefreshFailed(false)
         setLatest(data)
@@ -108,12 +110,13 @@ function Review({ id, onClose, onSaved }: Props) {
     } catch {
       if (!signal.aborted) {
         if (version === undefined) setRefreshFailed(true)
+        else setFailedVersion(version)
         setError("Couldn’t load this version. Try again.")
       }
     } finally {
       if (!signal.aborted) setLoading(null)
     }
-  }, [url, applyBinding])
+  }, [id, url, pinnedVersion, applyBinding])
 
   useEffect(() => {
     const element = dialog.current!
@@ -121,18 +124,19 @@ function Review({ id, onClose, onSaved }: Props) {
     // Wait until the dialog survives Strict Mode's mount/cleanup cycle before
     // fetching. A dismissed or replaced dialog must never start a late request.
     let active = true
-    queueMicrotask(() => { if (active) void load() })
+    queueMicrotask(() => { if (active) void load(pinnedVersion) })
     return () => {
       active = false
       request.current?.abort()
       element.close()
     }
-  }, [load])
+  }, [load, pinnedVersion])
 
   function select(version?: number) {
     if (saving) return
     setError("")
     setNotice("")
+    setFailedVersion(undefined)
     setLoading(version ?? "latest")
     void load(version)
   }
@@ -140,7 +144,7 @@ function Review({ id, onClose, onSaved }: Props) {
   const submitting = useRef(false)
   async function save() {
     const note = draft.trim()
-    if (submitting.current || !note || !latest || past || refreshFailed || loading !== null) return
+    if (failedVersion !== undefined || pinnedVersion !== undefined || submitting.current || !note || !latest || past || refreshFailed || loading !== null) return
     submitting.current = true
     setSaving(true)
     setError("")
@@ -180,7 +184,7 @@ function Review({ id, onClose, onSaved }: Props) {
 
   const pushingRef = useRef(false)
   async function stagePr() {
-    if (pushingRef.current || !latest || past || loading !== null || !repoInput.trim()) return
+    if (failedVersion !== undefined || pinnedVersion !== undefined || pushingRef.current || !latest || past || loading !== null || !repoInput.trim()) return
     pushingRef.current = true
     setPushing(true)
     setPushError("")
@@ -221,12 +225,13 @@ function Review({ id, onClose, onSaved }: Props) {
 
   return (
     <dialog ref={dialog} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}
-      data-artifact-review className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[var(--dock-canvas)] p-0 font-sans text-sm text-[var(--dock-ink)] open:flex open:flex-col backdrop:bg-black">
+      data-artifact-review data-pinned-version={pinnedVersion} className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[var(--dock-canvas)] p-0 font-sans text-sm text-[var(--dock-ink)] open:flex open:flex-col backdrop:bg-black">
       <header className="flex shrink-0 items-center gap-2 border-b border-[var(--dock-line-2)] px-4 py-3 min-[890px]:gap-4 min-[890px]:px-8 min-[890px]:py-4">
         <h1 id={titleId} title={title} className="min-w-0 truncate text-xl font-semibold tracking-[-.025em] min-[890px]:text-2xl min-[890px]:leading-[1.15]">{title}</h1>
+        {pinnedVersion !== undefined && <span className="shrink-0 text-sm text-[var(--dock-ink-2)]">v{pinnedVersion} · Read-only</span>}
         {latest && (
           <div className="relative shrink-0 text-[var(--dock-ink-2)]">
-            <select aria-label="Version" value={typeof loading === "number" ? loading : shown?.version} disabled={saving}
+            <select aria-label="Version" value={typeof loading === "number" ? loading : failedVersion ?? shown?.version} disabled={saving}
               onChange={event => {
                 const version = Number(event.target.value)
                 select(version === latest.version ? undefined : version)
@@ -264,7 +269,7 @@ function Review({ id, onClose, onSaved }: Props) {
       <div className="flex min-h-0 flex-1 flex-col min-[890px]:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-3 min-[890px]:p-5">
           {busy || !shown ? (
-            error ? <div><p role="alert">{error}</p><button className={secondary} onClick={() => select()}>Retry</button></div>
+            error ? <div><p role="alert">{error}</p><button className={secondary} onClick={() => select(failedVersion ?? pinnedVersion)}>Retry</button></div>
               : <p role="status" className="text-[var(--dock-ink-2)]">Loading preview…</p>
           ) : viewport === "mobile" ? (
             <div className="mx-auto flex w-full max-w-[390px] flex-1 min-h-0 flex-col border-x border-[var(--dock-line-2)]">
@@ -276,7 +281,7 @@ function Review({ id, onClose, onSaved }: Props) {
               className="w-full flex-1 min-h-0 min-w-0 rounded-lg border-0 bg-white" />
           )}
         </div>
-        {shown && (
+        {shown && pinnedVersion === undefined && (
           <aside className="max-h-[43dvh] shrink-0 space-y-4 overflow-y-auto border-t border-[var(--dock-line-2)] bg-[var(--dock-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] min-[890px]:max-h-none min-[890px]:w-[clamp(300px,26vw,420px)] min-[890px]:space-y-6 min-[890px]:border-t-0 min-[890px]:border-l min-[890px]:p-6">
             {context && <div className={past ? "" : "hidden min-[890px]:block"}>
               <p className="mb-2 font-medium text-xs text-[var(--dock-ink-2)]">Note for v{shown.version}</p>
