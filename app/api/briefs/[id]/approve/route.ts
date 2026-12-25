@@ -12,11 +12,13 @@ export const maxDuration = 300
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const ctx = await assistantContext()
   if (!ctx) return NextResponse.json({ error: "Sign in required" }, { status: 401 })
+  if (ctx.role !== "owner") return NextResponse.json({ error: "Owner required" }, { status: 403 })
   const { id } = await params
   if (!isUuid(id)) return NextResponse.json({ error: "Not found" }, { status: 404 })
   try {
-    const { brief, runs } = await approveBrief(ctx.supabase, { workspaceId: ctx.workspaceId, ownerId: ctx.userId }, id, maxBriefBudgetCents())
+    const { brief, runs, replayed } = await approveBrief(ctx.supabase, { workspaceId: ctx.workspaceId, ownerId: ctx.userId }, id, maxBriefBudgetCents(), adminClient())
     const runIds = runs.map((r) => r.id)
+    if (replayed) return NextResponse.json({ brief, runIds })
     // Approval must kick execution server-side: the browser stream or the 3-runs/min cron is not
     // guaranteed. after() runs the durable brief runner post-response; a scheduling failure falls
     // back to a detached call so the approval itself never fails because of the kick.

@@ -27,7 +27,7 @@ const stubs = {
     export const deleteConversation = () => { throw Error("No legacy writes") }
     export const updateConversation = deleteConversation
   `,
-  "@/lib/queue": 'export const enqueueRun = () => { throw Error("No run before approval") }',
+  "@/lib/queue": 'export const getRun = null, ensureTerminalEvent = null, enqueueRun = () => { throw Error("No run before approval") }',
   "@/lib/inference": 'export const resolveModelRef = () => { throw Error("No model before approval") }',
 }
 registerHooks({

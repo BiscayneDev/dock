@@ -56,6 +56,18 @@ export async function PATCH(request: Request, context: Context) {
           { status: 409 },
         )
       }
+      if (projectId !== undefined && projectId !== row.projectId) {
+        // Keep the original project available for pending result delivery.
+        // Match the source so a previously moved thread can still move back.
+        const active = ctx.supabase.from("project_briefs").select("id")
+          .eq("workspace_id", ctx.workspaceId).eq("owner_id", ctx.userId)
+          .eq("conversation_id", id).in("state", ["approved", "running"]).limit(1)
+        const { data, error } = await (row.projectId ? active.eq("project_id", row.projectId) : active.is("project_id", null))
+        if (error) return NextResponse.json({ error: "Could not check active work. Try again." }, { status: 503 })
+        if (data?.length) {
+          return NextResponse.json({ error: "Wait for active work to return to this conversation before moving it." }, { status: 409 })
+        }
+      }
       const updated = await updateAssistantConversation(ctx, id, { title: body.title, projectId })
       if (!updated) return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
       return NextResponse.json(await detailForUser(ctx, id))

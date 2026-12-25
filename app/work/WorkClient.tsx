@@ -1,6 +1,7 @@
 "use client"
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { checkLabel, needsInspection } from "@/lib/work-check"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -78,6 +79,7 @@ function getFormattedDate(): string {
 function WorkInner({ replay }: { replay?: React.ReactNode }) {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const reviewBriefId = readDeepLinkId(searchParams.get("brief"))
   const activeTab = normalizeWorkTab(searchParams.get("tab"))
 
   const [tasks, setTasks] = useState<Task[]>([])
@@ -152,6 +154,7 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
   const selectVenture = useCallback(
     (projectId: string | null) => {
       const params = new URLSearchParams(searchParams.toString())
+      params.delete("brief")
       if (projectId) {
         params.set("venture", projectId)
       } else {
@@ -667,6 +670,8 @@ function WorkInner({ replay }: { replay?: React.ReactNode }) {
       {activeTab === "swarms" && (
         <div ref={swarmSectionRef}>
           <SwarmPanel
+            key={reviewBriefId ?? "recent"}
+            reviewBriefId={reviewBriefId}
             autoProposeLaunch={Boolean(arrival) && !venturesLoading && !ventureError && (!arrival?.projectId || arrival.projectId === activeVenture?.projectId)}
             composerInputRef={swarmComposerRef}
             activeProjectId={activeVenture?.projectId ?? null}

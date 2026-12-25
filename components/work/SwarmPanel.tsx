@@ -63,6 +63,7 @@ export interface SwarmBriefView {
 }
 
 export interface SwarmEconomicsView {
+  meteredCostUsd?: number | null
   measuredCalls: number
   totalTokens: number | null
   cacheReadShare: number | null
@@ -123,6 +124,7 @@ export interface SwarmPanelProps {
   activeVentureName?: string | null
   activeVentureGoal?: string | null
   refreshKey?: number
+  reviewBriefId?: string | null
   focusBriefId?: string | null
   onQuickStageTask?: (taskId: PlaybookTaskId) => void
   stagingQuickTaskId?: PlaybookTaskId | null
@@ -320,6 +322,7 @@ export function SwarmPanel({
   activeVentureName = null,
   activeVentureGoal = null,
   refreshKey = 0,
+  reviewBriefId = null,
   focusBriefId = null,
   onQuickStageTask,
   stagingQuickTaskId = null,
@@ -327,18 +330,17 @@ export function SwarmPanel({
   const router = useRouter()
   const internalInputRef = useRef<HTMLInputElement | null>(null)
   const inputRef = composerInputRef ?? internalInputRef
-  const [showAllWorkspace, setShowAllWorkspace] = useState(false)
+  const [allForProject, setAllForProject] = useState<string | null>(null)
+  const showAllWorkspace = !!activeProjectId && allForProject === activeProjectId
 
   const [briefs, setBriefs] = useState<HydratedSwarmBrief[]>([])
   const [canReviewWork, setCanReviewWork] = useState(false)
   const [chiefName, setChiefName] = useState<string | null>(null)
+  // Never substitute a recent approval for a missing deep link.
   const [selectedBriefId, setSelectedBriefId] = useState<string | null>(null)
-  // Dinghy deep link (/work?brief=<briefId>): seed the selection once, client-only after hydration.
-  // Unknown ids fall through to the first visible brief exactly as before.
-  useEffect(() => {
-    const fromUrl = readDeepLinkId(new URLSearchParams(window.location.search).get("brief"))
-    if (fromUrl) setSelectedBriefId((current) => current ?? fromUrl)
-  }, [])
+  // A route-pinned review outranks a Playbook selection retained by WorkClient.
+  const review = reviewBriefId
+  const [reviewError, setReviewError] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
 
   const [goalInput, setGoalInput] = useState("")
@@ -387,13 +389,15 @@ export function SwarmPanel({
   const fetchSwarm = useCallback(async (): Promise<SwarmGetResponse | null> => {
     const seq = ++fetchSeqRef.current
     try {
-      const res = await fetch("/api/swarm", { cache: "no-store" })
-      if (!res.ok) return null
+      const res = await fetch(review ? "/api/swarm?review=" + review : "/api/swarm", { cache: "no-store" })
+      if (!res.ok) throw new Error("Work unavailable")
       const data = (await res.json()) as SwarmGetResponse
       if (seq === fetchSeqRef.current) {
         setCanReviewWork(data.canReviewWork === true)
         setChiefName(typeof data.chiefName === "string" ? data.chiefName : null)
         const incomingBriefs = Array.isArray(data.briefs) ? data.briefs : []
+        if (review && (incomingBriefs.length !== 1 || incomingBriefs[0].id !== review)) throw new Error("Review unavailable")
+        setReviewError(false)
         setBriefs((prev) => {
           const prevById = new Map(prev.map((item) => [item.id, item]))
           return incomingBriefs.map((item) => {
@@ -414,9 +418,10 @@ export function SwarmPanel({
       }
       return data
     } catch {
+      if (review && seq === fetchSeqRef.current) setReviewError(true)
       return null
     }
-  }, [])
+  }, [review])
 
   const applyStreamEvent = useCallback((ev: SwarmStreamEvent) => {
     switch (ev.type) {
@@ -795,19 +800,16 @@ export function SwarmPanel({
   // Refresh when parent stages a brief from the Venture Playbook.
   useEffect(() => {
     if (refreshKey <= 0) return
-    void fetchSwarm()
+    const timer = window.setTimeout(() => void fetchSwarm(), 0)
+    return () => window.clearTimeout(timer)
   }, [refreshKey, fetchSwarm])
 
   // Select a specific brief when parent focuses it from a Playbook card.
   useEffect(() => {
-    if (!focusBriefId) return
-    setSelectedBriefId(focusBriefId)
-  }, [focusBriefId])
-
-  // Reset showAllWorkspace when switching active venture.
-  useEffect(() => {
-    setShowAllWorkspace(false)
-  }, [activeProjectId])
+    if (review || !focusBriefId) return
+    const timer = window.setTimeout(() => setSelectedBriefId(focusBriefId), 0)
+    return () => window.clearTimeout(timer)
+  }, [review, focusBriefId])
 
   const allNonCancelledBriefs = briefs.filter((b) => b.state !== "cancelled")
   const ventureScopedBriefs = activeProjectId
@@ -821,19 +823,19 @@ export function SwarmPanel({
 
   // Stage a proposal only if `autoProposeLaunch` turns true after workspace arrival resolves while venture briefs are empty.
   useEffect(() => {
-    if (!autoProposeLaunch || initialLoading || ventureScopedBriefs.length > 0 || proposeAttemptedRef.current) {
+    if (reviewBriefId || !autoProposeLaunch || initialLoading || ventureScopedBriefs.length > 0 || proposeAttemptedRef.current) {
       return
     }
     const timer = window.setTimeout(() => {
       void tryAutoProposeLaunch()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [autoProposeLaunch, initialLoading, ventureScopedBriefs.length, tryAutoProposeLaunch])
+  }, [reviewBriefId, autoProposeLaunch, initialLoading, ventureScopedBriefs.length, tryAutoProposeLaunch])
 
-  const activeBrief =
-    (selectedBriefId ? visibleBriefs.find((b) => b.id === selectedBriefId) : undefined) ??
-    visibleBriefs[0] ??
-    null
+  const activeBrief = review
+    ? (reviewError ? null : briefs.find(b => b.id === review))
+    : (selectedBriefId && visibleBriefs.find(b => b.id === selectedBriefId)) || visibleBriefs[0]
+  const origin = readDeepLinkId(activeBrief?.conversationId)
 
   const activeBriefId = activeBrief?.id ?? null
   const activeBriefIsLive =
@@ -1135,18 +1137,9 @@ export function SwarmPanel({
       }
 
       if (action.kind === "stage_followup_swarm") {
-        await fetchSwarm()
-        if (data.newBriefId) {
-          setSelectedBriefId(data.newBriefId)
-          const panelEl =
-            typeof document !== "undefined" ? document.getElementById("swarm-panel") : null
-          if (panelEl) {
-            const reduced =
-              typeof window !== "undefined" &&
-              window.matchMedia("(prefers-reduced-motion: reduce)").matches
-            panelEl.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" })
-          }
-        }
+        const next = readDeepLinkId(data.newBriefId)
+        if (next) router.push("/work?brief=" + next)
+        else setActionError("Could not locate the follow-up. Check recent work before retrying.")
       }
     } catch {
       setActionError("Could not reach the server to execute follow-up action.")
@@ -1179,8 +1172,15 @@ export function SwarmPanel({
       data-swarm-panel="true"
       className="mt-8 space-y-3"
     >
+      {review && (
+        <div className="flex items-center gap-3 text-sm text-[var(--dock-ink-2)]">
+          <Link className="underline" href="/work">Recent work</Link>
+          {activeBrief?.projectName && <span>{activeBrief.projectName}</span>}
+          {reviewError && <span role="alert">This brief is unavailable. <button className="underline" onClick={() => void fetchSwarm()}>Retry</button></span>}
+        </div>
+      )}
       {/* Top inline Swarm Composer bar */}
-      <div
+      {!review && <div
         className="rounded-[10px] border p-4"
         style={{
           backgroundColor: "var(--dock-panel)",
@@ -1278,7 +1278,7 @@ export function SwarmPanel({
             </span>
             <button
               type="button"
-              onClick={() => setShowAllWorkspace((prev) => !prev)}
+              onClick={() => setAllForProject(showAllWorkspace ? null : activeProjectId)}
               className="font-mono text-[11px] underline underline-offset-[3px] hover:text-[var(--dock-ink)]"
               style={{ color: "var(--dock-ink-2)" }}
             >
@@ -1298,7 +1298,7 @@ export function SwarmPanel({
             {composeError}
           </p>
         )}
-      </div>
+      </div>}
 
       {/* Initial loading status when checking/staging workspace brief */}
       {initialLoading && visibleBriefs.length === 0 && (
@@ -1381,6 +1381,8 @@ export function SwarmPanel({
             color: "var(--dock-ink)",
           }}
         >
+          {origin && <Link href={"/assistant?id=" + origin} className="inline-block px-5 py-3 text-sm text-[var(--dock-ready)] underline">Return to Chief conversation</Link>}
+          {activeBrief.state === "cancelled" && <p className="px-5 pb-4">Cancelled · {activeBrief.goal}</p>}
           {/* 1. PROPOSED STATE */}
           {activeBrief.state === "proposed" && (
             <>
@@ -1399,7 +1401,7 @@ export function SwarmPanel({
                     color: "var(--dock-ink)",
                   }}
                 >
-                  {formatDollars(activeBrief.spentCents)} / {formatDollars(activeBrief.budgetCents)} cap
+                  {formatDollars(activeBrief.spentCents)} recorded / {formatDollars(activeBrief.budgetCents)} cap
                 </span>
               </header>
 
@@ -1613,7 +1615,11 @@ export function SwarmPanel({
               }
             }
 
-            const totalCount = liveRuns.length || 4
+            const totalCount = liveRuns.length
+            const phase = activeBrief.runs.some(run => run.status === "awaiting_approval")
+              ? "Needs approval" : activeBrief.runs.some(run => run.status === "running")
+              ? "Running" : activeBrief.runs.some(run => run.status === "queued")
+              ? "Queued" : activeBrief.state === "approved" ? "Approved" : "Updating"
             const doneCount = liveRuns.filter((r) => r.status === "succeeded").length
             const isChiefSynthesizing = Boolean(chiefSynthesizingByBrief[activeBrief.id])
             const chiefPreviewText = chiefSynthesisPreview[activeBrief.id]?.trim() ?? ""
@@ -1634,11 +1640,11 @@ export function SwarmPanel({
                       style={{ backgroundColor: "var(--dock-ready)" }}
                     />
                     <span>
-                      Swarm running · {doneCount}/{totalCount} specialists
+                      {phase}{totalCount > 0 && <> · {doneCount}/{totalCount} complete</>}
                     </span>
                   </span>
                   <span className="tabular-nums" style={{ color: "var(--dock-ink-2)" }}>
-                    {formatDollars(activeBrief.spentCents)} /{" "}
+                    {formatDollars(activeBrief.spentCents)} recorded /{" "}
                     {formatDollars(activeBrief.budgetCents)}
                   </span>
                 </header>
@@ -1797,7 +1803,7 @@ export function SwarmPanel({
                       />
                     )}
                     <span>
-                      Swarm complete · {succeededCount}/{totalRuns} succeeded
+                      {isFailed ? "Work stopped" : "Work complete"} · {succeededCount}/{totalRuns} succeeded
                     </span>
                   </span>
                   <span className="inline-flex items-center gap-2">
@@ -1840,7 +1846,7 @@ export function SwarmPanel({
                         color: "var(--dock-ink)",
                       }}
                     >
-                      {formatDollars(activeBrief.spentCents)} / {formatDollars(activeBrief.budgetCents)} cap
+                      {formatDollars(activeBrief.spentCents)} recorded / {formatDollars(activeBrief.budgetCents)} cap
                     </span>
                     {isFailed && (
                       <span
@@ -1855,7 +1861,7 @@ export function SwarmPanel({
                     )}
                   </span>
                 </header>
-                {activeBrief.budgetCents > 0 && (
+                {activeBrief.spentCents > 0 && activeBrief.budgetCents > 0 && (
                   <div
                     aria-label="Swarm spend meter"
                     className="h-[2px] w-full overflow-hidden"
@@ -1879,6 +1885,10 @@ export function SwarmPanel({
                     {activeBrief.goal}
                   </h2>
 
+                  <p className="mt-2 text-sm text-[var(--dock-ink-2)]">
+                    {activeBrief.economics?.meteredCostUsd == null ? "Metered cost unavailable" :
+                      "Metered samples · $" + activeBrief.economics.meteredCostUsd.toLocaleString("en-US", {maximumFractionDigits: 6})}
+                  </p>
                   {activeBrief.economics && activeBrief.economics.totalTokens !== null && (
                     <div
                       className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums"
@@ -2229,7 +2239,7 @@ export function SwarmPanel({
                                       className="font-mono text-[11px] tabular-nums"
                                       style={{ color: "var(--dock-ink-2)" }}
                                     >
-                                      Receipt · {receiptText} · {formatDollars(run.spentCents)}
+                                      Receipt · {receiptText} · {formatDollars(run.spentCents)} recorded
                                     </div>
                                     {run.toolSteps.length > 0 && (
                                       <ol className="mt-2 space-y-1">

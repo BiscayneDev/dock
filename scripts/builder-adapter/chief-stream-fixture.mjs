@@ -26,7 +26,7 @@ const stubs = {
       listConversations=async()=>[], getConversation=async()=>null
   `,
   "@/lib/shipyard-connect-server": "export const resolveRuntimeShipyardKey = async () => null, inferenceOrigin = null",
-  "@/lib/queue": 'export const enqueueRun = () => { throw Error("Unexpected work before approval") }',
+  "@/lib/queue": 'export const getRun = null, ensureTerminalEvent = null, enqueueRun = () => { throw Error("Unexpected work before approval") }',
   "@/lib/runtime": 'export const runtime = {name:"fixture"}',
   "@/lib/memory": "export const recordTurn = () => {}",
   "@/lib/onboarding-server": "export const chiefSystemPrompt = async () => null",

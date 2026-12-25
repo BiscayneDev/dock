@@ -1,3 +1,4 @@
+import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { savedArtifact } from "@/lib/saved-artifact"
 import type { UIMessage } from "ai"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
@@ -74,7 +75,10 @@ export function toInitialMessages(detail: ConversationDetail | null): UIMessage[
       agent: message.agent,
       saved: detail.editable ? savedArtifact(message, detail.projectId) : undefined,
       experiment: message.meta?.experiment,
-      ...(message.runId ? { runId: message.runId } : {}),
+      runId: message.runId ?? (typeof message.meta?.runId === "string" ? readDeepLinkId(message.meta.runId) : undefined),
+      briefId: message.meta?.kind === "result" && typeof message.meta.briefId === "string"
+        ? readDeepLinkId(message.meta.briefId) : undefined,
+      status: message.meta?.kind === "result" ? message.meta.status : undefined,
       ...(Array.isArray(message.meta?.briefIds) ? { briefIds: message.meta.briefIds as string[] } : {}),
       ...(Array.isArray(message.meta?.toolsUsed) ? { toolsUsed: message.meta.toolsUsed as string[] } : {}),
       ...(typeof message.meta?.kind === "string" ? { kind: message.meta.kind as string } : {}),
