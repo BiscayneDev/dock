@@ -1,3 +1,4 @@
+import { savedArtifact } from "@/lib/saved-artifact"
 import type { UIMessage } from "ai"
 import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 
@@ -71,6 +72,7 @@ export function toInitialMessages(detail: ConversationDetail | null): UIMessage[
     parts: [{ type: "text", text: message.text }],
     metadata: {
       agent: message.agent,
+      saved: detail.editable ? savedArtifact(message, detail.projectId) : undefined,
       experiment: message.meta?.experiment,
       ...(message.runId ? { runId: message.runId } : {}),
       ...(Array.isArray(message.meta?.briefIds) ? { briefIds: message.meta.briefIds as string[] } : {}),

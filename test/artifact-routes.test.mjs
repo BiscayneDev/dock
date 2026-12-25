@@ -21,6 +21,9 @@ registerHooks({
   resolve(id, ctx, next) {
     if (stubs[id]) return { url: "data:text/javascript," + encodeURIComponent(stubs[id]), shortCircuit: true }
     if (id.startsWith("@/")) return next(new URL("../" + id.slice(2) + ".ts", import.meta.url).href, ctx)
+    // Queue and factory modules use extensionless relative imports under Next.
+    if (ctx.parentURL?.endsWith(".ts") && /^\.{1,2}\//.test(id) && !/\.\w+$/.test(id))
+      return next(id + ".ts", ctx)
     return next(id, ctx)
   },
 })

@@ -1,9 +1,11 @@
+import { turnKey, turnProposal } from "./chief-turn.ts"
 import { listConversations, getConversation, type ConversationRecord, type ConversationSummary } from "@/lib/conversations"
 import {
   listAssistantConversations,
   getAssistantConversation,
   listAssistantMessages,
   type AssistantContext,
+  type AssistantMessage,
   type AssistantConversation,
 } from "@/lib/assistant-store"
 
@@ -96,6 +98,39 @@ export async function listForUser(
     : all
 }
 
+// A browser may reconnect after staging, before the streamed answer was saved.
+// Project the actual pending row into the original turn. GET does not write a
+// message, repair a ledger, queue work or rerun the model.
+async function withRecoveredBriefs(
+  ctx: AssistantContext, thread: AssistantConversation, messages: AssistantMessage[],
+): Promise<AssistantMessage[]> {
+  if (ctx.role !== "owner") return messages
+  const answered = new Set(messages.filter(m => m.role === "assistant").map(m => m.id))
+  const missing = new Map<string, string>()
+  for (const m of messages) {
+    if (m.role !== "user" || !m.meta.mayPropose || m.meta.turnOwner !== ctx.userId ||
+        m.meta.projectId !== thread.projectId) continue
+    if (!answered.has(turnKey("response", m.id))) missing.set(m.id, turnProposal(ctx, thread.id, thread.projectId, m.id))
+  }
+  if (!missing.size) return messages
+  const receipts = ctx.supabase.from("project_briefs").select("id,state")
+    .eq("workspace_id", ctx.workspaceId).eq("owner_id", ctx.userId).eq("conversation_id", thread.id)
+    .in("id", [...missing.values()])
+  const { data, error } = await (thread.projectId ? receipts.eq("project_id", thread.projectId) : receipts.is("project_id", null))
+  if (error) throw new Error("Could not check proposals. Reload the conversation.")
+  const found = new Map((data ?? []).map(row => [row.id, row.state]))
+  return messages.flatMap(m => {
+    const id = missing.get(m.id)
+    if (!id || !found.has(id)) return [m]
+    return [m, {
+      id: turnKey("response", m.id), role: "assistant" as const, agent: m.agent, createdAt: m.createdAt,
+      content: found.get(id) === "proposed" ? "Recovered a pending proposal. Review it before work starts."
+        : "This proposal was already decided. Check its current status in Work.",
+      meta: { briefIds: [id], recovered: true, projectId: thread.projectId },
+    }]
+  })
+}
+
 export async function detailForUser(
   ctx: AssistantContext | null,
   id: string,
@@ -113,7 +148,7 @@ export async function detailForUser(
       const base = summary ?? fromSupabase(row, undefined, messages.length)
       return {
         ...base,
-        messages: messages.map((m) => ({
+        messages: (await withRecoveredBriefs(ctx, row, messages)).map((m) => ({
           id: m.id,
           role: m.role,
           text: m.content,

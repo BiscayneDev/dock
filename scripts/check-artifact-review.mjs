@@ -98,7 +98,8 @@ try {
   await preview(2)
   assert.equal(await page.$eval('iframe', el => el.getAttribute('sandbox')), 'allow-scripts')
   assert.match(await page.$eval('iframe', el => el.srcdoc), /img-src data:;/)
-  for (const [width,height] of [[1440,900],[390,844],[360,720],[1024,768]]) {
+  for (const [width,height] of [[1440,900],[890,620],[1099,760],[1100,760],[390,844],[360,720],[1024,768]]) {
+    if (process.env.DESKTOP_ONLY && width < 890) continue
     await page.setViewport({ width,height })
     if (process.env.REVIEW_SHOTS) await page.screenshot({ path: `${process.env.REVIEW_SHOTS}/review-${width}.png` })
     assert.ok(await page.evaluate(() => {
@@ -106,16 +107,18 @@ try {
       const d = box('dialog'), f = box('iframe'), t = box('textarea')
       return d.width === innerWidth && d.height === innerHeight && f.height > innerHeight/2 &&
         document.querySelector('dialog').scrollWidth <= innerWidth && box('button[type=submit]').bottom <= innerHeight &&
-        (innerWidth < 1024 ? t.top >= f.bottom : t.left >= f.right && f.width > innerWidth * .6)
+        (innerWidth < 890 ? t.top >= f.bottom : t.left >= f.right && f.width > innerWidth * .6)
     }), `layout ${width}`)
   }
 
   // Viewport switcher (Desktop <-> 390px) at 1440x900
   await page.setViewport({ width: 1440, height: 900 })
-  await clickButtonByText('390px')
-  assert.ok(await page.evaluate(() => document.querySelector('iframe').getBoundingClientRect().width <= 392), 'mobile viewport narrows iframe <= 392px')
-  await clickButtonByText('Desktop')
-  assert.ok(await page.evaluate(() => document.querySelector('iframe').getBoundingClientRect().width > innerWidth * 0.6), 'desktop viewport restores iframe > 0.6 * innerWidth')
+  if (!process.env.DESKTOP_ONLY) {
+    await clickButtonByText('390px')
+    assert.ok(await page.evaluate(() => document.querySelector('iframe').getBoundingClientRect().width <= 392), 'mobile viewport narrows iframe <= 392px')
+    await clickButtonByText('Desktop')
+    assert.ok(await page.evaluate(() => document.querySelector('iframe').getBoundingClientRect().width > innerWidth * 0.6), 'desktop viewport restores iframe > 0.6 * innerWidth')
+  }
 
   // GitHub PR staging rail on v2
   await clickButtonByText('Stage GitHub PR')

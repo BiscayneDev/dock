@@ -3,7 +3,7 @@
 import { memo, useMemo, useCallback, useEffect, useRef, useState } from "react"
 import { useChat, type UIMessage } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
-import { Copy, Check, RotateCcw, ChevronRight } from "lucide-react"
+import { Copy, Check, RotateCcw, ChevronRight, FilePenLine } from "lucide-react"
 import { getText, type AgentDef, type ProjectOption } from "./shared"
 import { TraceWaterfall } from "@/components/runs/TraceWaterfall"
 import type { ConversationEvent, ConversationRun } from "@/lib/conversations"
@@ -15,7 +15,10 @@ import { BriefCard, LedgerPanel } from "./BriefCard"
 import { Prose } from "./Prose"
 import { Station, useStation, type Sheet } from "./Station"
 import { ApprovalCards } from "./ApprovalCard"
-import { stripBriefBlocks } from "@/lib/briefs"
+import { stripBriefBlocks } from "@/lib/brief-text"
+import { ArtifactReview } from "@/components/artifacts/ArtifactReview"
+import type { SavedArtifact } from "@/lib/saved-artifact"
+import styles from "./Station.module.css"
 import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
 import { extractHtmlPreviewsFromMarkdown } from "@/lib/html-preview-pure"
 
@@ -117,6 +120,8 @@ const AnswerBody = memo(function AnswerBody({ visible, onRefine }: {
 })
 
 function AnswerMessage({
+  saved,
+  review,
   edit,
   onRefine,
   text,
@@ -131,6 +136,8 @@ function AnswerMessage({
   onSettled,
   onMakeTask,
 }: {
+  saved?: SavedArtifact
+  review?: () => void
   edit?:()=>void
   onRefine?: (draft: string) => void
   text: string
@@ -157,6 +164,11 @@ function AnswerMessage({
           {toolsUsed.map((name,i)=><p key={i} className="py-1">{name.replaceAll("_"," ")}</p>)}
         </details>}
       </div>
+      {saved && <button type="button" className={styles.saved} onClick={review} disabled={!review}>
+        <FilePenLine size={18} aria-hidden/>
+        <span><strong>{saved.title}</strong><small>Saved artifact · v{saved.version}</small></span>
+        Review latest <ChevronRight size={16} aria-hidden/>
+      </button>}
       <AnswerBody visible={visible} onRefine={onRefine} />
       {briefIds?.map((id) => (
         <BriefCard key={id} briefId={id} onSettled={onSettled} />
@@ -177,7 +189,7 @@ function AnswerMessage({
           {copyLabel==="Copied" ? <Check size={12} /> : <Copy size={12} />} {copyLabel}
         </button>
         {edit && <button className="px-2 text-xs font-medium text-[var(--dock-ready)]" onClick={edit}>Edit draft</button>}
-        {!edit && visible && <button className="px-2 text-xs text-[var(--ink-3)]" title="Download as Markdown" onClick={()=>{
+        {!saved && !edit && visible && <button className="px-2 text-xs text-[var(--ink-3)]" title="Download as Markdown" onClick={()=>{
           const url = URL.createObjectURL(new Blob([visible], {type:"text/markdown"}))
           const link = document.createElement("a")
           link.download = "dock-response.md"
@@ -275,6 +287,8 @@ export function ChatThread({
   const follow = useRef(true)
   const [away, setAway] = useState(false)
   const draft = useRef<{text:string; files:Attachment[]}>({text:"", files:[]})
+  const [reviewId, setReviewId] = useState<string>()
+  const [finished, setFinished] = useState(0)
   const { messages, sendMessage, status, error, clearError, setMessages, regenerate, stop } = useChat({
     id: `chat-${conversationId}-${agent.id}`,
     messages: initialMessages,
@@ -282,8 +296,11 @@ export function ChatThread({
       api: "/api/chat/stream",
       body: { conversationId, agent: agent.id },
     }),
-    onFinish: async ({isError}) => {
-      if (!isError) await onRefresh()
+    onFinish: () => {
+      // A lost stream acknowledgement can follow a committed proposal. Fetch
+      // canonical turns and decision state even when the message count is unchanged.
+      setFinished(n => n + 1)
+      void onRefresh().catch(() => null)
     },
   })
 
@@ -428,25 +445,35 @@ export function ChatThread({
 
   const desktop = useStation()
   const side = desktop && !tinkering
+  const canEdit = useStation(890) && !tinkering
+  const pending = !busy && messages.at(-1)?.role === "user" ? messages.at(-1) : undefined
+  const last = messages.at(-1)
+  const confirmed = last?.role === "assistant" && last.id === initialMessages.at(-1)?.id &&
+    !!(last.metadata as {briefIds?:string[]})?.briefIds?.length
+  const refreshKey = messages.length + finished
   const [sheet,update] = useState<Sheet|null>(null)
   const sources = useMemo(()=>{
     const result=new Map<string,string>()
-    if(side) for (const m of messages) {
+    if(canEdit) for (const m of messages) {
       if(m.role==="assistant" && !(busy && m===messages.at(-1))) {
         result.set(m.id,extractHtmlPreviewsFromMarkdown(stripBriefBlocks(getText(m))).cleanedMarkdown.trim())
       }
     }
     return result
-  }, [side,messages,busy])
+  }, [canEdit,messages,busy])
   const answers = new Map<string,{title:string;open:()=>void}>()
   const briefs = new Set<string>()
   for (const m of messages) {
     if (m.role !== "assistant" || m === messages.at(-1) && busy) continue
-    const meta = m.metadata as {briefIds?:string[];kind?:string}|undefined
+    const meta = m.metadata as {briefIds?:string[];kind?:string;saved?:SavedArtifact}|undefined
     for(const id of meta?.briefIds??[]) briefs.add(id)
-    if(!side || meta?.kind==="tinker")continue
+    if(!canEdit || meta?.kind==="tinker")continue
+    const saved = meta?.saved
+    if (saved && side) {
+      answers.set(saved.id, { title: saved.title + " · v" + saved.version, open: () => setReviewId(saved.id) })
+    }
     const source=sources.get(m.id)
-    if(source) answers.set(m.id,{title:source.replace(/[*#]/g,"").split("\n")[0],open:()=>{
+    if(source && !saved && !meta?.briefIds?.length) answers.set(m.id,{title:source.replace(/[*#]/g,"").split("\n")[0],open:()=>{
       if(sheet && sheet.source===source){update({...sheet,reading:false});return}
       if(sheet && sheet.source!==sheet.text && !window.confirm("Replace your edited draft?"))return
       update({source,text:source})
@@ -454,12 +481,21 @@ export function ChatThread({
   }
   return (
     <div data-station-body className="flex min-h-0 flex-1">
+    {reviewId && <ArtifactReview id={reviewId}
+      onClose={() => {setReviewId(undefined); void onRefresh().catch(() => null)}}
+      onSaved={() => {void onRefresh().catch(() => null)}} />}
     <Tinker requested={requested} catalogReady={catalog.loaded}
       onConsume={() => { setRequested(undefined); onSketchConsumed?.() }}
       model={model} open={tinkering} conversationId={conversationId} agent={agent}
       composer={canvas => (
       <div ref={composer} className={tinkering ? "px-2 pt-2 pb-1" : "mx-auto w-full max-w-[740px] px-3 pb-5 pt-2 md:px-6"}>
-        {error && <p role="alert">Response interrupted. Check the chat before resending.{" "}
+        {pending && !tinkering ? <p role="status" className="text-sm mb-2">
+          No saved reply yet.{" "}
+          <button type="button" className="underline" onClick={() => {
+            clearError()
+            void regenerate({ messageId: pending.id, body: model ? {model} : undefined }).catch(() => null)
+          }}>Retry this request</button>
+        </p> : error && !confirmed && <p role="alert">Response interrupted. Check the chat before resending.{" "}
           <button className="underline" onClick={restoreDraft}>{draft.current.text || draft.current.files.length ? "Restore draft" : "Dismiss"}</button></p>}
         {away && !tinkering && <button className="block mx-auto text-xs pb-2" onClick={()=>{follow.current=true;scrollThread();setAway(false)}}>Latest ↓</button>}
         {!tinkering && attachError && (
@@ -533,7 +569,7 @@ export function ChatThread({
                 </div>
               )
             }
-            const meta = message.metadata as {experiment?:string;kind?:string;agent?:string} | undefined
+            const meta = message.metadata as {briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
             if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
               <p className="whitespace-pre-wrap">{getText(message).replace("Crew access is read-only and can be changed in the card options.", "Manage crew access in artifact options.")}</p>
               {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Open artifact ↗</button>}
@@ -541,25 +577,27 @@ export function ChatThread({
             return (
               <AnswerMessage
                 key={message.id}
+                saved={meta?.saved}
+                review={meta?.saved && !busy ? () => setReviewId(meta.saved?.id) : undefined}
                 edit={answers.get(message.id)?.open}
                 text={getText(message)}
                 agent={agents.find(a=>a.id===meta?.agent) ?? agent}
-                isLast={index === lastAssistantIndex && !busy}
+                isLast={index === lastAssistantIndex && !busy && !pending && !meta?.saved && !meta?.briefIds?.length}
                 onRegenerate={() => {draft.current={text:"",files:[]};regenerate(model ? { body: { model } } : undefined).catch(() => null)}}
                 conversationId={conversationId}
                 runId={(message.metadata as { runId?: string } | undefined)?.runId}
-                briefIds={side ? undefined : (message.metadata as { briefIds?: string[] } | undefined)?.briefIds}
+                briefIds={side ? undefined : meta?.briefIds}
                 toolsUsed={(message.metadata as { toolsUsed?: string[] } | undefined)?.toolsUsed}
                 kind={(message.metadata as { kind?: string } | undefined)?.kind}
                 onSettled={() => {
                   onRefresh().catch(() => null)
                 }}
-                onMakeTask={tinkering || busy || queueing ? undefined : makeTask}
+                onMakeTask={tinkering || busy || queueing || meta?.saved || meta?.briefIds?.length ? undefined : makeTask}
                 onRefine={busy || tinkering ? undefined : refine}
               />
             )
           })}
-          {!side && conversationId && <ApprovalCards conversationId={conversationId} refreshKey={messages.length} />}
+          {!side && conversationId && <ApprovalCards conversationId={conversationId} refreshKey={refreshKey} />}
           {busy && (
             <p role="status" className="text-sm text-[var(--dock-ready)]">
               {status==="submitted" ? `Waiting for ${agent.name}…` : "Receiving response…"}
@@ -570,18 +608,18 @@ export function ChatThread({
 
       {!side && projectId && (
         <div className="shrink-0 pb-1">
-          <LedgerPanel projectId={projectId} refreshKey={messages.length} />
+          <LedgerPanel projectId={projectId} refreshKey={refreshKey} />
         </div>
       )}
 
     </Tinker>
-    {side && <Station goal={goal} project={projects?.find(p=>p.id===projectId)}
+    {(side || (canEdit && sheet && !sheet.reading)) && <Station compact={!side} goal={goal} project={projects?.find(p=>p.id===projectId)}
       sheet={sheet} update={update} busy={busy||queueing}
       answers={[...answers.values()].reverse()} propose={makeTask}
-      activity={<>
-        <ApprovalCards conversationId={conversationId} refreshKey={messages.length}/>
+      activity={side && <>
+        <ApprovalCards conversationId={conversationId} refreshKey={refreshKey}/>
         {[...briefs].reverse().map(id=><BriefCard key={id} briefId={id} onSettled={onRefresh}/>)}
-        {projectId && <LedgerPanel projectId={projectId} refreshKey={messages.length}/>}
+        {projectId && <LedgerPanel projectId={projectId} refreshKey={refreshKey}/>}
       </>}/>}
     </div>
   )

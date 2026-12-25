@@ -29,7 +29,8 @@ import {
   assistantContext,
   getAssistantConversation,
   listAssistantMessages,
-  type AssistantContext,
+  type AssistantMessage,
+  isUuid,
 } from "@/lib/assistant-store"
 import { createCapturingFetch, createShipyardCapture } from "@/lib/inference/shipyard-capture"
 import { inferenceOrigin, resolveRuntimeShipyardKey } from "@/lib/shipyard-connect-server"
@@ -39,7 +40,8 @@ import { adminClient, CHIEF_RUNTIME_AGENT } from "@/lib/tenancy"
 import { chiefSystemPrompt } from "@/lib/onboarding-server"
 import { recordTurn } from "@/lib/memory"
 import { buildProtocolPrompt, MAKE_TASK_INSTRUCTION, parseBriefBlocks, parseMention, pickChief } from "@/lib/briefs"
-import { createBriefs, loadRoster, maxBriefBudgetCents } from "@/lib/briefs-store"
+import { identifyTurn, requestsDelegation, requestedMutation } from "@/lib/chief-turn"
+import { createBriefs, recoverTurnBrief, loadRoster, maxBriefBudgetCents } from "@/lib/briefs-store"
 import { buildChiefExecutiveTools } from "@/lib/chief-chat-tools"
 import { CHIEF_EXECUTIVE_TOOLS_PROMPT, parseChiefBriefs } from "@/lib/chief-chat-tools-pure"
 
@@ -48,12 +50,10 @@ const HISTORY_CHARS = 12000
 const TASK_HISTORY_TURNS = 400
 const TASK_HISTORY_CHARS = 150000
 
-async function priorTurns(
-  ctx: AssistantContext,
-  conversationId: string,
+function priorTurns(
+  messages: AssistantMessage[],
   limits: { turns: number; chars: number } = { turns: HISTORY_TURNS, chars: HISTORY_CHARS },
-): Promise<Array<{ role: "user" | "assistant"; content: string }>> {
-  const messages = await listAssistantMessages(ctx, conversationId, 1000).catch(() => [])
+): Array<{ role: "user" | "assistant"; content: string }> {
   const turns = messages
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim().length > 0)
     .slice(-limits.turns)
@@ -87,6 +87,18 @@ function extractText(message: IncomingMessage | undefined): string {
   return ""
 }
 
+function replay(content: string) {
+  const stream = createUIMessageStream({
+    execute({ writer }) {
+      const id = randomUUID()
+      writer.write({ type: "text-start", id })
+      writer.write({ type: "text-delta", id, delta: content })
+      writer.write({ type: "text-end", id })
+    },
+  })
+  return createUIMessageStreamResponse({ stream })
+}
+
 export async function POST(request: Request) {
   const body = (await request.json()) as {
     messages?: IncomingMessage[]
@@ -96,6 +108,7 @@ export async function POST(request: Request) {
     taskId?: string
     model?: unknown
     makeTask?: boolean
+    trigger?: string
   }
 
   const conversationId = body.conversationId ?? "main-chat"
@@ -144,21 +157,11 @@ export async function POST(request: Request) {
   }
 
   const assistantChat = ctx ? await getAssistantConversation(ctx, conversationId) : null
-  if (ctx && !ctx.isOwner && !assistantChat) {
+  if (ctx && !assistantChat && (!ctx.isOwner || isUuid(conversationId))) {
     return Response.json({ error: "Conversation not found" }, { status: 404 })
   }
 
   const projectId = assistantChat?.projectId ?? null
-  const makeTask = body.makeTask === true
-  const history =
-    assistantChat && ctx
-      ? await priorTurns(
-          ctx,
-          conversationId,
-          makeTask ? { turns: TASK_HISTORY_TURNS, chars: TASK_HISTORY_CHARS } : undefined,
-        )
-      : []
-
   let modelPrompt = prompt
   if (assistantChat && ctx && projectId) {
     const mention = parseMention(prompt, roster)
@@ -169,6 +172,61 @@ export async function POST(request: Request) {
   }
 
   const isChiefWithWorkspace = Boolean(assistantChat && ctx && agent === chiefAgent)
+
+  let saved: AssistantMessage[] = []
+  if (assistantChat && ctx) {
+    try {
+      saved = await listAssistantMessages(ctx, conversationId, 1000)
+    } catch {
+      return new Response("Could not load the conversation. Retry when history is available.", { status: 503 })
+    }
+  }
+
+  const clientId = latestUserMessage?.id
+  const regenerate = body.trigger === "regenerate-message"
+  const keyed = typeof clientId === "string" && clientId.length > 0 && clientId.length <= 256
+  const turn = isChiefWithWorkspace && ctx && keyed
+    ? identifyTurn(ctx, conversationId, projectId, saved, {
+        id: clientId, prompt, agent, makeTask: body.makeTask === true, regenerate,
+      })
+    : undefined
+  // Never reinterpret a reopened database ID outside the history window as a
+  // new request. Reject a stale retry before persistence, inference or tools.
+  if (turn && !turn.previous && ctx && typeof clientId === "string" && isUuid(clientId)) {
+    const {data,error} = await ctx.supabase.from("messages").select("id")
+      .eq("conversation_id", conversationId).in("id", [clientId, turn.requestId]).limit(1)
+    if (error) return new Response("Could not verify this turn.", { status: 503 })
+    if (data?.length) return new Response("This turn is outside recent history.", { status: 409 })
+  }
+  if (turn === null || (isChiefWithWorkspace && regenerate && !turn?.previous)) {
+    return new Response("This request changed. Reload the conversation.", { status: 409 })
+  }
+  const makeTask = turn?.makeTask ?? body.makeTask === true
+  const delegation = requestsDelegation(modelPrompt, makeTask)
+  const mutation = ctx?.role === "owner" && turn && !turn.previous && !regenerate && !delegation
+    ? requestedMutation(modelPrompt) : null
+  const turnBriefId = ctx?.role === "owner" && delegation && turn?.mayPropose && !turn.response ? turn.briefId : null
+  if (turn?.previous && ctx) {
+    // A retry may arrive after the proposal but before the assistant message. Restore
+    // from the authoritative brief and repair an interrupted ledger write, without inference.
+    if (turn.response && (!regenerate || delegation)) return replay(turn.response.content)
+    if (turnBriefId) {
+      const brief = await recoverTurnBrief(ctx.supabase, { workspaceId: ctx.workspaceId, ownerId: ctx.userId },
+        { conversationId, projectId }, turnBriefId)
+      if (brief) {
+        const content = brief.state === "proposed"
+          ? "Recovered the proposal for your review. No work starts until you approve."
+          : "This proposal was already decided. Check its current status below."
+        await appendAssistantMessage(ctx, conversationId, {
+          id: turn.responseId, role: "assistant", content, agent,
+          meta: { projectId, briefIds: [brief.id], recovered: true },
+        })
+        return replay(content)
+      }
+    }
+    saved = saved.slice(0, saved.indexOf(turn.previous))
+  }
+  const history = priorTurns(saved, makeTask ? { turns: TASK_HISTORY_TURNS, chars: TASK_HISTORY_CHARS } : undefined)
 
   // Resolve model: prefer explicit composer override, then Shipyard auto (`x-dock-run: worker` when Chief tools
   // are attached so tiny 3B local dev models do not stall tool calls), then per-agent env model.
@@ -249,12 +307,12 @@ export async function POST(request: Request) {
   }
 
   if (assistantChat && ctx) {
-    await appendAssistantMessage(ctx, conversationId, {
-      role: "user",
-      content: prompt,
-      agent,
-      meta: { runId, projectId },
-    })
+    if (!turn?.previous) {
+      await appendAssistantMessage(ctx, conversationId, {
+        id: turn?.requestId, role: "user", content: prompt, agent,
+        meta: { runId, projectId, ...(turn && { turnOwner: ctx.userId, makeTask, mayPropose: !!turnBriefId }) },
+      })
+    }
   } else if (allowFileShadow) {
     await appendMessage(conversationId, {
       role: "user",
@@ -299,20 +357,29 @@ export async function POST(request: Request) {
                 projectId,
                 conversationId,
                 chiefKey: chiefAgent,
+                turnBriefId,
+                mutation,
                 roster,
               })
             : null
 
+        if (chiefToolBundle && (!turnBriefId || makeTask)) delete chiefToolBundle.tools.stage_swarm_brief
         const base = agent === chiefAgent ? await chiefSystemPrompt(projectId, prompt) : null
         const systemParts = [
           base,
           beacon?.skillBlock,
           beacon?.correction(),
           chiefToolBundle && beacon?.tools(chiefToolBundle.tools),
-          chiefToolBundle ? CHIEF_EXECUTIVE_TOOLS_PROMPT : null,
+          chiefToolBundle ? CHIEF_EXECUTIVE_TOOLS_PROMPT.split("\n").filter(line => {
+            const name = /^- `(\w+)`/.exec(line)?.[1]
+            return !name || Object.hasOwn(chiefToolBundle.tools, name)
+          }).join("\n") : null,
           projectId ? buildProtocolPrompt(roster) : null,
           projectId && makeTask ? MAKE_TASK_INSTRUCTION : null,
-          projectId && chiefToolBundle
+          chiefToolBundle && !turnBriefId
+            ? mutation ? "Use the requested action once with the exact supplied arguments. Omit optional paylink memos. Do not emit a brief block."
+              : "Respond directly. Do not stage work or emit a brief block."
+            : projectId && chiefToolBundle
             ? makeTask
               ? "For this task use only one brief block, not the staging tool. Choose the smallest suitable non-Chief team."
               : "For explicit delegation use stage_swarm_brief instead of a brief block. Never use both."
@@ -415,7 +482,9 @@ export async function POST(request: Request) {
               ? parseChiefBriefs(reply, roster, chiefAgent, maxBriefBudgetCents(), chiefToolBundle.usedTools)
               : parseBriefBlocks(reply, maxBriefBudgetCents())
             storedText = parsed.text
-            if (parsed.proposals.length > 0) {
+            if (parsed.proposals.length > 0 && (ctx.role !== "owner" || !delegation || (chiefToolBundle && !turnBriefId))) {
+              storedText = "No proposal staged. Use Make this a task to request a team handoff."
+            } else if (parsed.proposals.length > 0) {
               const known = new Set(roster.map((a) => a.key))
               const chief = pickChief(roster)?.key ?? agent
               const resolve = (key: string | null) => (key && known.has(key) ? key : chief)
@@ -427,7 +496,7 @@ export async function POST(request: Request) {
               const briefs = await createBriefs(
                 ctx.supabase,
                 { workspaceId: ctx.workspaceId, ownerId: ctx.userId },
-                { projectId, conversationId, proposals, defaultAgentKey: chief },
+                { projectId, conversationId, proposals, defaultAgentKey: chief, turnBriefId: turnBriefId ?? undefined },
               ).catch((error) => {
                 if (chiefToolBundle) storedText = "I couldn't confirm the proposal. Check Work before trying again."
                 console.error("[briefs] could not store proposals", error)
@@ -440,6 +509,16 @@ export async function POST(request: Request) {
           const allBriefIds = Array.from(
             new Set([...(chiefToolBundle?.stagedBriefIds ?? []), ...fencedBriefIds]),
           )
+          // A brief can commit even when the following ledger write or HTTP
+          // acknowledgement fails. Never save an unlinked answer over that turn.
+          if (turnBriefId && !allBriefIds.length) {
+            const committed = await recoverTurnBrief(ctx.supabase, { workspaceId: ctx.workspaceId, ownerId: ctx.userId },
+              { conversationId, projectId }, turnBriefId)
+            if (committed) {
+              allBriefIds.push(committed.id)
+              storedText = "Recovered the proposal. Check its current status below."
+            }
+          }
           const toolsUsed = chiefToolBundle?.usedTools ?? []
           const toolSpans = chiefToolBundle?.toolSpans ?? []
           const runCompletedAt = new Date().toISOString()
@@ -530,9 +609,10 @@ export async function POST(request: Request) {
             },
           ]
 
-          const artifact = isChiefWithWorkspace ? delivery(storedText, chiefToolBundle?.htmlPreviews ?? []) : null
+          const artifact = isChiefWithWorkspace && !truncated && !upstreamStreamError ? delivery(storedText, chiefToolBundle?.htmlPreviews ?? []) : null
           if (artifact?.fromTool) storedText = `${storedText.slice(0, 95000)}\n\n${fence(artifact)}`
           await appendAssistantMessage(ctx, conversationId, {
+            id: turn?.response ? undefined : turn?.responseId,
             role: "assistant",
             content: storedText,
             agent,
@@ -551,11 +631,11 @@ export async function POST(request: Request) {
           })
 
           const turnOwner = { userId: ctx.userId, workspaceId: ctx.workspaceId }
-          const turn = { userText: prompt, assistantText: storedText }
+          const memoryTurn = { userText: prompt, assistantText: storedText }
           try {
-            after(() => recordTurn(turnOwner, conversationId, projectId, turn))
+            after(() => recordTurn(turnOwner, conversationId, projectId, memoryTurn))
           } catch {
-            void recordTurn(turnOwner, conversationId, projectId, turn)
+            void recordTurn(turnOwner, conversationId, projectId, memoryTurn)
           }
         } else if (allowFileShadow) {
           await appendMessage(conversationId, {

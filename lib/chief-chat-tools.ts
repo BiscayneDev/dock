@@ -1,3 +1,4 @@
+import type { ChiefMutation } from "./chief-turn.ts"
 import {updateSchema,updateDescription,type Scope,type Update} from "./tinker/flow.ts"
 import {writeProgress} from "./tinker/automation.ts"
 import {readRecords,recordsDescription,recordsSchema,type RecordsQuery} from "./tinker/records.ts"
@@ -59,7 +60,11 @@ export function buildChiefExecutiveTools(input: {
   conversationId: string
   chiefKey: string
   roster: RosterEntry[]
+  mutation?: ChiefMutation | null
+  turnBriefId: string | null
 }): ChiefExecutiveToolBundle {
+  const mutation = input.ctx.role === "owner" && !input.turnBriefId ? input.mutation : null
+  const denied = { ok:false, error:"This action does not match the current request or was already attempted." }
   const stagedBriefIds: string[] = []
   const maxBudgetCents = Math.min(200, maxBriefBudgetCents())
   const htmlPreviews: StagedHtmlPreview[] = []
@@ -327,13 +332,12 @@ export function buildChiefExecutiveTools(input: {
       execute: async () => {
         recordTool("inspect_workspace")
         try {
-          const [{ data: briefRows }, { count: pendingDecisions }, pnlBundle] = await Promise.all([
-            input.ctx.supabase
-              .from("project_briefs")
-              .select("id, goal, state, budget_cents, output_summary, updated_at")
-              .eq("workspace_id", input.ctx.workspaceId)
-              .order("updated_at", { ascending: false })
-              .limit(8),
+          const recent = input.ctx.supabase.from("project_briefs")
+            .select("id, project_id, goal, state, budget_cents, output_summary, updated_at")
+            .eq("workspace_id", input.ctx.workspaceId)
+          if (input.projectId) recent.eq("project_id", input.projectId)
+          const [{ data: briefRows, error: briefError }, { count: pendingDecisions, error: decisionError }, pnlBundle] = await Promise.all([
+            recent.order("updated_at", { ascending: false }).limit(8),
             input.ctx.supabase
               .from("decisions")
               .select("id", { count: "exact", head: true })
@@ -341,8 +345,10 @@ export function buildChiefExecutiveTools(input: {
               .eq("status", "pending"),
             loadWorkspaceVenturePnl(adminClient(), input.ctx.workspaceId).catch(() => null),
           ])
+          if (briefError || decisionError) return { ok: false, error: "Workspace status is unavailable." }
           const briefs = ((briefRows ?? []) as Array<Record<string, unknown>>).map((b) => ({
             id: String(b.id ?? ""),
+            projectId: b.project_id ?? null,
             goal: String(b.goal ?? ""),
             state: String(b.state ?? ""),
             budgetCents: Number(b.budget_cents ?? 0),
@@ -396,6 +402,9 @@ export function buildChiefExecutiveTools(input: {
         required: ["goal"],
       }),
       execute: async ({ goal, context, assignments, budgetCents = Math.min(40, maxBudgetCents) }) => {
+        if (!input.turnBriefId || input.ctx.role !== "owner") {
+          return { ok: false, error: "Explicit owner delegation required. No proposal staged." }
+        }
         // Reserve the turn before awaiting storage; parallel calls must not duplicate a proposal.
         if (usedTools.includes("stage_swarm_brief")) return { ok: false, error: "Already attempted staging this turn." }
         recordTool("stage_swarm_brief")
@@ -423,11 +432,12 @@ export function buildChiefExecutiveTools(input: {
               projectId: input.projectId,
               conversationId: input.conversationId,
               proposals: [proposal],
+              turnBriefId: input.turnBriefId,
               defaultAgentKey: input.chiefKey,
             },
           )
           const brief = created[0]
-          if (!brief) {
+          if (!brief || brief.state !== "proposed") {
             return { ok: false, error: "Could not stage swarm brief." }
           }
           stagedBriefIds.push(brief.id)
@@ -438,7 +448,7 @@ export function buildChiefExecutiveTools(input: {
             spentCents: 0,
             budgetCents: brief.budgetCents,
             goal: brief.goal,
-            specialists: proposal.assignments.map((a) => a.agentKey),
+            specialists: brief.assignments.map((a) => a.agentKey),
             note: "Proposed brief staged at $0.00 spent. An interactive approval card is attached below this reply and on /work.",
           }
         } catch (err) {
@@ -463,6 +473,8 @@ export function buildChiefExecutiveTools(input: {
         required: ["title", "priceUsdc"],
       }),
       execute: async ({ title, priceUsdc, memo }) => {
+        if (mutation?.tool !== "create_usdc_paylink" || usedTools.includes(mutation.tool) ||
+            mutation.priceUsdc !== priceUsdc || mutation.title !== title || memo) return denied
         recordTool("create_usdc_paylink")
         try {
           const conn = await loadActiveCommerceRow(adminClient(), input.ctx.workspaceId)
@@ -519,6 +531,8 @@ export function buildChiefExecutiveTools(input: {
         required: ["slug", "title", "priceUsdc", "responsePayload"],
       }),
       execute: async (rawInput) => {
+        if (mutation?.tool !== "propose_x402_endpoint" || usedTools.includes(mutation.tool) ||
+            mutation.priceUsdc !== rawInput.priceUsdc || mutation.slug !== rawInput.slug) return denied
         recordTool("propose_x402_endpoint")
         const validated = validateX402EndpointProposal({
           ...rawInput,
@@ -597,10 +611,23 @@ export function buildChiefExecutiveTools(input: {
   if(input.ctx.role==="owner")tools.tinker_update=tool({
     description:updateDescription,
     inputSchema:jsonSchema<Update & Pick<Scope,"canvasId"|"toolId">>(updateSchema),
-    execute:async args=>withSpan("tinker_update",async()=>{
-      try{return await writeProgress(adminClient(),{canvasId:args.canvasId,toolId:args.toolId,workspaceId:input.ctx.workspaceId,ownerId:input.ctx.userId},args,input.conversationId)}
-      catch{return {error:"Could not update. Recheck sharing, pending decisions and saved revision."}}
-    })
+    execute:async args=>{
+      if (mutation?.tool !== "tinker_update" || usedTools.includes(mutation.tool) ||
+          mutation.rank !== args.rank || mutation.note !== args.note || mutation.requestStart !== args.requestStart) return denied
+      return withSpan("tinker_update",async()=>{
+        try {
+          return await writeProgress(adminClient(), {
+            canvasId: args.canvasId, toolId: args.toolId,
+            workspaceId: input.ctx.workspaceId, ownerId: input.ctx.userId,
+          }, args, input.conversationId)
+        } catch {
+          return {error:"Could not update. Recheck sharing, pending decisions and saved revision."}
+        }
+      })
+    },
   })
+  for (const name of ["tinker_update", "create_usdc_paylink", "propose_x402_endpoint"]) {
+    if (name !== mutation?.tool) delete tools[name]
+  }
   return { tools, stagedBriefIds, htmlPreviews, usedTools, toolSpans }
 }

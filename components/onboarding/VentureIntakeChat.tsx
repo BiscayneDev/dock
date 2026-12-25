@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { useChat, type UIMessage } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
-import { stripBriefBlocks } from "@/lib/briefs"
+import { stripBriefBlocks } from "@/lib/brief-text"
 import { getText, toInitialMessages, type ConversationDetail } from "@/components/assistant/shared"
 
 export interface VentureIntakeChatProps {

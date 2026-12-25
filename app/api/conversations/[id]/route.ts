@@ -7,6 +7,7 @@ import {
   projectInWorkspace,
   updateAssistantConversation,
 } from "@/lib/assistant-store"
+import { hasBoundArtifact } from "@/lib/artifact-store"
 import { detailForUser } from "@/lib/assistant-api"
 
 export const dynamic = "force-dynamic"
@@ -48,6 +49,12 @@ export async function PATCH(request: Request, context: Context) {
           if (!project) return NextResponse.json({ error: "Project not found" }, { status: 400 })
           projectId = project.id
         }
+      }
+      if (projectId !== undefined && projectId !== row.projectId && await hasBoundArtifact(ctx, id, row.projectId)) {
+        return NextResponse.json(
+          { error: "Saved versions belong to this project. Start a new conversation in the destination project." },
+          { status: 409 },
+        )
       }
       const updated = await updateAssistantConversation(ctx, id, { title: body.title, projectId })
       if (!updated) return NextResponse.json({ error: "Conversation not found" }, { status: 404 })

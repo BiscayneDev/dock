@@ -7,7 +7,7 @@ import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 const {build}=createRequire(import.meta.url)('esbuild')
-const result=await build({bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"development"'},
+const result=await build({outfile:'test.js',bundle:true,write:false,jsx:'automatic',define:{'process.env.NODE_ENV':'"development"'},
   stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
     import {StrictMode} from 'react'
     import {createRoot} from 'react-dom/client'
