@@ -1,6 +1,8 @@
+import { fixtureWorkspace } from "./specialist-fixture.ts"
 import { turnKey } from "./chief-turn.ts"
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { enqueueRun, type TaskRun } from "@/lib/queue"
+import { delivery } from "./artifact-thread.ts"
+import { enqueueRun, getRun, ensureTerminalEvent, type TaskRun } from "@/lib/queue"
 import { topoWaves } from "@/lib/swarm-dag"
 import { resolveModelRef } from "@/lib/inference"
 import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
@@ -23,8 +25,8 @@ import {
   type RiskFlag,
 } from "@/lib/briefs"
 
-// Briefs and the ledger (central thread v1). Every write runs under the caller's client: the owner's session for
-// user actions (RLS), the service role for the worker's outcome hook. Approval is the only path that creates a run.
+// Ordinary brief writes use the session client. Fixture-only specialist reservation
+// and outcome repair use the service after validating the owner and source.
 
 export interface Brief {
   id: string
@@ -129,9 +131,10 @@ async function writeLedger(
   })
   if (entry.id && error?.code === "23505") {
     const { data, error: readError } = await client.from("ledger_entries")
-      .select("id").eq("id", entry.id).eq("workspace_id", scope.workspaceId)
+      .select("run_id, project_id, agent_key, cost_cents").eq("id", entry.id).eq("workspace_id", scope.workspaceId)
       .eq("owner_id", scope.ownerId).eq("brief_id", entry.briefId).eq("kind", entry.kind).maybeSingle()
-    if (!readError && data) return
+    if (!readError && data && data.run_id === entry.runId && data.project_id === entry.projectId &&
+        data.agent_key === entry.agentKey && data.cost_cents === (entry.costCents ?? null)) return
   }
   if (error) throw new Error(`ledger: ${error.message}`)
 }
@@ -357,19 +360,68 @@ export async function setProjectCap(client: SupabaseClient, projectId: string, c
   if (!data || data.length === 0) throw new Error("not_found")
 }
 
+function specialistRunId(scope: Scope, briefId: string) {
+  return turnKey("request", "brief-approval-v1", scope.workspaceId, scope.ownerId, briefId)
+}
+
+/** Membership RLS is broader than the active owner and project for this operation. */
+async function checkApprovalScope(client: SupabaseClient, scope: Scope, brief: Brief) {
+  if (brief.ownerId !== scope.ownerId || brief.workspaceId !== scope.workspaceId) throw new Error("not_found")
+  if (brief.projectId) {
+    const project = await client.from("projects").select("id")
+      .eq("workspace_id", scope.workspaceId).eq("id", brief.projectId).maybeSingle()
+    if (project.error) throw new Error("Project unavailable")
+    if (!project.data) throw new Error("not_found")
+  }
+  if (brief.conversationId) {
+    const thread = await client.from("conversations").select("project_id")
+      .eq("workspace_id", scope.workspaceId).eq("owner_id", scope.ownerId).eq("id", brief.conversationId).maybeSingle()
+    if (thread.error) throw new Error("Conversation unavailable")
+    if (!thread.data || thread.data.project_id !== brief.projectId) throw new Error("not_found")
+  }
+}
+
 /**
- * Owner approves a brief. The state flip is a conditional update (proposed -> approved), so a double click
- * cannot create two runs. Then the run is queued with the brief's budget. If queueing fails, the brief goes back to proposed.
+ * Reserve the budget before checking the cap. For one specialist, decided_at
+ * is the point of no return. Only an undecided reservation can be released.
+ * After commitment a retry repairs the same run, receipts and link in order.
  */
 export async function approveBrief(
   client: SupabaseClient,
   scope: Scope,
   briefId: string,
   maxBudgetCents: number,
-): Promise<{ brief: Brief; runs: TaskRun[] }> {
+  events: SupabaseClient,
+): Promise<{ brief: Brief; runs: TaskRun[]; replayed?: boolean }> {
   const current = await getBrief(client, briefId)
   if (!current) throw new Error("not_found")
-  if (!canApprove(current.state)) throw new BriefConflictError(`brief is ${current.state}`)
+  await checkApprovalScope(client, scope, current)
+  const runId = specialistRunId(scope, current.id)
+  const optIn = fixtureWorkspace("enroll") === scope.workspaceId && process.env.DOCK_TEST_SPECIALIST_BRIEF === briefId
+  let single = optIn && !!current.conversationId && current.assignments.length === 1
+  // Resume a previously fenced approval even after enrollment closes. A
+  // legacy interrupted approval must never silently become a specialist.
+  if (current.state !== "proposed") {
+    single = current.runId === runId
+    if (!current.runId && current.state === "approved") {
+      const pending = await events.from("project_briefs").select("specialist_fence")
+        .eq("id", briefId).eq("owner_id", scope.ownerId).eq("workspace_id", scope.workspaceId).maybeSingle()
+      single = !pending.error && pending.data?.specialist_fence === runId
+    }
+  }
+  const writer = single ? events : client
+  async function replay(brief: Brief) {
+    if (!single || brief.runId !== runId || !["running", "succeeded", "failed"].includes(brief.state))
+      throw new BriefConflictError(`brief is ${brief.state}`)
+    const run = await getRun(client, runId)
+    if (!run || run.ownerId !== scope.ownerId || run.workspaceId !== scope.workspaceId ||
+        run.projectId !== brief.projectId || run.payload.briefId !== brief.id || run.payload.specialistReceipt !== 1 ||
+        (run.payload.conversationId ?? null) !== brief.conversationId)
+      throw new BriefConflictError("Run binding changed")
+    return { brief, runs: [run], replayed: true }
+  }
+  if (!canApprove(current.state) && !(single && current.state === "approved" && !current.runId))
+    return replay(current)
 
   // One run per assignment. Each gets an equal share of the brief's budget, so the total never exceeds the cap.
   const total = Math.min(current.budgetCents, maxBudgetCents)
@@ -384,45 +436,83 @@ export async function approveBrief(
   const dag = topoWaves(stepAssignments)
   if (dag.errors.length > 0) throw new Error(`brief dependency error: ${dag.errors[0]}`)
 
-  const { data: claimed, error: claimError } = await client
-    .from("project_briefs")
-    .update({ state: "approved", decided_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-    .eq("id", briefId)
-    .eq("state", "proposed")
-    .select("id")
-  if (claimError) throw new Error(`briefs: ${claimError.message}`)
-  if (!claimed || claimed.length === 0) throw new BriefConflictError("brief was already decided")
+  if (total < assignments.length) throw new CapExceededError("Insufficient budget for this assignment count")
+  const shipyardReady = Boolean(
+    process.env.SHIPYARD_INFERENCE_URL || process.env.SHIPYARD_INFERENCE_API_KEY ||
+    process.env.SHIPYARD_ROUTE_KEY || process.env.SHIPYARD_CONNECT_ENC_KEY,
+  )
+  const fallback = shipyardReady ? SHIPYARD_AUTO_MODEL : resolveModelRef(current.agentKey)
+  const models = stepAssignments.map(({ agentKey }) => {
+    const model = resolveModelRef(agentKey) ?? fallback
+    if (!model) throw new Error(`No model configured for ${agentKey}`)
+    return model
+  })
 
-  // Monthly cap. Checked after the flip, so this brief's own budget is already in the reserved total.
-  // Two approvals racing each see each other as approved, so the race can only over-refuse, never over-spend.
-  if (current.projectId) {
-    const spend = await getProjectSpend(client, current.projectId, new Date())
-    const check = checkMonthlyCap({ capCents: spend.capCents, spentCents: spend.spentCents, reservedCents: spend.reservedCents })
-    if (!check.ok) {
-      await client.from("project_briefs").update({ state: "proposed", decided_at: null }).eq("id", briefId)
-      throw new CapExceededError(
-        `Monthly cap of ${money(check.capCents ?? 0)} would be exceeded: ${money(spend.spentCents)} spent and ${money(spend.reservedCents)} reserved this month.`,
-      )
+  // Do not adopt a legacy partial approval or insert a second run alongside it.
+  const committed = current.state === "approved" && !!current.decidedAt
+  let repairingRun = false
+  if (single) {
+    const existing = await client.from("task_runs").select("id").eq("workspace_id", scope.workspaceId)
+      .contains("payload", { briefId }).limit(2)
+    if (existing.error) throw new Error("Run lookup failed")
+    if (existing.data?.length) {
+      if (!committed || existing.data.length !== 1 || existing.data[0].id !== runId)
+        throw new BriefConflictError("This brief already has a run")
+      repairingRun = true
+    }
+  }
+  const update = (fields: Row) => writer.from("project_briefs").update(fields)
+    .eq("id", briefId).eq("workspace_id", scope.workspaceId).eq("owner_id", scope.ownerId).is("run_id", null)
+  let reservation = current.updatedAt
+  if (current.state === "proposed" && single) {
+    const {data, error} = await events.rpc("reserve_specialist_v1", {p_run: runId, p_snapshot: current})
+    if (error) throw new Error("Specialist reservation unavailable")
+    if (!data) throw new BriefConflictError("Approval changed. Reload the brief.")
+    reservation = data
+  } else if (current.state === "proposed") {
+    const now = new Date().toISOString()
+    const { data, error } = await update({ state: "approved", decided_at: now, updated_at: now })
+      .eq("state","proposed").eq("updated_at",current.updatedAt).select("updated_at").maybeSingle()
+    if (error) throw new Error(`briefs: ${error.message}`)
+    if (!data) throw new BriefConflictError("brief was already decided")
+    reservation = data.updated_at
+  }
+  // Old interrupted approvals could have decided_at set before the cap check.
+  // Recheck before inserting any missing run, without rolling back a committed decision.
+  if (!repairingRun) {
+    const pending = (fields: Row) => {
+      const query = update(fields).eq("state", "approved").eq("updated_at", reservation)
+      return single ? query.is("decided_at", null) : query
+    }
+    try {
+      if (current.projectId) {
+        const spend = await getProjectSpend(client, current.projectId, new Date())
+        const check = checkMonthlyCap(spend)
+        if (!check.ok) throw new CapExceededError(
+          `Monthly cap of ${money(check.capCents ?? 0)} would be exceeded: ${money(spend.spentCents)} spent and ${money(spend.reservedCents)} reserved this month.`,
+        )
+      }
+      await checkApprovalScope(client, scope, current)
+    } catch (error) {
+      if (!committed) await pending({ state: "proposed", ...(single && { specialist_fence: null }), decided_at: null, updated_at: new Date().toISOString() })
+      throw error
+    }
+    if (single && !committed) {
+      const { data, error } = await pending({ decided_at: new Date().toISOString() }).select("id").maybeSingle()
+      if (error) throw new Error(`briefs: ${error.message}`)
+      if (!data) throw new BriefConflictError("Approval changed. Reload the brief.")
     }
   }
 
   // Insert runs in dependency order (roots first) so each dependent can reference upstream run ids.
   const runs: TaskRun[] = []
   try {
-    const shipyardReady = Boolean(
-      process.env.SHIPYARD_INFERENCE_URL ||
-        process.env.SHIPYARD_INFERENCE_API_KEY ||
-        process.env.SHIPYARD_ROUTE_KEY ||
-        process.env.SHIPYARD_CONNECT_ENC_KEY,
-    )
-    const fallbackChiefModel = resolveModelRef(current.agentKey)
     const runIdByStepId = new Map<string, string>()
     for (const node of dag.waves.flat()) {
       const a = assignments[node.index]
       const agentKey = a.agentKey ?? current.agentKey
-      const model = resolveModelRef(agentKey) ?? (shipyardReady ? SHIPYARD_AUTO_MODEL : fallbackChiefModel)
-      if (!model) throw new Error(`No model configured for ${agentKey}`)
-      const run = await enqueueRun(client, {
+      const dependsOnStepIds = stepAssignments[node.index].dependsOn.filter(id => runIdByStepId.has(id))
+      const run = await enqueueRun(writer, {
         workspaceId: scope.workspaceId,
         ownerId: scope.ownerId,
         projectId: current.projectId,
@@ -430,30 +520,28 @@ export async function approveBrief(
         agentKey,
         target: "cloud",
         prompt: assignmentRunPrompt(a, share, current.riskFlags),
-        model,
+        model: models[node.index],
         budgetCents: share,
         briefId: current.id,
+        conversationId: single ? current.conversationId : null,
         mode: "build",
+        briefStep: {
+          events,
+          stepId: node.id,
+          dependsOnStepIds,
+          dependsOnRunIds: dependsOnStepIds.map(id => runIdByStepId.get(id) as string),
+          requiresProposal: a.requiresProposal,
+          landingBinding: a.landingBinding && typeof a.landingBinding === "object" && !Array.isArray(a.landingBinding)
+            ? a.landingBinding : undefined,
+        },
+        specialist: single ? { runId, eventId: turnKey("ledger", "queued", runId) } : undefined,
       })
-      const dependsOnStepIds = (stepAssignments[node.index].dependsOn ?? []).filter((id) => runIdByStepId.has(id))
-      const dependsOnRunIds = dependsOnStepIds.map((id) => runIdByStepId.get(id) as string)
-      const payload = {
-        ...run.payload,
-        stepId: node.id,
-        dependsOnStepIds,
-        dependsOnRunIds,
-        ...(a.requiresProposal ? { requiresProposal: true } : {}),
-        ...(a.landingBinding && typeof a.landingBinding === "object" && !Array.isArray(a.landingBinding)
-          ? { landingBinding: a.landingBinding }
-          : {}),
-      }
-      const { error: stampError } = await client.from("task_runs").update({ payload }).eq("id", run.id)
-      if (stampError) throw new Error(`runs: ${stampError.message}`)
-      runs.push({ ...run, payload })
+      runs.push(run)
       runIdByStepId.set(node.id, run.id)
     }
   } catch (error) {
-    // Partial failure: cancel what was queued, put the brief back to proposed, and surface the error.
+    if (single) throw error // The run may already be leased. Never restore an approved request to proposed.
+    // Existing swarm cancellation path.
     if (runs.length > 0) {
       await client
         .from("task_runs")
@@ -465,25 +553,39 @@ export async function approveBrief(
     throw error
   }
 
-  const { data: updated, error: linkError } = await client
-    .from("project_briefs")
-    .update({ state: "running", run_id: runs[0].id, updated_at: new Date().toISOString() })
-    .eq("id", briefId)
-    .select(BRIEF_COLS)
-    .single()
-  if (linkError || !updated) throw new Error(`briefs: ${linkError?.message ?? "link failed"}`)
-
-  for (const run of runs) {
-    await writeLedger(client, scope, {
-      projectId: current.projectId,
-      briefId: current.id,
-      runId: run.id,
-      kind: "run_started",
-      agentKey: run.agentKey,
-      summary: `Delegated: ${current.goal}`,
-    })
+  const started = (run: TaskRun) => writeLedger(writer, scope, {
+    id: single ? turnKey("ledger", "run_started", run.id) : undefined,
+    projectId: current.projectId,
+    briefId: current.id,
+    runId: run.id,
+    kind: "run_started",
+    agentKey: run.agentKey,
+    summary: `Delegated: ${current.goal}`,
+  })
+  if (single) await started(runs[0])
+  const { data: updated, error: linkError } = await update({
+    state: "running", run_id: runs[0].id, updated_at: new Date().toISOString(),
+  }).eq("state", "approved").select(BRIEF_COLS).maybeSingle()
+  if (linkError) throw new Error(`briefs: ${linkError.message}`)
+  if (!updated) {
+    const latest = await getBrief(client, briefId)
+    if (!latest) throw new Error("not_found")
+    await checkApprovalScope(client, scope, latest)
+    return replay(latest)
   }
-  return { brief: toBrief(updated as unknown as Row), runs }
+  if (!single) for (const run of runs) await started(run)
+  const linked = toBrief(updated as unknown as Row)
+  const [run] = runs
+  if (single && (run.status === "succeeded" || run.status === "failed" || run.status === "cancelled")) {
+    // A worker can finish while the approval response or back-link is lost.
+    // Repair through the normal outcome hook without scheduling execution again.
+    await recordRunOutcome(events, run, briefId, run.status, { output: run.output, error: run.error })
+    const latest = await getBrief(client, briefId)
+    if (!latest) throw new Error("not_found")
+    await checkApprovalScope(client, scope, latest)
+    return { brief: latest, runs, replayed: true }
+  }
+  return { brief: linked, runs }
 }
 
 export async function cancelBrief(client: SupabaseClient, scope: Scope, briefId: string): Promise<Brief> {
@@ -510,11 +612,106 @@ export async function cancelBrief(client: SupabaseClient, scope: Scope, briefId:
   return toBrief(data as unknown as Row)
 }
 
-/**
- * Called by the worker when a brief-linked run finishes. Updates the brief, writes the ledger line, and posts the
- * result into the central thread so the work shows up where the conversation is. Service-role client only.
- * Never throws into the worker.
- */
+// The terminal task row is authoritative. Write the brief state last so that a
+// process dying between PostgREST requests leaves a discoverable repair target.
+async function projectSpecialistResult(admin: SupabaseClient, brief: Brief, run: TaskRun): Promise<boolean> {
+  const { status, finishedAt, workspaceId, ownerId, projectId, agentKey, spentCents } = run
+  const { conversationId, id: briefId } = brief
+  if ((status !== "succeeded" && status !== "failed" && status !== "cancelled") || !finishedAt ||
+      run.payload.specialistReceipt !== 1 || run.payload.briefId !== briefId ||
+      (run.payload.conversationId ?? null) !== conversationId || brief.runId !== run.id ||
+      run.id !== specialistRunId({ workspaceId, ownerId }, briefId) ||
+      run.actorKind !== "owner" || run.actingAs !== ownerId || run.target !== "cloud" ||
+      run.payload.mode !== "build" || !brief.decidedAt || brief.state !== "running" || brief.assignments.length > 1 ||
+      (brief.assignments[0]?.agentKey ?? brief.agentKey) !== agentKey ||
+      brief.projectId !== projectId) return false
+  await checkApprovalScope(admin, { workspaceId, ownerId }, brief)
+  const proof = await admin.rpc("specialist_authorized_v1", { p_run: run.id, p_worker: null, p_attempt: null })
+  if (proof.error || proof.data !== true) return false
+  await ensureTerminalEvent(admin, run)
+  const { ledgerKind, briefState } = outcomeForRun(status)
+  const stop = status === "succeeded" ? null : run.error || status
+  const content = stop ? `The run stopped: ${stop}` : run.output?.trim() || "Finished with no output."
+  const artifact = stop ? null : delivery(content, [])
+  const summary = artifact ? artifact.title : content
+  await writeLedger(admin, { workspaceId, ownerId }, {
+    id: turnKey("ledger", "specialist-result", run.id),
+    projectId, briefId, runId: run.id, agentKey, kind: ledgerKind, costCents: spentCents,
+    summary: stop ? `${brief.goal}: ${stop}` : summary.split("\n", 1)[0],
+  })
+  if (conversationId) {
+    // One result is also the saved version. Retain the full checked fence so
+    // Artifact Review can load it without a second message or central thread.
+    const artifactId = turnKey("response", "specialist-artifact", run.id)
+    const id = turnKey("response", "specialist-result", run.id)
+    const role = artifact ? "assistant" : "agent"
+    const meta = {
+      kind: "result", briefId, runId: run.id, projectId, status, spentCents,
+      ...(artifact && {
+        artifactId, artifactTitle: artifact.title, artifactVersion: 1,
+        ...(brief.assignments[0]?.landingBinding && { landingBinding: brief.assignments[0].landingBinding }),
+      }),
+    }
+    const { error } = await admin.from("messages").insert({
+      id, conversation_id: conversationId, agent: agentKey, role, content, meta,
+    })
+    if (error?.code === "23505") {
+      const { data, error: readError } = await admin.from("messages").select("content")
+        .eq("id", id).eq("conversation_id", conversationId).eq("agent", agentKey).eq("role", role)
+        .contains("meta", meta).maybeSingle()
+      if (readError || data?.content !== content) throw error
+    } else if (error) throw error
+    if (artifact) {
+      const { error: eventError } = await admin.from("task_run_events").upsert({
+        id: turnKey("response", "specialist-delivery", run.id),
+        run_id: run.id, kind: "artifact_delivered", data: { artifactId, title: artifact.title },
+      }, { ignoreDuplicates: true })
+      if (eventError) throw eventError
+    }
+    // Preserve newer Chief activity and the originating conversation agent.
+    const touch = admin.from("conversations")
+      .update({ updated_at: finishedAt, preview: summary.slice(0, 160) })
+      .eq("id", conversationId).eq("owner_id", ownerId).eq("workspace_id", workspaceId)
+      .lt("updated_at", finishedAt)
+    const { error: updateError } = await (projectId ? touch.eq("project_id", projectId) : touch.is("project_id", null))
+    if (updateError) throw updateError
+  }
+  const settle = admin.from("project_briefs").update({
+    state: briefState, output_summary: summary.slice(0, 2000), error: stop?.slice(0, 1000) ?? null,
+    finished_at: finishedAt, updated_at: new Date().toISOString(),
+  }).eq("id", briefId).eq("run_id", run.id).eq("state", "running")
+    .eq("owner_id", ownerId).eq("workspace_id", workspaceId)
+  if (projectId) settle.eq("project_id", projectId)
+  else settle.is("project_id", null)
+  if (conversationId) settle.eq("conversation_id", conversationId)
+  else settle.is("conversation_id", null)
+  const { data, error } = await settle.select("id")
+  if (error) throw error
+  return data.length === 1
+}
+
+// Service-role only. Query the existing run link, not all terminal history.
+// A failed projection cannot enqueue a run, repeat inference or add spend.
+export async function repairRunOutcomes(admin: SupabaseClient, limit = 20): Promise<number> {
+  const { data, error } = await admin.from("project_briefs")
+    .select("id,run_id,task_runs!inner(id)").eq("state", "running")
+    .in("task_runs.status", ["succeeded", "failed", "cancelled"])
+    .eq("task_runs.payload->>specialistReceipt", "1")
+    .order("updated_at").limit(Math.min(100, Math.max(0, limit)))
+  if (error) throw error
+  let repaired = 0
+  for (const row of data) {
+    try {
+      const [brief, run] = await Promise.all([getBrief(admin, row.id), getRun(admin, row.run_id)])
+      if (brief && run && await projectSpecialistResult(admin, brief, run)) repaired++
+    } catch {
+      // Leave this brief running for retry. Continue repairing unrelated runs.
+    }
+  }
+  return repaired
+}
+
+/** Service-role worker hook. Legacy swarms retain their per-agent synthesis. */
 export async function recordRunOutcome(
   admin: SupabaseClient,
   run: { id: string; workspaceId: string; ownerId: string; projectId: string | null; agentKey: string; spentCents: number },
@@ -523,8 +720,15 @@ export async function recordRunOutcome(
   detail: { output?: string | null; error?: string | null },
 ): Promise<void> {
   try {
-    const brief = await getBrief(admin, briefId)
-    if (!brief) return
+    const [brief, stored] = await Promise.all([getBrief(admin, briefId), getRun(admin, run.id)])
+    if (!brief || !stored || stored.payload.briefId !== briefId ||
+        stored.ownerId !== run.ownerId || stored.workspaceId !== run.workspaceId ||
+        stored.projectId !== run.projectId || stored.agentKey !== run.agentKey) return
+    const expected = specialistRunId(brief, briefId)
+    if (stored.payload.specialistReceipt !== undefined || run.id === expected || brief.runId === expected) {
+      await projectSpecialistResult(admin, brief, stored)
+      return
+    }
     const { ledgerKind } = outcomeForRun(status)
     const summary = (detail.output ?? "").trim().slice(0, 2000)
     const scope = { workspaceId: run.workspaceId, ownerId: run.ownerId }

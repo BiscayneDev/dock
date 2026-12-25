@@ -1,3 +1,6 @@
+import { fixtureWorkspace } from "./specialist-fixture.ts"
+import { isDeepStrictEqual } from "node:util"
+import { turnKey } from "./chief-turn.ts"
 import { pilotContext, writePilot } from "./factory/pilot"
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import {
@@ -151,6 +154,17 @@ export interface EnqueueInput {
   proposedAction?: ProposedAction | null
   /** Set when the run was approved from a project brief. The worker uses it to write the outcome back. */
   briefId?: string | null
+  /** Complete DAG binding at insert time. A queued row may be leased immediately. */
+  briefStep?: {
+    events: SupabaseClient
+    stepId: string
+    dependsOnStepIds: string[]
+    dependsOnRunIds: string[]
+    requiresProposal?: boolean
+    landingBinding?: object
+  }
+  /** Only for a single approved specialist assignment. Events are service-write-only. */
+  specialist?: { runId: string; eventId: string }
   /** Assistant conversation the run was started from. The approval card for the thread matches on it. */
   conversationId?: string | null
   /** Why this model was used: chosen in the composer, or the agent's default. Shown on the approval card. */
@@ -183,6 +197,19 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   if (input.tinker) payload.tinker = input.tinker
   if (input.proposedAction) payload.proposedAction = input.proposedAction
   if (input.briefId) payload.briefId = input.briefId
+  if (input.briefStep) {
+    const step = input.briefStep
+    payload.stepId = step.stepId
+    payload.dependsOnStepIds = step.dependsOnStepIds
+    payload.dependsOnRunIds = step.dependsOnRunIds
+    if (step.requiresProposal) payload.requiresProposal = true
+    if (step.landingBinding) payload.landingBinding = step.landingBinding
+  }
+  if (input.specialist) {
+    if (!input.briefId || !input.briefStep || !input.conversationId || input.trackerRunId || input.builderPilot || actorKind !== "owner")
+      throw new Error("Invalid specialist approval")
+    payload.specialistReceipt = 1
+  }
   if (input.conversationId) payload.conversationId = input.conversationId
   if (input.modelReason) payload.modelReason = input.modelReason
   // Single source of truth for mode at runtime: payload.mode. Explicit `input.mode` wins
@@ -210,6 +237,7 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     .from("task_runs")
     .insert({
       ...(input.trackerRunId ? { id: input.trackerRunId } : {}),
+      ...(input.specialist ? { id: input.specialist.runId, specialist_fence: input.briefId } : {}),
       workspace_id: input.workspaceId,
       owner_id: input.ownerId,
       project_id: input.projectId,
@@ -226,6 +254,29 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     })
     .select("*")
     .single()
+  if (input.specialist && input.briefStep) {
+    const { runId, eventId } = input.specialist
+    const { events } = input.briefStep
+    if (error && error.code !== "23505") throw new Error(`enqueue: ${error.message}`)
+    // A retry can repair a missing queue event, but never insert a second task or
+    // grant a service-written receipt to an unrelated row sharing the primary key.
+    const run = data ? fromRow(data as Record<string, unknown>) : await getRun(supabase, runId)
+    if (!run || run.id !== runId || run.workspaceId !== input.workspaceId || run.ownerId !== input.ownerId ||
+        run.projectId !== input.projectId || run.agentKey !== input.agentKey || run.target !== input.target ||
+        run.actorKind !== actorKind || run.actingAs !== actingAs || run.budgetCents !== input.budgetCents ||
+        run.model !== input.model || run.agentId !== input.agentId || run.actorRef !== actorRef ||
+        !isDeepStrictEqual(run.payload, payload))
+      throw new Error("Specialist run binding changed")
+    const { error: eventError } = await events.from("task_run_events")
+      .insert({ id: eventId, run_id: runId, kind: "queued", data: { target: input.target } })
+    if (eventError) {
+      // Also covers a lost acknowledgement. Trust only the scoped event on disk.
+      const receipt = await supabase.from("task_run_events").select("data").eq("id", eventId)
+        .eq("run_id", runId).eq("kind", "queued").maybeSingle()
+      if (receipt.error || receipt.data?.data?.target !== input.target) throw new Error("Queue receipt unavailable")
+    }
+    return run
+  }
   if (error || !data) throw new Error(`enqueue: ${error?.message ?? "insert failed"}`)
   const runId = (data as Record<string, unknown>).id as string
   if (input.builderPilot) {
@@ -233,6 +284,10 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     const { pin, scope, adapter } = pilotContext(supabase, run)
     await addEvent(supabase, runId, "queued", { target: input.target, builderPin: pin, scope, engine: adapter.engine })
     return run
+  }
+  if (input.briefStep) {
+    await addEvent(input.briefStep.events, runId, "queued", { target: input.target })
+    return fromRow(data as Record<string, unknown>)
   }
   try {
     await addEvent(supabase, runId, "queued", { target: input.target })
@@ -257,7 +312,14 @@ export async function claimNext(
   const { data, error } = await admin.rpc("claim_task_run", { p_worker: workerId, p_lease_seconds: leaseSeconds })
   if (error) throw new Error(`claim: ${error.message}`)
   const rows = (data ?? []) as Record<string, unknown>[]
-  return rows.length > 0 ? fromRow(rows[0]) : null
+  if (rows.length) return fromRow(rows[0])
+  const workspace = fixtureWorkspace("dispatch")
+  if (!workspace) return null
+  const claimed = await admin.rpc("claim_specialist_v1", {
+    p_workspace: workspace, p_worker: workerId, p_lease_seconds: leaseSeconds, p_run: null,
+  })
+  if (claimed.error) throw new Error("Specialist claim unavailable")
+  return claimed.data?.length === 1 ? fromRow(claimed.data[0]) : null
 }
 
 /** Extend the lease. False when this worker no longer holds the run (lease expired and was taken over). */
@@ -266,27 +328,30 @@ export async function heartbeat(
   runId: string,
   workerId: string,
   leaseSeconds: number = DEFAULT_LEASE_SECONDS,
+  attempt?: number,
 ): Promise<boolean> {
   const until = new Date(Date.now() + leaseSeconds * 1000).toISOString()
-  const { data, error } = await admin
+  const update = admin
     .from("task_runs")
     .update({ lease_until: until, updated_at: new Date().toISOString() })
     .eq("id", runId)
     .eq("lease_owner", workerId)
     .in("status", ["leased", "running"])
-    .select("id")
+  if (attempt !== undefined) update.eq("attempts", attempt).gt("lease_until", "now")
+  const { data, error } = await update.select("id")
   if (error) throw new Error(`heartbeat: ${error.message}`)
   return (data ?? []).length === 1
 }
 
-export async function markRunning(admin: SupabaseClient, runId: string, workerId: string): Promise<boolean> {
-  const { data, error } = await admin
+export async function markRunning(admin: SupabaseClient, runId: string, workerId: string, attempt?: number): Promise<boolean> {
+  let claim = admin
     .from("task_runs")
     .update({ status: "running", updated_at: new Date().toISOString() })
     .eq("id", runId)
     .eq("lease_owner", workerId)
     .eq("status", "leased")
-    .select("id")
+  if (attempt !== undefined) claim = claim.eq("attempts", attempt).gt("lease_until", "now")
+  const { data, error } = await claim.select("id")
   if (error) throw new Error(`running: ${error.message}`)
   return (data ?? []).length === 1
 }
@@ -310,12 +375,13 @@ export async function parkForApproval(admin: SupabaseClient, runId: string, work
 export async function addSpend(admin: SupabaseClient, run: TaskRun, workerId: string, cents: number): Promise<number> {
   if (cents <= 0) return run.spentCents
   const next = run.spentCents + cents
-  const { data, error } = await admin
+  const update = admin
     .from("task_runs")
     .update({ spent_cents: next, updated_at: new Date().toISOString() })
     .eq("id", run.id)
     .eq("lease_owner", workerId)
-    .select("spent_cents")
+  if (run.payload.specialistReceipt === 1) update.eq("attempts", run.attempts).gt("lease_until", "now").eq("status","running")
+  const { data, error } = await update.select("spent_cents")
   if (error) throw new Error(`spend: ${error.message}`)
   if ((data ?? []).length !== 1) throw new Error("spend: lease lost")
   return next
@@ -326,9 +392,10 @@ export async function complete(
   runId: string,
   workerId: string,
   result: { status: "succeeded" | "failed" | "cancelled"; output?: string | null; error?: string | null },
+  attempt?: number,
 ): Promise<boolean> {
   const now = new Date().toISOString()
-  const { data, error } = await admin
+  const update = admin
     .from("task_runs")
     .update({
       status: result.status,
@@ -342,13 +409,27 @@ export async function complete(
     .eq("id", runId)
     .eq("lease_owner", workerId)
     .in("status", ["leased", "running"])
-    .select("id")
+  if (attempt !== undefined) update.eq("attempts", attempt).gt("lease_until", "now")
+  const { data, error } = await update.select("*")
   if (error) throw new Error(`complete: ${error.message}`)
-  const kind = result.status === "succeeded" ? EVENT.completed : result.status === "failed" ? EVENT.failed : EVENT.cancelled
-  await addEvent(admin, runId, kind, result.error ? { error: result.error } : {})
-  const done = (data ?? []).length === 1
-  if (done) await connectorRunFinished(admin, runId, result)
-  return done
+  if (data?.length !== 1) return false
+  const row = fromRow(data[0])
+  await ensureTerminalEvent(admin, row)
+  await connectorRunFinished(admin, runId, result)
+  return true
+}
+
+/** Project only a committed terminal row. A later tick can safely repair a
+ * missing specialist event without replaying the connector or the worker. */
+export async function ensureTerminalEvent(admin: SupabaseClient, run: TaskRun): Promise<void> {
+  if (!["succeeded","failed","cancelled"].includes(run.status) || !run.finishedAt) throw Error("Run is not terminal")
+  const kind = run.status === "succeeded" ? EVENT.completed : run.status === "failed" ? EVENT.failed : EVENT.cancelled
+  const data = run.error ? { error: run.error } : {}
+  if (run.payload.specialistReceipt !== 1) return addEvent(admin, run.id, kind, data)
+  const { error } = await admin.from("task_run_events").upsert({
+    id: turnKey("response", "specialist-terminal", run.id), run_id: run.id, kind, data,
+  }, { ignoreDuplicates: true })
+  if (error) throw new Error(`event ${kind}: ${error.message}`)
 }
 
 export async function addEvent(

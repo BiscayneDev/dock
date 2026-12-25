@@ -260,7 +260,7 @@ export async function runAndPersistChiefSynthesis(
 
     const { data: rawRuns, error: runsError } = await params.admin
       .from("task_runs")
-      .select("id, agent_key, status, output, error, created_at")
+      .select("id, agent_key, status, output, error, created_at, specialist:payload->>specialistReceipt")
       .eq("workspace_id", params.workspaceId)
       .contains("payload", { briefId: params.briefId })
       .order("created_at", { ascending: true })
@@ -268,6 +268,10 @@ export async function runAndPersistChiefSynthesis(
     if (runsError || !rawRuns || rawRuns.length === 0) {
       return null
     }
+
+    // The single specialist already returns its full result to Chief. Keep
+    // explicit synthesis and the Weekly editorial workflow available.
+    if (rawRuns.length === 1 && rawRuns[0].specialist === "1" && !params.force && !weeklyRows(brief.context)) return null
 
     const runRows = rawRuns as unknown as RawRunRow[]
     const runIds = runRows.map((r) => r.id)

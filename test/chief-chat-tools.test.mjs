@@ -67,7 +67,7 @@ async function loadTools() {
       const name = specifier.slice(6)
       const url = real.has(name) ? new URL(`../lib/${name}.ts`, import.meta.url).href :
         "data:text/javascript," + encodeURIComponent(`
-          export const enqueueRun = null, resolveModelRef = null, SHIPYARD_AUTO_MODEL = null,
+          export const getRun = null, ensureTerminalEvent = null, enqueueRun = null, resolveModelRef = null, SHIPYARD_AUTO_MODEL = null,
             supabaseKnowledgeRepo = null, adminClient = null, buildMoonPayCommercePaylink = null,
             deriveWorkspaceCommerceSlug = null, validateX402EndpointProposal = null,
             loadActiveCommerceRow = null, loadWorkspaceVenturePnl = null, stageCommerceProposalDecision = null,

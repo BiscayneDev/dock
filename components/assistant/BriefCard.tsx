@@ -20,8 +20,9 @@ export interface AssignmentView {
 }
 
 export interface BriefView {
-  progress?: CrewProgress
+  progress?: CrewProgress & { queued?:boolean; awaitingApproval?:boolean; partial?:boolean; meteredCostUsd?:number|null }
   id: string
+  runId?: string | null
   agentKey: string
   assignments: AssignmentView[]
   goal: string
@@ -45,11 +46,11 @@ export interface LedgerView {
 }
 
 const STATE_LABEL: Record<BriefState, string> = {
-  proposed: "Proposed · $0.00 spent",
-  approved: "Queued",
+  proposed: "Proposed",
+  approved: "Approved",
   running: "Running",
   succeeded: "Completed",
-  failed: "Stopped",
+  failed: "Failed",
   cancelled: "Cancelled",
 }
 
@@ -68,39 +69,65 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const [stale, setStale] = useState(false)
   const [reload, setReload] = useState(0)
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
+    let loading = false
     async function load() {
+      if (loading || cancelled) return
+      if (timer) clearTimeout(timer)
+      loading = true
       try {
         const res = await fetch(`/api/briefs/${briefId}?progress=1`, { cache: "no-store" })
+        if (cancelled) return
+        if ([401,403,404].includes(res.status)) {
+          setBrief(null)
+          setError("This brief is unavailable.")
+          return
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = (await res.json()) as BriefView
         if (cancelled) return
-        setError(null)
+        if (data.id !== briefId || !Object.hasOwn(STATE_LABEL,data.state)) throw Error("Invalid response")
+        setStale(false)
+        setError(last => last === "This brief is unavailable." ? null : last)
         setBrief(data)
         if (data.state === "approved" || data.state === "running") timer = setTimeout(load, home ? 2200 : 4000)
+        else if (data.state === "proposed") timer = setTimeout(load, 15000)
       } catch {
-        if (!cancelled) { setError("Connection interrupted. Reconnecting…"); timer=setTimeout(load,5000) }
-      }
+        if (!cancelled) { setStale(true); timer=setTimeout(load,5000) }
+      } finally { loading = false }
     }
-    load()
+    if (!busy) {
+      void load()
+      window.addEventListener("focus", load)
+    }
     return () => {
       cancelled = true
+      window.removeEventListener("focus", load)
       if (timer) clearTimeout(timer)
     }
-  }, [briefId,reload,home])
+  }, [briefId,reload,home,busy])
 
   const notified = useRef("")
+  const refresh = useRef(onSettled)
+  useEffect(() => { refresh.current = onSettled }, [onSettled])
   const settledState = brief?.state
+  const swarm = (brief?.assignments.length ?? 0) > 1
   useEffect(() => {
-    if (settledState !== "succeeded" && settledState !== "failed") return
+    if (!settledState || !["succeeded","failed","cancelled"].includes(settledState)) return
     const key = briefId + settledState
-    if (notified.current === key) return
-    notified.current = key
-    onSettled?.()
-  }, [briefId, settledState, onSettled])
+    if (notified.current !== key) {
+      notified.current = key
+      refresh.current?.()
+    }
+    // Single-specialist settlement follows receipt persistence. Multi-run results may lag.
+    if (!swarm || settledState === "cancelled") return
+    const timer = setTimeout(() => refresh.current?.(), 3000)
+    return () => clearTimeout(timer)
+  }, [briefId, settledState, swarm])
 
   async function decide(action: "approve" | "cancel") {
     setBusy(true)
@@ -132,13 +159,25 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
         className="rounded-[12px] border p-4 text-[13px]"
         style={{ borderColor: "var(--dock-line)", backgroundColor: "var(--dock-surface)", color: "var(--dock-ink-3)" }}
       >
-        {error ?? "Loading swarm brief…"}
+        {error ?? (stale ? "Connection interrupted. Reconnecting…" : "Loading swarm brief…")}
       </div>
     )
   }
 
   const work = readDeepLinkId(briefId) ? `/work?brief=${briefId}` : "/work"
   const proposed = brief.state === "proposed"
+  const live = brief.state === "approved" || brief.state === "running"
+  const interrupted = brief.state === "approved" && brief.runId === null && brief.assignments.length <= 1
+  const queued = live && brief.progress?.queued
+  const waiting = live && brief.progress?.awaitingApproval
+  const status = waiting ? "Needs approval" : queued ? "Queued" : STATE_LABEL[brief.state]
+  const progressText = brief.state === "failed" && brief.progress?.decision
+    ? "Work stopped. A staged change still needs review."
+    : waiting ? "Waiting for an owner decision."
+    : interrupted ? "Approval recorded. Check the handoff before retrying."
+    : queued ? "Waiting for a worker."
+    : brief.state === "succeeded" && !brief.progress?.decision ? "Work finished. Inspect the result in Work."
+    : crewUpdate(brief.state, brief.progress)
   const isSwarm = brief.assignments.length >= 2
   const retryRevision = home && brief.state==="failed" && brief.context.startsWith("Revision of ") && !brief.goal.startsWith("Retry ·") && !brief.progress?.decision
   async function retry(){
@@ -172,13 +211,15 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
           ) : brief.state === "failed" || brief.state === "cancelled" ? (
             <X size={12} />
           ) : null}
-          {STATE_LABEL[brief.state]}
+          {stale && "Last known · "}{status}
         </span>
       </header>
 
+      {stale && <p role="status" className="text-sm">Connection interrupted. Reconnecting…</p>}
+      {brief.progress?.partial && <p role="status" className="text-sm">Some activity is unavailable.</p>}
       {(home || brief.progress) && !proposed && brief.state !== "cancelled" && (
         <div className="rounded-xl bg-[var(--dock-canvas)] p-4 text-[var(--dock-ink)]">
-          <p role="status" className="text-base font-medium">{retryRevision?"The crew stopped before saving a new draft. You can try again with the same feedback.":crewUpdate(brief.state, brief.progress)}</p>
+          <p role="status" className="text-base font-medium">{retryRevision?"The crew stopped before saving a new draft. You can try again with the same feedback.":progressText}</p>
           {brief.progress?.decision && <Link href={"/inbox?d="+brief.progress.decision} className="dock-action mt-3 inline-flex items-center gap-2 px-3 py-2 text-sm">Review in Inbox <ArrowRight size={15}/></Link>}
           {!!brief.progress?.steps.length && <details className="mt-2 text-xs">
             <summary className="cursor-pointer">Behind the scenes</summary>
@@ -195,6 +236,8 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
           <span>Crew: {brief.assignments.map((a) => agentLabel(a.agentKey)).join(" · ")}</span>
         )}
         <span>· Cap {money(brief.budgetCents)}</span>
+        {!proposed && <span>{brief.progress?.meteredCostUsd == null ? "Cost unavailable" :
+          "Metered samples · $" + brief.progress.meteredCostUsd.toLocaleString("en-US", {maximumFractionDigits:6})}</span>}
         {brief.riskFlags.map((flag) => (
           <span
             key={flag}
@@ -212,7 +255,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
           {brief.outputSummary}
         </p>
       )}
-      {retryRevision && <button type="button" disabled={busy} className="dock-action" onClick={retry}>Review retry budget</button>}
+      {retryRevision && <button type="button" disabled={busy || stale} className="dock-action" onClick={retry}>Review retry budget</button>}
       {!retryRevision && brief.state === "failed" && brief.error && (
         <p className="text-[13px]" style={{ color: "var(--dock-danger)" }}>
           {brief.error}
@@ -220,6 +263,10 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
       )}
 
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {interrupted && (
+          <button type="button" className="dock-action text-sm" disabled={busy || stale}
+            onClick={() => decide("approve")}>{busy ? "Checking…" : "Resume approved handoff"}</button>
+        )}
         {proposed ? (
           <>
             {!home && <Link
@@ -231,7 +278,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
             </Link>}
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || stale}
               onClick={() => decide("approve")}
               className="rounded-[8px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50"
               style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
@@ -240,7 +287,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || stale}
               onClick={() => decide("cancel")}
               className="rounded-[8px] px-2.5 py-1.5 text-[12px] hover:bg-[var(--dock-selection)] disabled:opacity-50"
               style={{ color: "var(--dock-ink-3)" }}
@@ -297,7 +344,7 @@ const KIND_LABEL: Record<string, string> = {
   brief_cancelled: "Cancelled",
   run_started: "Delegated",
   run_succeeded: "Done",
-  run_failed: "Stopped",
+  run_failed: "Failed",
 }
 
 interface SpendView {

@@ -4,6 +4,7 @@ import { memo, useMemo, useCallback, useEffect, useRef, useState } from "react"
 import { useChat, type UIMessage } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { Copy, Check, RotateCcw, ChevronRight, FilePenLine } from "lucide-react"
+import { agentLabel } from "@/lib/tasks"
 import { getText, type AgentDef, type ProjectOption } from "./shared"
 import { TraceWaterfall } from "@/components/runs/TraceWaterfall"
 import type { ConversationEvent, ConversationRun } from "@/lib/conversations"
@@ -130,6 +131,8 @@ function AnswerMessage({
   onRegenerate,
   conversationId,
   runId,
+  briefId,
+  resultStatus,
   briefIds,
   toolsUsed,
   kind,
@@ -146,6 +149,8 @@ function AnswerMessage({
   onRegenerate?: () => void
   conversationId: string
   runId?: string
+  briefId?: string
+  resultStatus?: string
   briefIds?: string[]
   toolsUsed?: string[]
   kind?: string
@@ -158,7 +163,11 @@ function AnswerMessage({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <p data-speaker>{agent.name}</p>
-        {kind === "result" && <span className="text-xs">Result</span>}
+        {kind === "result" && <span className="text-sm">
+          {resultStatus === "failed" ? "Failed" : resultStatus === "cancelled" ? "Cancelled" :
+            !resultStatus && !saved && text.length >= 2000 ? "Result excerpt" : "Result"}
+        </span>}
+        {briefId && <a className="text-sm text-[var(--dock-ready)] underline" href={"/work?brief="+briefId}>Inspect in Work</a>}
         {!!toolsUsed?.length && <details className="text-xs text-[var(--ink-3)]">
           <summary className="cursor-pointer">{toolsUsed.length} {toolsUsed.length===1?"tool":"tools"}</summary>
           {toolsUsed.map((name,i)=><p key={i} className="py-1">{name.replaceAll("_"," ")}</p>)}
@@ -218,7 +227,7 @@ function AnswerMessage({
           </button>
         )}
       </div>
-      {runId && <RunTrace conversationId={conversationId} runId={runId} />}
+      {runId && kind !== "result" && <RunTrace conversationId={conversationId} runId={runId} />}
     </div>
   )
 }
@@ -569,7 +578,7 @@ export function ChatThread({
                 </div>
               )
             }
-            const meta = message.metadata as {briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
+            const meta = message.metadata as {briefId?:string;status?:string;briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
             if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
               <p className="whitespace-pre-wrap">{getText(message).replace("Crew access is read-only and can be changed in the card options.", "Manage crew access in artifact options.")}</p>
               {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Open artifact ↗</button>}
@@ -581,11 +590,13 @@ export function ChatThread({
                 review={meta?.saved && !busy ? () => setReviewId(meta.saved?.id) : undefined}
                 edit={answers.get(message.id)?.open}
                 text={getText(message)}
-                agent={agents.find(a=>a.id===meta?.agent) ?? agent}
-                isLast={index === lastAssistantIndex && !busy && !pending && !meta?.saved && !meta?.briefIds?.length}
+                agent={agents.find(a=>a.id===meta?.agent) ?? (meta?.kind==="result" && meta.agent ? {...agent,name:agentLabel(meta.agent)} : agent)}
+                isLast={index === lastAssistantIndex && !busy && !pending && !meta?.saved && !meta?.briefIds?.length && meta?.kind !== "result"}
                 onRegenerate={() => {draft.current={text:"",files:[]};regenerate(model ? { body: { model } } : undefined).catch(() => null)}}
                 conversationId={conversationId}
                 runId={(message.metadata as { runId?: string } | undefined)?.runId}
+                briefId={meta?.briefId}
+                resultStatus={meta?.status}
                 briefIds={side ? undefined : meta?.briefIds}
                 toolsUsed={(message.metadata as { toolsUsed?: string[] } | undefined)?.toolsUsed}
                 kind={(message.metadata as { kind?: string } | undefined)?.kind}

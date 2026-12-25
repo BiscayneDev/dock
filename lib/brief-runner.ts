@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { DEFAULT_LEASE_SECONDS, type TaskRun } from "@/lib/queue"
 import { processRun } from "@/lib/worker"
+import { fixtureWorkspace } from "./specialist-fixture.ts"
 import { runAndPersistChiefSynthesis } from "@/lib/swarm-synthesis-server"
 import {
   MAX_RUNS_PER_WAVE,
@@ -118,10 +119,17 @@ async function claimQueuedRun(
   const leaseUntilIso = new Date(Date.now() + DEFAULT_LEASE_SECONDS * 1000).toISOString()
   const { data: current } = await admin
     .from("task_runs")
-    .select("attempts, started_at")
+    .select("attempts, started_at, payload")
     .eq("id", run.id)
     .eq("workspace_id", workspaceId)
     .maybeSingle()
+  if (current?.payload && Object.hasOwn(current.payload, "specialistReceipt")) {
+    if (fixtureWorkspace("dispatch") !== workspaceId) return null
+    const result = await admin.rpc("claim_specialist_v1", {
+      p_workspace: workspaceId, p_run: run.id, p_worker: workerId, p_lease_seconds: DEFAULT_LEASE_SECONDS,
+    })
+    return !result.error && result.data?.length === 1 ? result.data[0] : null
+  }
   const prevAttempts = typeof current?.attempts === "number" ? (current.attempts as number) : 0
   const prevStartedAt = (current?.started_at as string | null) ?? null
 

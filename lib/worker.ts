@@ -7,13 +7,16 @@ import { prepareBeacon, reportFor } from "@/lib/beacon-server"
 import { guide } from "@/lib/beacon"
 import { validJob } from "@/lib/tinker/contract"
 import { buildExperiment } from "@/lib/tinker/worker"
+import { isDeepStrictEqual } from "node:util"
+import { fixtureWorkspace } from "./specialist-fixture.ts"
+import { turnKey } from "./chief-turn.ts"
 import { generateText, stepCountIs, streamText } from "ai"
 import { EMPTY_DELIVERABLE_ERROR, isEmptyDeliverable, NO_PROPOSAL_ERROR, WORKER_MAX_OUTPUT_TOKENS } from "@/lib/run-output-pure"
 import { createOpenAI } from "@ai-sdk/openai"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { buildModel, collectRunTelemetry, resolveModel, type ResolvedModel } from "@/lib/inference"
 import { createCapturingFetch, createShipyardCapture } from "@/lib/inference/shipyard-capture"
-import { chiefKey, createBriefs, ensureCentralConversation, loadRoster, recordRunOutcome } from "@/lib/briefs-store"
+import { chiefKey, createBriefs, ensureCentralConversation, loadRoster, recordRunOutcome, repairRunOutcomes } from "@/lib/briefs-store"
 import { captureApprovalPreview } from "@/lib/approval-preview"
 import {
   approvalRouteFields,
@@ -34,6 +37,7 @@ import {
   DEFAULT_LEASE_SECONDS,
   heartbeat,
   listEvents,
+  getRun,
   markRunning,
   parkForApproval,
   type TaskRun,
@@ -234,7 +238,8 @@ async function finish(
     servedModel?: string | null
   },
 ): Promise<string> {
-  await complete(admin, run.id, workerId, { status, ...detail })
+  const committed = await complete(admin, run.id, workerId, { status, ...detail }, run.attempts)
+  if (!committed) return "lease_lost"
   // Brief-linked runs write their outcome back to the brief, the ledger and the central thread. Never fails the run.
   const briefId = typeof run.payload.briefId === "string" ? run.payload.briefId : null
   if (briefId) {
@@ -366,6 +371,20 @@ async function routeForApproval(admin: SupabaseClient, run: TaskRun) {
 /** Works one claimed run. Returns a short outcome label for the tick summary. */
 export async function processRun(admin: SupabaseClient, run: TaskRun, opts: WorkerOptions): Promise<string> {
   const workerId = opts.workerId
+  const specialist = run.payload.specialistReceipt === 1
+  async function authorized() {
+    if (!specialist || fixtureWorkspace("dispatch") !== run.workspaceId) return false
+    const proof = await admin.rpc("specialist_authorized_v1", {
+      p_run: run.id, p_worker: workerId, p_attempt: run.attempts,
+    })
+    return !proof.error && proof.data === true
+  }
+  if (Object.hasOwn(run.payload, "specialistReceipt")) {
+    if (!await authorized()) return "specialist_held"
+    const stored = await getRun(admin, run.id)
+    if (!stored || !isDeepStrictEqual(stored, run)) return "specialist_held"
+  }
+  const renew = () => heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS, specialist ? run.attempts : undefined)
   const executors = opts.executors ?? DEFAULT_MONEY_EXECUTORS
   const emitStream = (ev: WorkerStreamEvent) => {
     if (!opts.onStreamEvent) return
@@ -375,7 +394,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       // Never let stream listener errors break worker execution.
     }
   }
-  if (!(await markRunning(admin, run.id, workerId))) return "lease_lost"
+  if (!(await markRunning(admin, run.id, workerId, specialist ? run.attempts : undefined))) return "lease_lost"
   emitStream({ kind: "running", runId: run.id, agentKey: run.agentKey })
   await addEvent(admin, run.id, EVENT.started, { worker: workerId, attempt: run.attempts })
 
@@ -742,7 +761,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     toolResults?: ReadonlyArray<{ toolName: string }>
   }) => {
     completedStepCount += 1
-    await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+    if (!await renew().catch(() => false) && specialist) throw new Error("Specialist lease lost")
     // A failed tool call is the most useful debugging signal in a run; never let it vanish.
     for (const tr of step.toolResults ?? []) {
       const rec = tr as unknown as Record<string, unknown>
@@ -824,7 +843,23 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     return rolling
   }
 
-  await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS)
+  if (!await renew()) return "lease_lost"
+  // A lost response cannot distinguish a crash before dispatch from a billed
+  // request. Reserve once in the existing event log before calling the provider.
+  if (specialist) {
+    if (!await authorized()) return "specialist_held"
+    const { error } = await admin.from("task_run_events").insert({
+      id: turnKey("request", "specialist-dispatch", run.id),
+      run_id: run.id, kind: "specialist_dispatch", data: { attempt: run.attempts },
+    })
+    if (error) {
+      if (error.code !== "23505") throw new Error("Unable to reserve specialist dispatch")
+      return finish(admin, run, workerId, "failed", {
+        error: "Previous dispatch interrupted. Check provider usage before retrying. No automatic resend.",
+      }, { emit: emitStream })
+    }
+    if (!await renew()) return "lease_lost"
+  }
   try {
     type TelemetrySteps = Parameters<typeof collectRunTelemetry>[0]
     type StepWithToolResults = TelemetrySteps[number] & {
@@ -839,6 +874,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       if (opts.onStreamEvent) {
         const streamResult = streamText({
           model: model.model,
+          ...(specialist ? { maxRetries: 0 } : {}),
           prompt: effectivePrompt,
           maxOutputTokens: weekly ? 650 : WORKER_MAX_OUTPUT_TOKENS,
           headers: { "x-dock-run": "worker" },
@@ -861,6 +897,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
 
       const result = await generateText({
         model: model.model,
+        ...(specialist ? { maxRetries: 0 } : {}),
         prompt: effectivePrompt,
         maxOutputTokens: weekly ? 650 : WORKER_MAX_OUTPUT_TOKENS,
         headers: { "x-dock-run": "worker" },
@@ -887,7 +924,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       const lastHttp = capture.calls[capture.calls.length - 1]?.httpStatus ?? null
       const cls = classifyRunFailure(errMsg, lastHttp)
       if (
-        !budgetStoppedMidRun &&
+        !specialist && !budgetStoppedMidRun &&
         cls.failureClass === "infra" &&
         cls.retryable &&
         opts.deadlineMs - Date.now() > 35_000
@@ -923,7 +960,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         }
       }
       if (evidenceBlocks.length > 0) {
-        await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+        if (!await renew().catch(() => false) && specialist) return "lease_lost"
         const evidenceText = evidenceBlocks.join("\n\n").slice(0, 12_000)
         const synthPrompt =
           `${effectivePrompt}\n\n---\nLIVE TOOL FINDINGS GATHERED:\n${evidenceText}\n\n---\n` +
@@ -986,7 +1023,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
         }
       }
       await addEvent(admin, run.id, "proposal_nudge", { files: fileEvidence.length }).catch(() => null)
-      await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+      if (!await renew().catch(() => false) && specialist) return "lease_lost"
       try {
         const nudge = await generateText({
           model: model.model,
@@ -1025,7 +1062,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       }) &&
       (shipyardGateKey.source === "connection" || shipyardGateKey.source === "owner_env")
     ) {
-      await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+      if (!await renew().catch(() => false) && specialist) return "lease_lost"
       const authorModel = capture.calls.at(-1)?.model ?? null
       // Put the actual patch ahead of commentary so a long summary cannot
       // displace the code and regression test from the review window.
@@ -1057,7 +1094,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
           const revisionEstimateCents = Math.max(1, Math.min(estimate, 5))
           if (canSpend(spentBeforeRevision, revisionEstimateCents, run.budgetCents)) {
             try {
-              await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+              if (!await renew().catch(() => false) && specialist) return "lease_lost"
               const revisionPrompt = formatCritiqueRevisionPrompt(effectivePrompt, finalOutput, critique)
               const revision = await generateText({
                 model: model.model,
@@ -1084,7 +1121,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
                   run.spentCents + (centsFromUsd(revisionTelemetry?.costUsd) ?? estimate) + criticCostCents
                 let reverify: CrossModelCritique | null = null
                 if (canSpend(spentBeforeReverify, REVERIFY_ESTIMATE_CENTS, run.budgetCents)) {
-                  await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS).catch(() => null)
+                  if (!await renew().catch(() => false) && specialist) return "lease_lost"
                   reverify = await executeCrossModelCriticPass({
                     admin,
                     workspaceId: run.workspaceId,
@@ -1124,6 +1161,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     // Clamp metered charge to remaining run budget so mid-run stops never exceed cap.
     const rawCostCents = (reportedCents ?? estimate) + criticCostCents
     const costCents = Math.min(rawCostCents, Math.max(0, run.budgetCents - run.spentCents))
+    if (specialist && !await renew()) return "lease_lost"
     await addEvent(admin, run.id, EVENT.modelCall, {
       role: "execution",
       model: model.label,
@@ -1189,7 +1227,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     const htmlArtifact = !weekly && mode === "build" ? resolveWorkerHtmlArtifact(finalOutput, stagedHtmlPreviews) : null
     if (htmlArtifact) {
       finalOutput = htmlArtifact.fencedText
-      await deliverWorkerHtmlArtifact(admin, run, resolvedChiefKey, htmlArtifact)
+      // Specialist results are projected from committed output in the exact
+      // originating thread. Never publish a preview while another lease can win.
+      if (!specialist) await deliverWorkerHtmlArtifact(admin, run, resolvedChiefKey, htmlArtifact)
     }
     // An empty answer with no staged change is a failure the founder must see, not a success.
     if (isEmptyDeliverable({ output: finalOutput, stagedProposalCount })) {
@@ -1228,6 +1268,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       { emit: emitStream, servedModel: effectiveServedModel },
     )
   } catch (error) {
+    if (specialist && !await renew().catch(() => false)) return "lease_lost"
     const rawMessage = budgetStoppedMidRun
       ? "mid_run_budget_stop: halted before exceeding run spend cap"
       : error instanceof Error
@@ -1265,7 +1306,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
 
     // Transient infra failure: re-queue for retry on next tick when attempts < maxAttempts and not in interactive SSE.
     if (
-      !opts.onStreamEvent &&
+      !specialist && !opts.onStreamEvent &&
       shouldAutoRetryFailure({
         classification,
         attempts: run.attempts,
@@ -1419,6 +1460,9 @@ export async function expireOfflineHomeNodeRuns(admin: SupabaseClient): Promise<
 
 /** Claims and works runs until the batch is full, the queue is empty, or the deadline passes. */
 export async function runTick(admin: SupabaseClient, opts: TickOptions): Promise<TickSummary> {
+  // Receipt repair only reads completed work. A read failure cannot block
+  // unrelated queue claims, and the next tick will retry unfinished projections.
+  try { await repairRunOutcomes(admin) } catch { /* best effort */ }
   const expiredHomeRuns = await expireOfflineHomeNodeRuns(admin).catch(() => 0)
   const summary: TickSummary = { claimed: 0, expiredHomeRuns, outcomes: [] }
   while (summary.claimed < opts.maxRuns && Date.now() < opts.deadlineMs - 20_000) {
@@ -1431,7 +1475,7 @@ export async function runTick(admin: SupabaseClient, opts: TickOptions): Promise
     } catch (error) {
       const message = error instanceof Error ? error.message : "worker error"
       summary.outcomes.push({ runId: run.id, outcome: `error:${message.slice(0, 200)}` })
-      await complete(admin, run.id, opts.workerId, { status: "failed", error: message.slice(0, 1000) }).catch(() => null)
+      await complete(admin, run.id, opts.workerId, { status: "failed", error: message.slice(0, 1000) }, run.attempts).catch(() => null)
     }
   }
   return summary
@@ -1518,7 +1562,7 @@ export async function executeQueuedRunById(admin: SupabaseClient, runId: string)
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : "worker error"
-    await complete(admin, run.id, workerId, { status: "failed", error: msg.slice(0, 1000) }).catch(() => null)
+    await complete(admin, run.id, workerId, { status: "failed", error: msg.slice(0, 1000) }, run.attempts).catch(() => null)
     return `error:${msg.slice(0, 200)}`
   }
 }
