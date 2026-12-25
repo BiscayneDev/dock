@@ -28,8 +28,8 @@ type StagedPr = {
   reused?: boolean
 }
 
-const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-const secondary = `min-h-11 cursor-pointer rounded-lg px-3 text-sm hover:bg-white/5 ${focus}`
+const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--dock-ready)]"
+const secondary = `min-h-11 cursor-pointer rounded-lg px-3 text-sm hover:bg-[var(--dock-selection)] ${focus}`
 
 export function ArtifactReview({ id, onClose, onSaved }: Props) {
   // A different artifact must never inherit a draft, pending save or cached HTML.
@@ -118,8 +118,12 @@ function Review({ id, onClose, onSaved }: Props) {
   useEffect(() => {
     const element = dialog.current!
     element.showModal()
-    void load()
+    // Wait until the dialog survives Strict Mode's mount/cleanup cycle before
+    // fetching. A dismissed or replaced dialog must never start a late request.
+    let active = true
+    queueMicrotask(() => { if (active) void load() })
     return () => {
+      active = false
       request.current?.abort()
       element.close()
     }
@@ -217,29 +221,29 @@ function Review({ id, onClose, onSaved }: Props) {
 
   return (
     <dialog ref={dialog} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[#0a0a0b] p-0 font-sans text-sm text-[#ededef] open:flex open:flex-col backdrop:bg-black">
-      <header className="flex shrink-0 items-center gap-2 border-b border-white/10 px-4 py-3 lg:gap-4 lg:px-8 lg:py-4">
-        <h1 id={titleId} title={title} className="min-w-0 truncate text-xl font-semibold tracking-[-.025em] lg:text-[30px] lg:leading-[1.15]">{title}</h1>
+      data-artifact-review className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-[var(--dock-canvas)] p-0 font-sans text-sm text-[var(--dock-ink)] open:flex open:flex-col backdrop:bg-black">
+      <header className="flex shrink-0 items-center gap-2 border-b border-[var(--dock-line-2)] px-4 py-3 min-[890px]:gap-4 min-[890px]:px-8 min-[890px]:py-4">
+        <h1 id={titleId} title={title} className="min-w-0 truncate text-xl font-semibold tracking-[-.025em] min-[890px]:text-2xl min-[890px]:leading-[1.15]">{title}</h1>
         {latest && (
-          <div className="relative shrink-0 text-[#a1a1a8]">
+          <div className="relative shrink-0 text-[var(--dock-ink-2)]">
             <select aria-label="Version" value={typeof loading === "number" ? loading : shown?.version} disabled={saving}
               onChange={event => {
                 const version = Number(event.target.value)
                 select(version === latest.version ? undefined : version)
               }}
-              className={`h-11 cursor-pointer appearance-none rounded-lg bg-transparent pr-7 pl-3 font-mono text-xs tabular-nums hover:bg-white/5 scheme-dark ${focus}`}>
+              className={`h-11 cursor-pointer appearance-none rounded-lg bg-transparent pr-7 pl-3 font-medium text-sm tabular-nums hover:bg-[var(--dock-selection)] ${focus}`}>
               {versions?.map(v => <option key={v} value={v}>v{v}{v === latest.version ? " · Latest" : ""}</option>)}
             </select>
             <ChevronDown aria-hidden size={14} className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2" />
           </div>
         )}
-        <div role="group" aria-label="Preview viewport" className="ml-auto hidden shrink-0 items-center rounded-lg border border-white/10 bg-[#0e0e10] p-0.5 text-xs sm:flex">
+        <div role="group" aria-label="Preview viewport" className="ml-auto hidden shrink-0 items-center rounded-lg border border-[var(--dock-line-2)] bg-[var(--dock-surface)] p-0.5 text-xs sm:flex">
           <button
             type="button"
             aria-pressed={viewport === "desktop"}
             onClick={() => setViewport("desktop")}
             className={`min-h-8 cursor-pointer rounded-md px-2 font-medium transition-colors sm:px-2.5 ${
-              viewport === "desktop" ? "bg-white/15 text-[#ededef]" : "text-[#a1a1a8] hover:text-[#ededef]"
+              viewport === "desktop" ? "bg-[var(--dock-selection)] text-[var(--dock-ink)]" : "text-[var(--dock-ink-2)] hover:text-[var(--dock-ink)]"
             } ${focus}`}
           >
             Desktop
@@ -249,7 +253,7 @@ function Review({ id, onClose, onSaved }: Props) {
             aria-pressed={viewport === "mobile"}
             onClick={() => setViewport("mobile")}
             className={`min-h-8 cursor-pointer rounded-md px-2 font-mono tabular-nums transition-colors sm:px-2.5 ${
-              viewport === "mobile" ? "bg-white/15 text-[#ededef]" : "text-[#a1a1a8] hover:text-[#ededef]"
+              viewport === "mobile" ? "bg-[var(--dock-selection)] text-[var(--dock-ink)]" : "text-[var(--dock-ink-2)] hover:text-[var(--dock-ink)]"
             } ${focus}`}
           >
             390px
@@ -257,13 +261,13 @@ function Review({ id, onClose, onSaved }: Props) {
         </div>
         <button type="button" aria-label="Close review" onClick={onClose} className={`${secondary} ml-auto shrink-0 sm:ml-0`}><X size={20} /></button>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-3 lg:p-6">
+      <div className="flex min-h-0 flex-1 flex-col min-[890px]:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-3 min-[890px]:p-5">
           {busy || !shown ? (
             error ? <div><p role="alert">{error}</p><button className={secondary} onClick={() => select()}>Retry</button></div>
-              : <p role="status" className="text-[#a1a1a8]">Loading preview…</p>
+              : <p role="status" className="text-[var(--dock-ink-2)]">Loading preview…</p>
           ) : viewport === "mobile" ? (
-            <div className="mx-auto flex w-full max-w-[390px] flex-1 min-h-0 flex-col border-x border-white/[0.1]">
+            <div className="mx-auto flex w-full max-w-[390px] flex-1 min-h-0 flex-col border-x border-[var(--dock-line-2)]">
               <iframe key={shown.version} title="Artifact preview" sandbox={INLINE_PREVIEW_SANDBOX} srcDoc={srcDoc}
                 className="w-full flex-1 min-h-0 min-w-0 rounded-lg border-0 bg-white" />
             </div>
@@ -273,23 +277,23 @@ function Review({ id, onClose, onSaved }: Props) {
           )}
         </div>
         {shown && (
-          <aside className="max-h-[43dvh] shrink-0 space-y-4 overflow-y-auto border-t border-white/10 bg-[#0e0e10] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:max-h-none lg:w-[clamp(320px,25vw,420px)] lg:space-y-6 lg:border-t-0 lg:border-l lg:p-6">
-            {context && <div className={past ? "" : "hidden lg:block"}>
-              <p className="mb-2 font-mono text-[11px] text-[#a1a1a8]">Note for v{shown.version}</p>
+          <aside className="max-h-[43dvh] shrink-0 space-y-4 overflow-y-auto border-t border-[var(--dock-line-2)] bg-[var(--dock-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] min-[890px]:max-h-none min-[890px]:w-[clamp(300px,26vw,420px)] min-[890px]:space-y-6 min-[890px]:border-t-0 min-[890px]:border-l min-[890px]:p-6">
+            {context && <div className={past ? "" : "hidden min-[890px]:block"}>
+              <p className="mb-2 font-medium text-xs text-[var(--dock-ink-2)]">Note for v{shown.version}</p>
               <p className="max-h-[20dvh] overflow-auto leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{context}</p>
             </div>}
             {error && <p role="alert">{error}</p>}
             {refreshFailed && !past && !busy && <button aria-label="Reload latest" className={secondary} onClick={() => select()}>Reload latest</button>}
-            {notice && <p role="status" className="text-[#a1a1a8]">{notice}</p>}
+            {notice && <p role="status" className="text-[var(--dock-ink-2)]">{notice}</p>}
             {past ? (
               <div>
-                <p className="text-[#a1a1a8]">This version is read-only.</p>
+                <p className="text-[var(--dock-ink-2)]">This version is read-only.</p>
                 <button className={`${secondary} -ml-3 underline underline-offset-4`} onClick={() => select()}>Return to latest</button>
               </div>
             ) : (
               <>
-                <form className="space-y-2.5 lg:space-y-3" onSubmit={event => { event.preventDefault(); void save() }}>
-                  <label htmlFor={noteId} className="block text-base font-medium tracking-tight lg:text-[22px]">Note to Chief</label>
+                <form className="space-y-2.5 min-[890px]:space-y-3" onSubmit={event => { event.preventDefault(); void save() }}>
+                  <label htmlFor={noteId} className="block text-base font-medium tracking-tight min-[890px]:text-lg">Note to Chief</label>
                   <textarea id={noteId} value={draft} disabled={saving || busy} maxLength={2000}
                     onChange={event => setDraft(event.target.value)}
                     onKeyDown={event => {
@@ -299,26 +303,26 @@ function Review({ id, onClose, onSaved }: Props) {
                       }
                     }}
                     placeholder="What would you like to change?"
-                    className={`block h-16 w-full resize-none rounded-lg border border-white/35 bg-[#0a0a0b] p-3 text-base leading-relaxed placeholder:text-[#a1a1a8] sm:h-20 lg:h-40 lg:text-sm ${focus}`} />
+                    className={`block h-16 w-full resize-none rounded-lg border border-[var(--dock-line-2)] bg-[var(--dock-canvas)] p-3 text-base leading-relaxed placeholder:text-[var(--dock-ink-2)] sm:h-20 min-[890px]:h-40 ${focus}`} />
                   <button type="submit" disabled={busy || saving || refreshFailed || !draft.trim()}
-                    className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-[#ededef] px-4 text-[13.5px] font-medium text-[#0a0a0b] enabled:hover:bg-white disabled:cursor-default disabled:opacity-50 ${focus}`}>
+                    className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-[var(--dock-ink)] px-4 text-[13.5px] font-medium text-[var(--dock-canvas)] enabled:hover:opacity-90 disabled:cursor-default disabled:opacity-50 ${focus}`}>
                     {saving ? "Revising preview…" : "Send to Chief"}<ArrowUp size={16} aria-hidden />
                   </button>
                 </form>
-                <div className="mt-3 border-t border-white/[0.08] pt-3">
+                <div className="mt-3 border-t border-[var(--dock-line-2)] pt-3">
                   <button
                     type="button"
                     aria-expanded={pushOpen}
                     onClick={() => setPushOpen(open => !open)}
-                    className={`flex min-h-11 w-full cursor-pointer items-center justify-between rounded-lg border border-white/[0.12] bg-transparent px-3 text-left text-xs font-medium text-[#ededef] hover:bg-white/5 lg:min-h-9 ${focus}`}
+                    className={`flex min-h-11 w-full cursor-pointer items-center justify-between rounded-lg border border-[var(--dock-line-2)] bg-transparent px-3 text-left text-xs font-medium text-[var(--dock-ink)] hover:bg-[var(--dock-selection)] min-[890px]:min-h-9 ${focus}`}
                   >
                     <span>Stage GitHub PR</span>
-                    <ChevronDown aria-hidden size={14} className={`text-[#a1a1a8] transition-transform ${pushOpen ? "rotate-180" : ""}`} />
+                    <ChevronDown aria-hidden size={14} className={`text-[var(--dock-ink-2)] transition-transform ${pushOpen ? "rotate-180" : ""}`} />
                   </button>
                   {pushOpen && (
                     <div className="mt-3 space-y-3">
                       <div className="space-y-1">
-                        <label htmlFor={repoId} className="block text-xs font-medium text-[#a1a1a8]">Repository</label>
+                        <label htmlFor={repoId} className="block text-xs font-medium text-[var(--dock-ink-2)]">Repository</label>
                         <input
                           id={repoId}
                           type="text"
@@ -327,11 +331,11 @@ function Review({ id, onClose, onSaved }: Props) {
                           readOnly={Boolean(landingBinding)}
                           onChange={event => setRepoInput(event.target.value)}
                           placeholder="owner/repo"
-                          className={`block min-h-9 w-full rounded-lg border border-white/[0.14] bg-[#0a0a0b] px-3 font-mono text-xs text-[#ededef] placeholder:text-[#a1a1a8] read-only:opacity-75 ${focus}`}
+                          className={`block min-h-9 w-full rounded-lg border border-[var(--dock-line-2)] bg-[var(--dock-canvas)] px-3 font-mono text-xs text-[var(--dock-ink)] placeholder:text-[var(--dock-ink-2)] read-only:opacity-75 ${focus}`}
                         />
                       </div>
                       <div className="space-y-1">
-                        <label htmlFor={pathId} className="block text-xs font-medium text-[#a1a1a8]">Target file</label>
+                        <label htmlFor={pathId} className="block text-xs font-medium text-[var(--dock-ink-2)]">Target file</label>
                         <input
                           id={pathId}
                           type="text"
@@ -339,26 +343,26 @@ function Review({ id, onClose, onSaved }: Props) {
                           value={pathInput}
                           onChange={event => setPathInput(event.target.value)}
                           placeholder="public/landing.html or app/page.tsx"
-                          className={`block min-h-9 w-full rounded-lg border border-white/[0.14] bg-[#0a0a0b] px-3 font-mono text-xs text-[#ededef] placeholder:text-[#a1a1a8] ${focus}`}
+                          className={`block min-h-9 w-full rounded-lg border border-[var(--dock-line-2)] bg-[var(--dock-canvas)] px-3 font-mono text-xs text-[var(--dock-ink)] placeholder:text-[var(--dock-ink-2)] ${focus}`}
                         />
                       </div>
                       <button
                         type="button"
                         disabled={pushing || busy || !repoInput.trim()}
                         onClick={() => void stagePr()}
-                        className={`flex min-h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-white/[0.18] bg-white/[0.04] px-3 text-xs font-medium text-[#ededef] enabled:hover:bg-white/[0.08] disabled:cursor-default disabled:opacity-50 lg:min-h-9 ${focus}`}
+                        className={`flex min-h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-[var(--dock-line-2)] bg-white/[0.04] px-3 text-xs font-medium text-[var(--dock-ink)] enabled:hover:bg-white/[0.08] disabled:cursor-default disabled:opacity-50 min-[890px]:min-h-9 ${focus}`}
                       >
                         {pushing ? "Staging…" : "Create draft PR in Inbox"}
                       </button>
-                      {pushError && <p role="alert" className="text-xs text-[#ededef]">{pushError}</p>}
+                      {pushError && <p role="alert" className="text-xs text-[var(--dock-ink)]">{pushError}</p>}
                       {stagedPr && (
-                        <div className="space-y-1.5 rounded-lg border border-white/[0.1] bg-[#0a0a0b] p-2.5 text-xs">
-                          <p className="text-[#a1a1a8] [overflow-wrap:anywhere]">
+                        <div className="space-y-1.5 rounded-lg border border-[var(--dock-line-2)] bg-[var(--dock-canvas)] p-2.5 text-xs">
+                          <p className="text-[var(--dock-ink-2)] [overflow-wrap:anywhere]">
                             Draft PR staged for {stagedPr.repo} ({stagedPr.targetPath})
                           </p>
                           <a
                             href={`/inbox?d=${encodeURIComponent(stagedPr.decisionId)}`}
-                            className={`inline-block font-medium text-[#ededef] underline underline-offset-4 hover:text-white ${focus}`}
+                            className={`inline-block font-medium text-[var(--dock-ink)] underline underline-offset-4 hover:text-[var(--dock-ready)] ${focus}`}
                           >
                             Review &amp; approve PR in Inbox -&gt;
                           </a>

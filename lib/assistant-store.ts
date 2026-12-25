@@ -101,7 +101,7 @@ export async function listAssistantConversations(ctx: AssistantContext): Promise
 
 export async function getAssistantConversation(ctx: AssistantContext, id: string): Promise<AssistantConversation | null> {
   if (!isUuid(id)) return null
-  const { data, error } = await ctx.supabase.from("conversations").select(SELECT).eq("id", id).maybeSingle()
+  const { data, error } = await ctx.supabase.from("conversations").select(SELECT).eq("workspace_id", ctx.workspaceId).eq("id", id).maybeSingle()
   if (error) throw new Error(`conversations: ${error.message}`)
   return data ? toConversation(data as unknown as ConversationRow) : null
 }
@@ -175,9 +175,10 @@ export async function listAssistantMessages(ctx: AssistantContext, conversationI
 export async function appendAssistantMessage(
   ctx: AssistantContext,
   conversationId: string,
-  message: { role: AssistantMessage["role"]; content: string; agent: string; meta?: Record<string, unknown> },
+  message: { id?: string; role: AssistantMessage["role"]; content: string; agent: string; meta?: Record<string, unknown> },
 ): Promise<void> {
   const { error } = await ctx.supabase.from("messages").insert({
+    ...(message.id && { id: message.id }),
     conversation_id: conversationId,
     role: message.role,
     content: message.content,

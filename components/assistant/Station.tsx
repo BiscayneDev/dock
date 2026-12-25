@@ -8,14 +8,16 @@ import { Prose } from "./Prose"
 import type { ProjectOption } from "./shared"
 import s from "./Station.module.css"
 
-const desktop = () => window.matchMedia("(min-width: 1100px)")
-function subscribe(change:()=>void) {
-  const query = desktop()
+const desktop = (width: number) => window.matchMedia(`(min-width: ${width}px)`)
+function subscribe(width:number, change:()=>void) {
+  const query = desktop(width)
   query.addEventListener("change",change)
   return ()=>query.removeEventListener("change",change)
 }
-export function useStation() {
-  return useSyncExternalStore(subscribe, ()=>desktop().matches, ()=>false)
+const wide = subscribe.bind(null, 1100)
+const compact = subscribe.bind(null, 890)
+export function useStation(width: 890 | 1100 = 1100) {
+  return useSyncExternalStore(width === 890 ? compact : wide, ()=>desktop(width).matches, ()=>false)
 }
 
 export function HistorySlot({children}:{children:ReactNode}) {
@@ -41,8 +43,8 @@ export function Directory({projects,goal,select}:{projects:ProjectOption[];goal?
 
 const work=(id:string)=>"/work?tab=projects&venture="+encodeURIComponent(id)
 export type Sheet = {source:string;text:string;reading?:boolean}
-export function Station({project,goal,sheet,update,activity,propose,busy,answers}:{
-  project?:ProjectOption;goal?:string;sheet:Sheet|null;update:(sheet:Sheet|null)=>void
+export function Station({compact,project,goal,sheet,update,activity,propose,busy,answers}:{
+  compact?:boolean;project?:ProjectOption;goal?:string;sheet:Sheet|null;update:(sheet:Sheet|null)=>void
   activity:ReactNode;propose?:(text:string)=>void;busy:boolean
   answers:{title:string;open:()=>void}[]
 }) {
@@ -50,6 +52,14 @@ export function Station({project,goal,sheet,update,activity,propose,busy,answers
   const [copy,label] = useState("Copy")
   const [preview,setPreview] = useState(false)
   const editor=useRef<HTMLTextAreaElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const el = dialog.current
+    if (!el) return
+    el.showModal()
+    editor.current?.focus()
+    return () => el.close()
+  }, [compact])
   const expanded = !!sheet || !hidden
   const editing = sheet && !sheet.reading
   useEffect(()=>{
@@ -75,12 +85,12 @@ export function Station({project,goal,sheet,update,activity,propose,busy,answers
     hide(false)
     update(null)
   }
-  return <aside data-ws-panel className={s.station} aria-label="Work surface" data-folded={!expanded}>
+  const panel = <aside data-ws-panel className={s.station} aria-label="Work surface" data-folded={!expanded}>
     <header>
       <button title={sheet?"Close draft":"Toggle work surface (⌘/Ctrl Shift E)"} aria-label={sheet?"Close draft":"Toggle work surface"} onClick={()=>sheet?close():hide(!hidden)}>
         {sheet?<X size={17}/>:<ChromeIcon name="panel"/>}
       </button>
-      {expanded && <>{sheet?<button className={s.mode} onClick={()=>update({...sheet,reading:!sheet.reading})}>{editing?"Show activity":"Return to draft"}</button>:"Project & activity"}
+      {expanded && <>{sheet?compact?"Working draft":<button className={s.mode} onClick={()=>update({...sheet,reading:!sheet.reading})}>{editing?"Show activity":"Return to draft"}</button>:"Project & activity"}
         {project && <a href={work(project.id)}>Work <ArrowUpRight size={14}/></a>}</>}
     </header>
     <div hidden={!expanded || !!editing} className="ws-scroll">
@@ -112,9 +122,11 @@ export function Station({project,goal,sheet,update,activity,propose,busy,answers
           a.download="dock-draft.md"
           a.click()
           setTimeout(()=>URL.revokeObjectURL(a.href),1000)
-        }}><Download size={15}/>Save</button>
+        }}><Download size={15}/>Download .md</button>
         {propose && <button disabled={busy||!sheet.text.trim()} onClick={()=>{propose(sheet.text);update({...sheet,reading:true})}}><Route size={15}/>Propose task</button>}
       </footer>
     </div>}
   </aside>
+  return compact ? <dialog ref={dialog} aria-label="Edit working draft" className={s.compact}
+    onCancel={e=>{e.preventDefault();close()}}>{panel}</dialog> : panel
 }

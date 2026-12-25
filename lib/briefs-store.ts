@@ -1,3 +1,4 @@
+import { turnKey } from "./chief-turn.ts"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { enqueueRun, type TaskRun } from "@/lib/queue"
 import { topoWaves } from "@/lib/swarm-dag"
@@ -112,9 +113,10 @@ export interface Scope {
 async function writeLedger(
   client: SupabaseClient,
   scope: Scope,
-  entry: { projectId: string | null; briefId: string | null; runId: string | null; kind: LedgerKind; agentKey: string; summary: string; costCents?: number | null },
+  entry: { projectId: string | null; briefId: string | null; runId: string | null; kind: LedgerKind; agentKey: string; summary: string; costCents?: number | null; id?: string },
 ): Promise<void> {
   const { error } = await client.from("ledger_entries").insert({
+    ...(entry.id && { id: entry.id }),
     workspace_id: scope.workspaceId,
     owner_id: scope.ownerId,
     project_id: entry.projectId,
@@ -125,6 +127,12 @@ async function writeLedger(
     summary: entry.summary.slice(0, 500),
     cost_cents: entry.costCents ?? null,
   })
+  if (entry.id && error?.code === "23505") {
+    const { data, error: readError } = await client.from("ledger_entries")
+      .select("id").eq("id", entry.id).eq("workspace_id", scope.workspaceId)
+      .eq("owner_id", scope.ownerId).eq("brief_id", entry.briefId).eq("kind", entry.kind).maybeSingle()
+    if (!readError && data) return
+  }
   if (error) throw new Error(`ledger: ${error.message}`)
 }
 
@@ -169,13 +177,17 @@ export async function ensureCentralConversation(
 export async function createBriefs(
   client: SupabaseClient,
   scope: Scope,
-  input: { projectId: string | null; conversationId: string | null; proposals: BriefProposal[]; defaultAgentKey: string; revisionId?: string },
+  input: { projectId: string | null; conversationId: string | null; proposals: BriefProposal[]; defaultAgentKey: string; revisionId?: string; turnBriefId?: string },
 ): Promise<Brief[]> {
+  if (input.turnBriefId && (input.proposals.length !== 1 || input.revisionId || !input.conversationId)) {
+    throw new Error("A conversation turn can stage only one proposal.")
+  }
   const out: Brief[] = []
   for (const p of input.proposals) {
     const { data, error } = await client
       .from("project_briefs")
       .insert({
+        ...(input.turnBriefId && { id: input.turnBriefId }),
         ...(input.revisionId ? {id:input.revisionId} : {}),
         workspace_id: scope.workspaceId,
         owner_id: scope.ownerId,
@@ -202,9 +214,14 @@ export async function createBriefs(
       })
       .select(BRIEF_COLS)
       .single()
+    if (input.turnBriefId && error?.code === "23505") {
+      const prior = await recoverTurnBrief(client, scope, input, input.turnBriefId)
+      if (prior) return [prior]
+    }
     if (error || !data) throw new Error(`briefs: ${error?.message ?? "insert failed"}`)
     const brief = toBrief(data as unknown as Row)
     await writeLedger(client, scope, {
+      ...(input.turnBriefId && { id: turnKey("ledger", brief.id) }),
       projectId: input.projectId,
       briefId: brief.id,
       runId: null,
@@ -215,6 +232,25 @@ export async function createBriefs(
     out.push(brief)
   }
   return out
+}
+
+/** A lost insert acknowledgement or interrupted ledger write is repairable on replay.
+ * Never update a proposal, including one that the owner already decided. */
+export async function recoverTurnBrief(
+  client: SupabaseClient, scope: Scope,
+  thread: { projectId: string | null; conversationId: string | null }, id: string,
+): Promise<Brief | null> {
+  const brief = await getBrief(client, id)
+  if (!brief) return null
+  if (brief.ownerId !== scope.ownerId || brief.workspaceId !== scope.workspaceId ||
+      brief.conversationId !== thread.conversationId || brief.projectId !== thread.projectId) {
+    throw new Error("The proposed brief does not belong to this turn.")
+  }
+  await writeLedger(client, scope, {
+    id: turnKey("ledger", brief.id), projectId: brief.projectId, briefId: id, runId: null,
+    kind: "brief_proposed", agentKey: brief.agentKey, summary: brief.goal,
+  })
+  return brief
 }
 
 export async function getBrief(client: SupabaseClient, id: string): Promise<Brief | null> {

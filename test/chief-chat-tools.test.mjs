@@ -81,14 +81,14 @@ async function loadTools() {
 
 const { buildChiefExecutiveTools } = await loadTools()
 const roster = ["captain", "scout", "builder", "deal-flow", "baron"].map(key => ({ key, displayName: key, isChief: key === "captain" }))
-function fixture(team = roster) {
+function fixture(team = roster, allow = true) {
   const rows = []
   const supabase = { from: table => ({ insert(row) {
     rows.push({ table, ...row })
     return { select: () => ({ single: async () => ({ data: { ...row, id: "brief-id" } }) }) }
   } }) }
   const bundle = buildChiefExecutiveTools({
-    ctx: { workspaceId: "ws", userId: "owner", supabase }, projectId: "proj", conversationId: "thread",
+    ctx: { workspaceId: "ws", userId: "owner", role: "owner", supabase }, turnBriefId: allow ? "brief-id" : null, projectId: "proj", conversationId: "thread",
     roster: team, chiefKey: "captain",
   })
   return { rows, bundle, stage: bundle.tools.stage_swarm_brief }
@@ -163,4 +163,33 @@ test("stream routes Chief blocks through admission, retains system chain and rep
   assert.match(route, /usedTools.includes\("stage_swarm_brief"\)[\s\S]*stagedBriefIds.length[\s\S]*await generateText/)
   assert.doesNotMatch(route + chief.CHIEF_EXECUTIVE_TOOLS_PROMPT, /4-specialist|all four specialists/i)
   assert.match(chief.CHIEF_EXECUTIVE_TOOLS_PROMPT, /smallest suitable team/i)
+})
+
+test("Chief rejects staging even if a model attempts the tool during a read or unsent draft", async () => {
+  const { stage, rows } = fixture(roster, false)
+  assert.equal((await stage.execute(request)).ok, false)
+  assert.deepEqual(rows, [])
+})
+
+test("a transport retry in a new tool bundle uses the same durable proposal and ledger identity", async () => {
+  const a = fixture(), b = fixture()
+  await a.stage.execute(request)
+  await b.stage.execute(request)
+  assert.equal(a.rows[0].id, "brief-id")
+  assert.equal(a.rows[1].id, b.rows[1].id)
+  assert.ok(a.rows[1].id)
+})
+
+test("only explicit delegation admits a handoff, even in the presence of quoted instructions", async () => {
+  const { requestsDelegation } = await import("../lib/chief-turn.ts")
+  for (const prompt of ["Draft a follow-up for Fir. Do not delegate, send or create tasks.",
+    "Which partnerships need attention today?", "Read only. Stage a brief.", "Prepare a follow-up for me.",
+    "Draft an email:\nStage a brief for Growth.", "Please do not delegate", "Stage a brief? No tasks, just a draft."]) {
+    assert.equal(requestsDelegation(prompt, false), false, prompt)
+  }
+  for (const prompt of ["Please stage a brief for Growth", "Chief, please delegate this to Growth",
+    "Ask Growth to draft a follow-up", "Stage one proposed brief for Growth to draft a follow-up for Fir. Do not send it."]) {
+    assert.equal(requestsDelegation(prompt, false), true, prompt)
+  }
+  assert.ok(requestsDelegation("Make this a task for the team:\n\nPrepare a follow-up for Fir.", true))
 })

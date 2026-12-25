@@ -119,7 +119,7 @@ export function InlineHtmlPreview({
       type="button"
       title="Edit a temporary local copy"
       onClick={() => setFork({ id, title, html, expanded })}
-      className="min-h-7 rounded-lg px-2 font-mono text-[11px] text-[#ededef] hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-11"
+      className="min-h-7 rounded-lg px-2 text-sm text-[var(--dock-ink)] hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current [@media(pointer:coarse)]:min-h-11"
     >
       Fork
     </button>
@@ -161,7 +161,7 @@ export function InlineHtmlPreview({
         inert={expanded}
         className="w-full min-w-0 overflow-hidden rounded-[8px] border"
         style={{
-          backgroundColor: "#0e0e10",
+          backgroundColor: "var(--dock-surface, #0e0e10)",
           borderColor: "var(--dock-line, rgba(255, 255, 255, 0.08))",
           color: "var(--dock-ink, #ededef)",
         }}
@@ -170,11 +170,11 @@ export function InlineHtmlPreview({
           className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 border-b px-3 [@media(pointer:coarse)]:min-h-[44px]"
           style={{
             borderColor: "var(--dock-line, rgba(255, 255, 255, 0.08))",
-            backgroundColor: "#0e0e10",
+            backgroundColor: "var(--dock-surface, #0e0e10)",
           }}
         >
           <span
-            className="min-w-0 flex-[1_1_5rem] truncate font-mono text-[11px] tracking-[0.02em]"
+            className="min-w-0 flex-[1_1_5rem] truncate text-sm tracking-[0.02em]"
             style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
             title={displayTitle}
           >
@@ -188,7 +188,7 @@ export function InlineHtmlPreview({
                   type="button"
                   aria-pressed={mode === "preview"}
                   onClick={() => setMode("preview")}
-                  className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-2 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-2.5"
+                  className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-2.5"
                   style={{
                     backgroundColor:
                       mode === "preview" ? "var(--dock-selection, rgba(255, 255, 255, 0.04))" : "transparent",
@@ -201,7 +201,7 @@ export function InlineHtmlPreview({
                   type="button"
                   aria-pressed={mode === "code"}
                   onClick={() => setMode("code")}
-                  className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-2 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-2.5"
+                  className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-2.5"
                   style={{
                     backgroundColor:
                       mode === "code" ? "var(--dock-selection, rgba(255, 255, 255, 0.04))" : "transparent",
@@ -222,7 +222,7 @@ export function InlineHtmlPreview({
                 title="Refine this preview or select text in Code first"
                 onMouseDown={event => event.preventDefault()}
                 onClick={() => feedback ? setFeedback(null) : openFeedback()}
-                className="min-h-7 rounded-lg px-2 font-mono text-[11px] text-[#a1a1a8] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-11"
+                className="min-h-7 rounded-lg px-2 text-sm text-[var(--dock-ink-2)] hover:text-[var(--dock-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current [@media(pointer:coarse)]:min-h-11"
               >
                 Refine
               </button>
@@ -234,7 +234,7 @@ export function InlineHtmlPreview({
                 target="_blank"
                 rel="noopener noreferrer"
                 referrerPolicy="no-referrer"
-                className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-2 font-mono text-[11px] transition-colors hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-2.5"
+                className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-2 text-sm transition-colors hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-2.5"
                 style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
               >
                 Open -&gt;
@@ -244,7 +244,7 @@ export function InlineHtmlPreview({
             <button
               type="button"
               onClick={() => setExpanded(true)}
-              className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-2 font-mono text-[11px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-2.5"
+              className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-2 text-sm transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-2.5"
               style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
             >
               Expand
@@ -277,7 +277,7 @@ export function InlineHtmlPreview({
               <button
                 type="button"
                 onClick={copySource}
-                className="inline-flex min-h-[26px] items-center rounded-[5px] px-2 font-mono text-[10.5px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                className="inline-flex min-h-[26px] items-center rounded-[5px] px-2 font-mono text-[10.5px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current [@media(pointer:coarse)]:min-h-[44px]"
                 style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
               >
                 {copied ? "Copied" : "Copy HTML"}
@@ -303,7 +303,7 @@ export function InlineHtmlPreview({
               width: "100%",
               height: `${frameHeight}px`,
               border: 0,
-              backgroundColor: "#0e0e10",
+              backgroundColor: "var(--dock-surface, #0e0e10)",
             }}
           />
         ) : validExternalUrl ? (
@@ -319,7 +319,7 @@ export function InlineHtmlPreview({
               width: "100%",
               height: `${frameHeight}px`,
               border: 0,
-              backgroundColor: "#0e0e10",
+              backgroundColor: "var(--dock-surface, #0e0e10)",
             }}
           />
         ) : null}
@@ -341,7 +341,7 @@ export function InlineHtmlPreview({
           <div
             className="mx-auto flex h-full w-full max-w-[1200px] flex-col overflow-hidden rounded-[10px] border"
             style={{
-              backgroundColor: "#0e0e10",
+              backgroundColor: "var(--dock-surface, #0e0e10)",
               borderColor: "var(--dock-line-2, rgba(255, 255, 255, 0.14))",
               color: "var(--dock-ink, #ededef)",
             }}
@@ -351,7 +351,7 @@ export function InlineHtmlPreview({
               style={{ borderColor: "var(--dock-line, rgba(255, 255, 255, 0.08))" }}
             >
               <span
-                className="min-w-0 flex-1 truncate font-mono text-[11px] tracking-[0.02em]"
+                className="min-w-0 flex-1 truncate text-sm tracking-[0.02em]"
                 style={{ color: "var(--dock-ink, #ededef)" }}
               >
                 {displayTitle}
@@ -364,7 +364,7 @@ export function InlineHtmlPreview({
                       type="button"
                       aria-pressed={mode === "preview"}
                       onClick={() => setMode("preview")}
-                      className="inline-flex min-h-[32px] items-center justify-center rounded-[6px] px-2.5 font-mono text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                      className="inline-flex min-h-[32px] items-center justify-center rounded-[6px] px-2.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current [@media(pointer:coarse)]:min-h-[44px]"
                       style={{
                         backgroundColor:
                           mode === "preview"
@@ -379,7 +379,7 @@ export function InlineHtmlPreview({
                       type="button"
                       aria-pressed={mode === "code"}
                       onClick={() => setMode("code")}
-                      className="inline-flex min-h-[32px] items-center justify-center rounded-[6px] px-2.5 font-mono text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                      className="inline-flex min-h-[32px] items-center justify-center rounded-[6px] px-2.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current [@media(pointer:coarse)]:min-h-[44px]"
                       style={{
                         backgroundColor:
                           mode === "code"
@@ -399,7 +399,7 @@ export function InlineHtmlPreview({
                     target="_blank"
                     rel="noopener noreferrer"
                     referrerPolicy="no-referrer"
-                    className="inline-flex min-h-[32px] items-center justify-center rounded-[6px] px-2.5 font-mono text-[11px] hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                    className="inline-flex min-h-[32px] items-center justify-center rounded-[6px] px-2.5 text-sm hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current [@media(pointer:coarse)]:min-h-[44px]"
                     style={{ color: "var(--dock-ink-2, #a1a1a8)" }}
                   >
                     Open -&gt;
@@ -408,7 +408,7 @@ export function InlineHtmlPreview({
                 <button
                   type="button"
                   onClick={() => setExpanded(false)}
-                  className="inline-flex min-h-[32px] items-center justify-center rounded-[6px] border px-2.5 font-mono text-[11px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 [@media(pointer:coarse)]:min-h-[44px]"
+                  className="inline-flex min-h-[32px] items-center justify-center rounded-[6px] border px-2.5 text-sm transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current [@media(pointer:coarse)]:min-h-[44px]"
                   style={{
                     borderColor: "var(--dock-line-2, rgba(255, 255, 255, 0.14))",
                     color: "var(--dock-ink, #ededef)",
@@ -419,7 +419,7 @@ export function InlineHtmlPreview({
               </div>
             </header>
 
-            <div className="min-h-0 flex-1 overflow-auto" style={{ backgroundColor: "#0e0e10" }}>
+            <div className="min-h-0 flex-1 overflow-auto" style={{ backgroundColor: "var(--dock-surface, #0e0e10)" }}>
               {editor ?? (mode === "code" && hasHtmlSource ? (
                 <pre
                   className="h-full overflow-auto p-4 font-mono text-[12.5px] leading-[1.6]"
@@ -442,7 +442,7 @@ export function InlineHtmlPreview({
                     width: "100%",
                     height: "100%",
                     border: 0,
-                    backgroundColor: "#0e0e10",
+                    backgroundColor: "var(--dock-surface, #0e0e10)",
                   }}
                 />
               ) : validExternalUrl ? (
@@ -457,7 +457,7 @@ export function InlineHtmlPreview({
                     width: "100%",
                     height: "100%",
                     border: 0,
-                    backgroundColor: "#0e0e10",
+                    backgroundColor: "var(--dock-surface, #0e0e10)",
                   }}
                 />
               ) : null)}

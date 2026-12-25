@@ -7,8 +7,13 @@ import { readFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const { build } = createRequire(import.meta.url)('esbuild')
-const bundle = await build({ bundle: true, write: false, jsx: 'automatic', define: {'process.env.NODE_ENV':'"production"', 'process.env':'{}'},
-  plugins: [{ name:'measure', setup(b) {
+const bundle = await build({outfile:'test.js', bundle: true, write: false, jsx: 'automatic', define: {'process.env.NODE_ENV':'"production"', 'process.env':'{}'},
+  plugins: [{ name:'router', setup(b) {
+    b.onResolve({filter:/^next\/navigation$/},()=>({path:"navigation",namespace:"test"}))
+    b.onLoad({filter:/.*/,namespace:"test"},()=>({
+      contents:"export const useSearchParams=()=>new URLSearchParams(),useRouter=()=>({}),usePathname=()=>location.pathname"
+    }))
+  }}, { name:'measure', setup(b) {
     b.onLoad({filter:/html-preview-pure\.ts$/}, async ({path}) => {
       const source = await readFile(path, 'utf8')
       return { loader:'ts', contents:source.replace('export function extractHtmlPreviewsFromMarkdown(',

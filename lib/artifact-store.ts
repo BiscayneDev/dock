@@ -2,12 +2,28 @@ import { isUuid, type AssistantContext } from "@/lib/assistant-store"
 import { delivery, type Delivery } from "@/lib/artifact-thread"
 import { validateLandingBinding, type LandingBinding } from "@/lib/landing-sync"
 
+// A saved version is bound to its original project. Check the current scope only,
+// so a conversation moved by an older client can still be moved back.
+export async function hasBoundArtifact(ctx: AssistantContext, conversation: string, project: string | null) {
+  const query = ctx.supabase
+    .from("messages")
+    .select("id,conversations!inner(id)")
+    .eq("conversations.workspace_id", ctx.workspaceId)
+    .eq("conversation_id", conversation)
+    .eq("role", "assistant")
+    .not("meta->>artifactId", "is", null)
+    .limit(1)
+  const { data, error } = await (project ? query.eq("meta->>projectId", project) : query.is("meta->>projectId", null))
+  if (error) throw error
+  return data.length > 0
+}
+
 // Select scalar fields only. Never ship traces or preview source in the list.
 export async function recent(ctx: AssistantContext) {
   const { data, error } = await ctx.supabase
     .from("messages")
     .select(
-      "artifact:meta->>artifactId,title:meta->>artifactTitle,version:meta->artifactVersion,conversations!inner(id)",
+      "artifact:meta->>artifactId,title:meta->>artifactTitle,version:meta->artifactVersion,project:meta->>projectId,conversations!inner(project_id)",
     )
     .eq("conversations.owner_id", ctx.userId)
     .eq("conversations.workspace_id", ctx.workspaceId)
@@ -18,6 +34,7 @@ export async function recent(ctx: AssistantContext) {
   if (error) throw error
   const items = new Map<string, Pick<Delivery, "id" | "title" | "version">>()
   for (const row of data) {
+    if (row.project !== (row.conversations as unknown as { project_id: string | null }).project_id) continue
     const id = String(row.artifact)
     if (!isUuid(id) || typeof row.title !== "string" || !Number.isSafeInteger(row.version)) continue
     if ((items.get(id)?.version ?? 0) < Number(row.version))

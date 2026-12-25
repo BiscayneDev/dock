@@ -11,6 +11,9 @@
 import { type LandingBinding, validateLandingBinding } from "./landing-sync.ts"
 import { topoWaves } from "./swarm-dag.ts"
 
+import { BLOCK, stripBriefBlocks } from "./brief-text.ts"
+export { stripBriefBlocks }
+
 export const BRIEF_STATES = ["proposed", "approved", "running", "succeeded", "failed", "cancelled"] as const
 export type BriefState = (typeof BRIEF_STATES)[number]
 
@@ -74,15 +77,6 @@ export interface ParsedBriefs {
   proposals: BriefProposal[]
   /** Reasons for blocks that were dropped. Surfaced to the model/log, never to spend. */
   rejected: string[]
-}
-
-const BLOCK = /```brief[ \t]*\r?\n([\s\S]*?)```/g
-
-/** Removes complete brief blocks and any unfinished one still streaming. Safe for live display. */
-export function stripBriefBlocks(text: string): string {
-  const closed = text.replace(BLOCK, "")
-  const open = closed.indexOf("```brief")
-  return (open === -1 ? closed : closed.slice(0, open)).replace(/\n{3,}/g, "\n\n").trim()
 }
 
 /** Derives risk flags from the brief's own words. The model may under-report; this is a floor. */

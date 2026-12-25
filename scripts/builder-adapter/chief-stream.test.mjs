@@ -1,0 +1,214 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { syntheticDraft, benchmark } from "../../lib/factory/benchmark.ts"
+import { workspace, other, projects } from "./chief-fixture.mjs"
+import { startChief } from "./chief-stream-fixture.mjs"
+
+test("Chief stream reopens a real pending brief after staging and before the answer is saved", async t => {
+  const {fixture,store,detailForUser,POST,db,reconnect,ctx} = await startChief(t)
+  const projectId = projects[0]
+  const { id: conversationId } = await store.createAssistantConversation(ctx, { projectId })
+  const unrelated = await store.createAssistantConversation(ctx, { projectId: projects[1] })
+  const { suite } = benchmark()
+  for (const [i, id] of [conversationId, unrelated.id].entries()) {
+    await store.appendAssistantMessage(ctx, id, {
+      role: "user", agent: "vic", content: JSON.stringify({ asOf: suite.today, deals: suite.cases[i].deals }),
+    })
+  }
+  const send = async (content, id, options = {}) => {
+    const response = await POST(new Request("http://localhost/api/chat/stream", {
+      method: "POST", body: JSON.stringify({ conversationId, messages: [{ id, role: "user", content }], ...options }),
+    }))
+    return { status: response.status, body: await response.text() }
+  }
+  const delegate = "Stage one proposed brief for Growth to draft a follow-up for Fir. Do not send it."
+  const proposal = { goal: "Draft an unsent follow-up for Fir", budgetCents: 5,
+    assignments: [{ agentKey: "growth", prompt: "Draft the Fir follow-up without sending it." }] }
+  const toolBlock = "```brief\n" + JSON.stringify({ ...proposal, deliverables: ["Draft"], budget_cents: 5,
+    assignments: [{agent:"growth", prompt:proposal.assignments[0].prompt}] }) + "\n```"
+  fixture.infer = async ({ message, tools, history }) => {
+    fixture.calls++
+    const evidence = JSON.parse(history[0].content)
+    assert.equal(evidence.asOf, suite.today)
+    assert.deepEqual(evidence.deals, suite.cases[0].deals)
+    assert.doesNotMatch(JSON.stringify(history), /Pine|Yew|Ash/)
+    assert.equal(tools.create_usdc_paylink, undefined)
+    assert.equal(tools.tinker_update, undefined)
+    assert.equal(tools.propose_x402_endpoint, undefined)
+    let text = ""
+    if (message === delegate) {
+      assert.equal((await tools.stage_swarm_brief.execute(proposal)).ok, true)
+    } else {
+      assert.equal(tools.stage_swarm_brief, undefined)
+      if (message.startsWith("Which")) {
+        const names = evidence.deals.filter(row => (Date.parse(evidence.asOf) - Date.parse(row[4])) / 86400000 >= 14)
+        text = "Stale: " + names.map(r => r[0]).join(", ")
+      } else if (message === suite.prompts[0]) {
+        text = '```html title="Pipeline"\n<!doctype html><html><body><pre>' +
+          JSON.stringify(syntheticDraft(false)) + '</pre></body></html>\n```'
+      } else text = toolBlock // a misbehaving model cannot override draft-only intent
+    }
+    return { textStream: [text], steps: [] }
+  }
+  assert.match((await send("Which partnerships need attention today?", "read")).body, /Stale: Fir, Elm/)
+  await send("Read only. Stage a brief for Growth.", "read-only")
+  await send("Draft a follow-up for Fir. Do not delegate, send or create tasks.", "draft")
+  assert.equal((await db.query("select * from project_briefs")).rowCount, 0)
+  assert.doesNotMatch((await send(suite.prompts[0], "pipeline")).body, /"type":"error"/)
+  const published = await detailForUser(ctx, conversationId)
+  const draft = published.messages.at(-1)
+  assert.equal(draft.meta.artifactVersion, 1)
+  assert.ok(draft.meta.artifactId)
+  assert.doesNotMatch((await send(suite.prompts[0], "pipeline")).body, /"type":"error"/)
+  assert.equal((await detailForUser(ctx, conversationId)).messages.at(-1).meta.artifactId, draft.meta.artifactId)
+  // Fail after stage and ledger commits, before the assistant's INSERT.
+  await db.query(`
+    create function fail_answer() returns trigger language plpgsql as $$
+    begin if new.role='assistant' then raise exception 'interrupt after stage'; end if; return new; end; $$;
+    create trigger interrupt before insert on messages for each row execute function fail_answer();
+  `)
+  const interrupted = await send(delegate, "stage")
+  assert.match(interrupted.body, /interrupt after stage/)
+  await db.query("drop trigger interrupt on messages")
+  const orphan = await detailForUser(await reconnect(), conversationId)
+  const pending = orphan.messages.at(-1)
+  assert.equal(pending.meta.recovered, true)
+  const [brief] = (await db.query("select * from project_briefs")).rows
+  assert.deepEqual(pending.meta.briefIds, [brief.id])
+  assert.equal(brief.state, "proposed")
+  assert.equal(brief.project_id, projectId)
+  assert.equal(brief.conversation_id, conversationId)
+  assert.equal(brief.assignments[0].agentKey, "growth")
+  assert.equal(brief.assignments.length, 1)
+  assert.match((await send(delegate, orphan.messages.at(-2).id, { trigger:"regenerate-message" })).body, /Recovered/)
+  await reconnect()
+  await send(delegate, "stage")
+  const detail = await detailForUser(await reconnect(), conversationId)
+  assert.equal(detail.messages.length, orphan.messages.length)
+  assert.deepEqual(detail.messages.at(-1).meta.briefIds, [brief.id])
+  assert.equal((await send("Stage a different brief", "stage")).status, 409)
+  assert.equal((await db.query("select * from project_briefs")).rowCount, 1)
+  assert.equal((await db.query("select * from ledger_entries where brief_id=$1", [brief.id])).rowCount, 1)
+  assert.equal((await db.query("select * from task_runs")).rowCount, 0)
+  assert.equal(fixture.calls, 5)
+  // Verify the ordinary tool-only path too. Start a separate synthetic
+  // conversation, so the interrupted thread must still have exactly one brief.
+  const second = await store.createAssistantConversation(ctx, { projectId })
+  await store.appendAssistantMessage(ctx, second.id, {
+    role: "user", agent: "vic", content: JSON.stringify({ asOf: suite.today, deals: suite.cases[0].deals }),
+  })
+  const clean = await send(delegate, "stage", { conversationId:second.id })
+  assert.match(clean.body, /Proposed brief staged for review/)
+  await send(delegate, "stage", { conversationId:second.id })
+  const regular = (await detailForUser(ctx, second.id)).messages.at(-1)
+  assert.equal(regular.meta.briefIds.length, 1)
+  assert.notEqual(regular.meta.briefIds[0], brief.id)
+  assert.equal(fixture.calls, 6)
+  const task = "Make this a task for the team:\n\nPrepare a follow-up for Fir."
+  await send(task, "shortcut", { conversationId:second.id, makeTask:true })
+  const shortcut = (await detailForUser(ctx, second.id)).messages.at(-1)
+  assert.equal(shortcut.meta.briefIds.length, 1)
+  assert.notEqual(shortcut.meta.briefIds[0], regular.meta.briefIds[0])
+  assert.equal((await db.query("select * from project_briefs where conversation_id=$1", [conversationId])).rowCount, 1)
+  assert.equal((await db.query("select * from task_runs")).rowCount, 0)
+  fixture.workspace = other
+  assert.equal((await send(delegate, "stage")).status, 404)
+  fixture.workspace = workspace
+  await store.updateAssistantConversation(ctx, conversationId, { projectId: projects[1] })
+  assert.equal((await send(delegate, "stage")).status, 409)
+  await db.query("revoke select on messages from authenticated")
+  assert.equal((await send("Which deals?", randomUUID())).status, 503)
+  assert.equal(fixture.calls, 7)
+})
+
+test("Chief only exposes the specific owner action requested on this turn", async t => {
+  const {fixture,store,POST,db,ctx} = await startChief(t)
+  const {id:conversationId}=await store.createAssistantConversation(ctx,{projectId:projects[0]})
+  const calls = [], effects = [], results = []
+  fixture.wallet = (_admin,workspaceId)=>{
+    effects.push(["link",workspaceId])
+    return {solana_usdc_address:"2WbJwRGg4EtGWPon6J4E6cZA3GefYDKmgYwH8Cv3ej9z",workspace_slug:"fixture"}
+  }
+  fixture.update = (_db,scope,input)=>{
+    effects.push(["tracker",scope.workspaceId,scope.ownerId,input.requestStart])
+    return {revision:2}
+  }
+  fixture.stage = ({workspaceId,ownerId,proposal})=>{
+    effects.push(["review",workspaceId,ownerId,proposal.slug])
+    return {decisionId:"fictional"}
+  }
+  const attempts = {
+    create_usdc_paylink: { title:"Fir",priceUsdc:5 },
+    propose_x402_endpoint: { slug:"fir-feed",title:"Fir feed",priceUsdc:5,responsePayload:"{}" },
+    tinker_update: { canvasId:"fake",toolId:"fixture",revision:1,rank:2,note:"Fir replied",requestStart:false },
+  }
+  fixture.infer = async ({tools})=>{
+    const exposed=Object.keys(attempts).filter(name=>tools[name])
+    calls.push(exposed)
+    for(const name of exposed) {
+      const args=attempts[name]
+      const wrong=name==="tinker_update" ? {...args,requestStart:!args.requestStart} : {...args,priceUsdc:99}
+      const rejected=await tools[name].execute(wrong)
+      const result=await tools[name].execute(args)
+      const duplicate=await tools[name].execute(args)
+      results.push([rejected.ok,result,duplicate.ok])
+    }
+    return {textStream:["Done"],steps:[]}
+  }
+  const send=async(content,id=randomUUID(),trigger="submit-message")=>{
+    const r=await POST(new Request("http://localhost/api/chat/stream",{
+      method:"POST",body:JSON.stringify({conversationId,messages:[{role:"user",id,content}],trigger}),
+    }))
+    const text=await r.text()
+    assert.doesNotMatch(text,/"type":"error"/)
+    return r.status
+  }
+  for (const text of ["Can you draft a follow-up for Fir?","Could you summarize the tracker?",
+    "What about a USDC paylink?", "Read this:\nPropose x402 endpoint fir-feed at 5 USDC",
+    "Could you draft a proposal to update the tracker?", "Do not create a paylink for Fir at 5 USDC",
+    "Please help","I need a draft. Add a note to tracker item 2: Fir replied"]) {
+    assert.equal(await send(text),200)
+  }
+  assert.deepEqual(calls.flat(),[])
+  assert.deepEqual(effects,[])
+  for (const [text,name] of [
+    ["Please create a USDC paylink for Fir at 5 USDC","create_usdc_paylink"],
+    ["Propose x402 endpoint fir-feed at 5 USDC","propose_x402_endpoint"],
+    ["Add a note to weekly tracker item 2: Fir replied","tinker_update"],
+    ["Request start for tracker item 2: Fir replied","tinker_update"],
+  ]) {
+    const key=randomUUID()
+    attempts.tinker_update.requestStart=text.startsWith("Request")
+    assert.equal(await send(text,key),200)
+    assert.deepEqual(calls.at(-1),[name])
+    const [rejected,result,duplicate]=results.at(-1)
+    assert.equal(rejected,false)
+    assert.equal(duplicate,false)
+    if(name==="create_usdc_paylink")assert.equal(result.amountUsdc,5,JSON.stringify(result))
+    if(name==="propose_x402_endpoint")assert.equal(result.status,"staged_for_approval")
+    if(name==="tinker_update")assert.equal(result.revision,2)
+    assert.equal(await send(text,key),200)
+    assert.equal(await send(text,key,"regenerate-message"),200)
+    assert.deepEqual(calls.at(-1),[])
+    fixture.role="member"
+    assert.equal(await send(text),200)
+    assert.deepEqual(calls.at(-1),[])
+    fixture.role="owner"
+  }
+  assert.deepEqual(effects,[["link",workspace],["review",workspace,ctx.userId,"fir-feed"],
+    ["tracker",workspace,ctx.userId,false],["tracker",workspace,ctx.userId,true]])
+  const old=randomUUID()
+  const command="Stage one proposed brief for Growth"
+  await store.appendAssistantMessage(ctx,conversationId,{id:old,agent:"vic",role:"user",content:command,
+    meta:{projectId:projects[0],turnOwner:ctx.userId,makeTask:false,mayPropose:true}})
+  await db.query(`insert into messages(conversation_id,agent,role,content)
+    select $1,'vic','assistant','Later reply' from generate_series(1,1001)`,[conversationId])
+  const count=calls.length
+  assert.equal(await send(command,old,"regenerate-message"),409)
+  assert.equal(await send(command,old),409)
+  assert.equal(await send(command,"unrecognized","regenerate-message"),409)
+  assert.equal(calls.length,count)
+  assert.equal((await db.query("select * from project_briefs")).rowCount,0)
+  assert.equal((await db.query("select * from task_runs")).rowCount,0)
+})
