@@ -42,7 +42,7 @@ export function documentFrom(text:string) {
 export function validJob(payload:Record<string,unknown>) {
   return !!readRef(payload) && payload.mode==='explore' &&
     typeof payload.prompt==='string' && payload.prompt.trim().length>=5 && payload.prompt.length<=1400 &&
-    Object.keys(payload).every(k=>['prompt','mode','tinker'].includes(k))
+    Object.keys(payload).every(k=>['prompt','mode','tinker'].includes(k) || (k==='conversationId' && isUuid(payload[k])))
 }
 
 export const builderInstruction = [

@@ -79,6 +79,15 @@ test('scope checks, injected authority and invalid budgets fail closed',async()=
   assert.equal(w.row(),undefined)
   await assert.rejects(workspaceTool('x',{},{DOCK_URL:'http://example.com',DOCK_MCP_TOKEN:'fixture'}),/HTTPS/)
 })
+test('worker accepts legacy jobs and an optional conversation UUID only',()=>{
+ const job={mode:'explore',prompt:'Make it',tinker:{version:1,parentRunId:null,chief:'chief'}}
+ assert.equal(contract.validJob(job),true)
+ assert.equal(contract.validJob({...job,conversationId:id}),true)
+ for(const conversationId of [null,undefined,'','bad',id+'x',42,[id],{}])
+   assert.equal(contract.validJob({...job,conversationId}),false)
+ for(const extra of [{proposedAction:{}},{briefId:id},{projectId:id},{unknown:true}])
+   assert.equal(contract.validJob({...job,conversationId:id,...extra}),false)
+})
 test('malformed worker jobs and incomplete HTML do not qualify',()=>{
  const ref={version:1,parentRunId:null,chief:'chief'}
  const job={mode:'explore',prompt:'Make it',tinker:ref}
