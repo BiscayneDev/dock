@@ -14,6 +14,7 @@ import { supabaseKnowledgeRepo, type DocRow, type KnowledgeRepo } from "./knowle
 import { compactSources, ownsSourceIndex, recallSource } from "./source-recall.ts"
 import { recordKnowledgeFlag } from "./knowledge-runtime.ts"
 import {
+  resolveGithubPrBase,
   pinpointDraft,
   validateGithubIssueProposal,
   validateGithubPrProposal,
@@ -1000,6 +1001,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
         }
 
         try {
+          const base = await resolveGithubPrBase(repoCheck.repo, input.baseBranch ?? null, ghToken, fetchFn)
           const reviewEdits = new Map<string,string>()
           const resolvedFiles: Array<{ path: string; content: string; diffPreview?: string }> = []
           for (const entry of input.files) {
@@ -1010,7 +1012,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
               const baseLoaded = await fetchGithubRepoFileText(
                 repoCheck.repo,
                 pathCheck.path,
-                input.baseBranch ?? null,
+                base.baseSha,
               )
               if (!baseLoaded.ok) {
                 return {
@@ -1049,6 +1051,7 @@ export function buildWorkerTools(ctx: WorkerToolsContext): ToolSet {
           const check = validateGithubPrProposal({
             ...input,
             repo: repoCheck.repo,
+            ...base,
             files: resolvedFiles,
           })
           if (!check.ok) return { staged: false, error: check.error }

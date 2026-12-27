@@ -349,9 +349,10 @@ test("POST /api/inbox/artifacts/[id]/push enforces auth, CSRF, version, path, re
         headers: { "content-type": "application/json", "x-oauth-scopes": "repo" },
       })
     }
+    if (u.endsWith("/git/ref/heads/main")) return Response.json({ object: { sha: "a".repeat(40) } })
     if (u.includes("/repos/")) {
       return new Response(
-        JSON.stringify({ full_name: "acme/site", permissions: { push: repoPushAccess } }),
+        JSON.stringify({ id: 71, default_branch: "main", full_name: "acme/site", permissions: { push: repoPushAccess } }),
         { status: 200, headers: { "content-type": "application/json" } },
       )
     }

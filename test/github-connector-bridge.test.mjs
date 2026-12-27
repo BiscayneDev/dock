@@ -121,12 +121,12 @@ function makeGitHubMockFetch(calls) {
       })
 
     if (method === "GET" && u === "/repos/BiscayneDev/dock") {
-      return jsonResp(200, { default_branch: "main" })
+      return jsonResp(200, { id: 71, full_name: "BiscayneDev/dock", default_branch: "main" })
     }
     if (method === "GET" && u === "/repos/BiscayneDev/dock/git/ref/heads/main") {
-      return jsonResp(200, { object: { sha: "base-sha" } })
+      return jsonResp(200, { object: { sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } })
     }
-    if (method === "GET" && u === "/repos/BiscayneDev/dock/git/commits/base-sha") {
+    if (method === "GET" && u === "/repos/BiscayneDev/dock/git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
       return jsonResp(200, { tree: { sha: "tree-sha" } })
     }
     if (method === "POST" && u === "/repos/BiscayneDev/dock/git/trees") {
@@ -164,6 +164,7 @@ test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, a
 
   const checked = validateGithubPrProposal({
     repo: "BiscayneDev/dock",
+    baseBranch: "main", baseRepoId: 71, baseSha: "a".repeat(40),
     branchName: "dock/pro-seat-20",
     title: "feat(billing): bump Pro seat to $20",
     body: "Updates Pro seat pricing after benchmarking 9 AI dev tools.",
@@ -253,6 +254,22 @@ test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, a
   assert.equal(tampered.status, 422)
   assert.equal(ghCalls.length, 0, "GitHub API must not be called on hash mismatch")
 
+  // Current approval hash, but the reviewed branch moved. Neither side should close.
+  const stale = await decideGithubConnectorApproval(store.adapter, {
+    approval: approvalRow, decision: "approve", expectedDetailsHash: hash,
+  }, {
+    githubToken: "fixture",
+    githubFetchImpl: async (url, init) => {
+      assert.equal(init.method ?? "GET", "GET")
+      if (url.endsWith("/heads/main")) return Response.json({ object: { sha: "b".repeat(40) } })
+      return Response.json({ id: 71, full_name: checked.value.repo, default_branch: "main" })
+    },
+  })
+  assert.equal(stale.status, 422)
+  assert.match(stale.body.error, /restage/i)
+  assert.equal(store.decisions.get(decisionId).status, "pending")
+  assert.equal(store.connectorApprovals.get(relayed.approvalId).status, "pending")
+
   // 2. Valid Y approval executes GitHub PR creation and returns live PR URL + summary_text
   const approved = await decideGithubConnectorApproval(
     store.adapter,
@@ -304,6 +321,7 @@ test("closeMirroredDinghyApprovals emits approval.closed to Dinghy when owner de
 
   const checked = validateGithubPrProposal({
     repo: "BiscayneDev/dock",
+    baseBranch: "main", baseRepoId: 71, baseSha: "a".repeat(40),
     branchName: "dock/readme-fix",
     title: "docs: clarify README",
     body: "Clarifies README setup steps for founders.",

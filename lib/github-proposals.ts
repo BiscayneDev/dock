@@ -30,6 +30,9 @@ export interface GithubPrProposal {
   body: string
   branchName: string
   baseBranch: string | null
+  // Legacy proposals remain readable, but must be restaged to execute.
+  baseRepoId?: number
+  baseSha?: string
   files: GithubProposedFile[]
 }
 
@@ -147,10 +150,13 @@ export function validateGithubPrProposal(
     return { ok: false, error: "body must be between 10 and 12,000 characters" }
   }
 
-  const baseBranch =
-    typeof obj.baseBranch === "string" && obj.baseBranch.trim()
-      ? obj.baseBranch.trim().slice(0, 80)
-      : null
+  const baseBranch = typeof obj.baseBranch === "string" ? obj.baseBranch.trim() || null : null
+  const { baseRepoId, baseSha } = obj
+  const pinned = baseRepoId !== undefined || baseSha !== undefined
+  if (pinned && (!baseBranch || !validBase(baseBranch) || typeof baseRepoId !== "number" ||
+      !Number.isSafeInteger(baseRepoId) || baseRepoId < 1 || typeof baseSha !== "string" || !/^[a-f0-9]{40}$/.test(baseSha))) {
+    return { ok: false, error: "Invalid reviewed GitHub base. Restage this proposal." }
+  }
 
   if (!Array.isArray(obj.files) || obj.files.length === 0 || obj.files.length > 8) {
     return { ok: false, error: "files must contain 1 to 8 proposed file entries" }
@@ -194,6 +200,7 @@ export function validateGithubPrProposal(
       body,
       branchName: branchCheck.branchName,
       baseBranch,
+      ...(pinned ? { baseRepoId: baseRepoId as number, baseSha: baseSha as string } : {}),
       files,
     },
   }
@@ -216,6 +223,8 @@ export function computeGithubProposalHash(proposal: GithubProposal): string {
           body: proposal.body,
           branchName: proposal.branchName,
           baseBranch: proposal.baseBranch ?? null,
+          baseRepoId: proposal.baseRepoId,
+          baseSha: proposal.baseSha,
           files: proposal.files.map((f) => ({ path: f.path, content: f.content })),
         }
   return createHash("sha256").update(JSON.stringify(canonical), "utf8").digest("hex")
@@ -345,6 +354,7 @@ export function formatGithubDecisionSummary(proposal: GithubProposal): string {
     .join("\n\n")
 
   const combined =
+    (proposal.baseSha ? `Reviewed base: ${proposal.baseSha}\n` : "") +
     `Branch: ${proposal.branchName}${proposal.baseBranch ? ` -> ${proposal.baseBranch}` : ""}\n` +
     `Files (${proposal.files.length}):\n${fileList}\n\n` +
     `${proposal.body.slice(0, 650)}\n\n` +
@@ -409,7 +419,7 @@ async function ghJson<T>(
   const res = await fetchFn(`${GITHUB_API_BASE}${path}`, {
     ...init,
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": GITHUB_USER_AGENT,
@@ -436,6 +446,36 @@ async function ghJson<T>(
   }
 
   return { ok: true, status: res.status, data: parsed as T }
+}
+
+function validBase(branch: string): boolean {
+  return /^[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,254}$/.test(branch) &&
+    !branch.includes("..") && !branch.includes("//") && !branch.endsWith("/")
+}
+
+/** Resolve at staging before reading any file for an edit. Never accept a model's pin. */
+export async function resolveGithubPrBase(
+  repo: string, branch: string | null, token: string, fetchFn: typeof fetch = fetch,
+) {
+  const slug = validateRepoSlug(repo)
+  if (!slug.ok || slug.repo !== repo) throw new Error("Invalid repository")
+  const read = { cache: "no-store", redirect: "error" } as const
+  const info = await ghJson<{ id: number; full_name: string; default_branch: string }>(
+    fetchFn, token, `/repos/${repo}`, read,
+  )
+  if (!info.ok) throw new Error(info.error)
+  const baseRepoId = info.data?.id
+  if (!Number.isSafeInteger(baseRepoId) || baseRepoId < 1 || info.data.full_name?.toLowerCase() !== repo.toLowerCase())
+    throw new Error("Repository identity unavailable. Restage this proposal.")
+  const baseBranch = branch?.trim() || info.data.default_branch
+  if (typeof baseBranch !== "string" || !validBase(baseBranch)) throw new Error("Invalid base branch")
+  const ref = await ghJson<{ object: { sha: string } }>(
+    fetchFn, token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(baseBranch)}`, read,
+  )
+  if (!ref.ok) throw new Error(ref.error)
+  const baseSha = ref.data?.object?.sha
+  if (typeof baseSha !== "string" || !/^[a-f0-9]{40}$/.test(baseSha)) throw new Error("Invalid base commit")
+  return { baseRepoId, baseBranch, baseSha }
 }
 
 export async function executeApprovedGithubProposal(
@@ -480,21 +520,11 @@ export async function executeApprovedGithubProposal(
     }
   }
 
-  const repoInfo = await ghJson<{ default_branch?: string }>(
-    fetchFn,
-    token,
-    `/repos/${proposal.repo}`,
-  )
-  if (!repoInfo.ok) throw new Error(repoInfo.error)
-  const baseBranch = proposal.baseBranch || repoInfo.data.default_branch || "main"
-
-  const baseRef = await ghJson<{ object: { sha: string } }>(
-    fetchFn,
-    token,
-    `/repos/${proposal.repo}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
-  )
-  if (!baseRef.ok) throw new Error(baseRef.error)
-  const baseCommitSha = baseRef.data.object.sha
+  const { baseBranch, baseSha: baseCommitSha, baseRepoId } = proposal
+  if (!baseBranch || !baseCommitSha || !baseRepoId) throw new Error("Missing reviewed base. Restage this proposal.")
+  const current = await resolveGithubPrBase(proposal.repo, baseBranch, token, fetchFn)
+  if (current.baseRepoId !== baseRepoId || current.baseSha !== baseCommitSha || current.baseBranch !== baseBranch)
+    throw new Error("GitHub repository or branch changed. Restage the edits on the current base for review.")
 
   const baseCommit = await ghJson<{ tree: { sha: string } }>(
     fetchFn,

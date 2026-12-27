@@ -107,6 +107,7 @@ test("Builder workflow: github_list_files -> github_read_file -> multi-file surg
     "",
   ].join("\n")
 
+  const fileReads = []
   const mockFetch = async (input) => {
     const u = String(input).replace("https://api.github.com", "")
     const jsonResp = (status, body) =>
@@ -116,8 +117,9 @@ test("Builder workflow: github_list_files -> github_read_file -> multi-file surg
       })
 
     if (u === "/repos/BiscayneDev/dock") {
-      return jsonResp(200, { default_branch: "main" })
+      return jsonResp(200, { id: 71, full_name: "BiscayneDev/dock", default_branch: "main" })
     }
+    if (u === "/repos/BiscayneDev/dock/git/ref/heads/main") return jsonResp(200, { object: { sha: "a".repeat(40) } })
     if (u === "/repos/BiscayneDev/dock/git/trees/main?recursive=1") {
       return jsonResp(200, {
         truncated: false,
@@ -127,7 +129,8 @@ test("Builder workflow: github_list_files -> github_read_file -> multi-file surg
         ],
       })
     }
-    if (u === "/repos/BiscayneDev/dock/contents/lib/billing-meter.ts") {
+    if (u.startsWith("/repos/BiscayneDev/dock/contents/lib/billing-meter.ts")) {
+      fileReads.push(u)
       return jsonResp(200, {
         type: "file",
         encoding: "base64",
@@ -213,6 +216,9 @@ test("Builder workflow: github_list_files -> github_read_file -> multi-file surg
   )
 
   assert.equal(staged.staged, true)
+  assert.equal(fileReads.at(-1), "/repos/BiscayneDev/dock/contents/lib/billing-meter.ts?ref=" + "a".repeat(40))
+  assert.equal(capturedProposal.baseRepoId, 71)
+  assert.equal(capturedProposal.baseSha, "a".repeat(40))
   assert.deepEqual(staged.filesStaged, ["docs/pricing-migration.md", "lib/billing-meter.ts"])
   assert.ok(capturedProposal)
 

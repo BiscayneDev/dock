@@ -16,7 +16,7 @@ const script = [
 const source = { path:"lib/a.ts", content:"export function checkReply(text) { return !!text }" }
 const proposal = {
   kind:"pr", title:"Fix the reply validator", repo:"team/app", branchName:"dock/reply",
-  body:"Fix a regression in reply handling.", baseBranch:null,
+  body:"Fix a regression in reply handling.", baseBranch:"main", baseSha:"a".repeat(40), baseRepoId:71,
   files:[source,{path:scenario,content:script}],
 }
 const base = "a".repeat(40)
@@ -58,7 +58,7 @@ async function record(executed, agent_key="builder") {
 
 test("the approved branch uses the exact parent and commit recorded for Builder verification", async () => {
   const responses = [
-    { default_branch:"main" }, { object:{sha:base} }, {tree:{sha:"parent-tree"}},
+    { id:71, full_name:"team/app", default_branch:"main" }, { object:{sha:base} }, {tree:{sha:"parent-tree"}},
     { sha:"new-tree" }, {sha:fix}, {ref:"refs/heads/dock/reply"}, {number:25,html_url:"https://github.com/team/app/pull/25"},
   ]
   const sent = []
