@@ -22,6 +22,7 @@ import { resolveCreatorUserId } from "@/lib/creator-permissions"
 import {
   clampLimit,
   findTool,
+  runLink,
   initializeResult,
   invalidParams,
   isUuid,
@@ -225,6 +226,7 @@ async function callTool(
       const verification = outputHash && run.agent_key === "builder" && run.status === "succeeded" &&
         payloadObj.tinker === undefined ? await readVerification(admin, runId, outputHash, run.actor_ref) : null
       return {
+        ...runLink(run.id, process.env.NEXT_PUBLIC_APP_URL),
         outputHash,
         verification,
         run: {
@@ -404,6 +406,7 @@ async function callTool(
       })
       return {
         runId: run.id,
+        ...runLink(run.id, process.env.NEXT_PUBLIC_APP_URL),
         status: run.status,
         agentKey: resolvedAgentKey,
         mode,

@@ -26,12 +26,12 @@ const { outputText } = ts.transpileModule(route,{compilerOptions:{ target:ts.Scr
 
 // Exercise actual route auth, output binding, event writes and read projection.
 // Replace only token and database I/O at the boundary.
-function fixture() {
+function fixture(origin) {
   const token = { id:"ci", workspaceId:"ws", createdBy:"user", scopes:["read","approve"] }
   const run = { id:runId, workspace_id:"ws", owner_id:"user", actor_ref:"author", agent_key:"builder", status:"succeeded", payload:{}, output }
   const target = { workspace_id:"ws", owner_id:"user", repo:"org/app", repo_id:1 }
   const events = []
-  const tables = { task_runs:[run], workspaces:[{id:"ws",owner_id:"user"}], beacon_targets:[target], task_run_events:events }
+  const tables = { agents:[{id:"builder",workspace_id:"ws",runtime_agent:"builder"}], task_runs:[run], workspaces:[{id:"ws",owner_id:"user"}], beacon_targets:[target], task_run_events:events }
   const admin = { from(table) {
     const filters = {}
     return {
@@ -46,12 +46,13 @@ function fixture() {
   }}
   const deps = { ...protocol, hasScope, readRef, createHash, readStoredCrossModelCritique, NextResponse:Response,
     adminClient:()=>admin, authenticateWorkspaceAgentToken:async()=>token,
-    sanitizeVerification }
+    resolveCreatorUserId:()=>token.createdBy, resolveModelRef:()=>"fixture",
+    enqueueRun:async()=>({ id:runId, status:"queued" }), sanitizeVerification }
   const exports = {}
-  runInNewContext(outputText,{exports,require:()=>deps,process:{env:{}}})
+  runInNewContext(outputText,{exports,require:()=>deps,process:{env:{NEXT_PUBLIC_APP_URL:origin}}})
   const call = async (tool=name,input=args) => {
     const response = await exports.POST(new Request("https://dock.example/api/mcp",{
-      method:"POST",body:JSON.stringify({id:1,jsonrpc:"2.0",method:"tools/call",params:{name:tool,arguments:input}}),
+      method:"POST",headers:{host:"untrusted.invalid","x-forwarded-host":"untrusted.invalid"},body:JSON.stringify({id:1,jsonrpc:"2.0",method:"tools/call",params:{name:tool,arguments:input}}),
     }))
     const {result} = await response.json()
     if (result.isError) throw Error(result.content[0].text)
@@ -98,4 +99,20 @@ test("only sanitized matching checks are returned and no raw trace or credential
   h.run.output = output
   h.events[0].data.checks = { trace:"untrusted" }
   assert.equal((await get()).verification,null)
+})
+
+test("MCP run receipts use the same owner link regardless of caller origin or supplied URL", async () => {
+  const h = fixture("https://dock.example/")
+  const input = { agentKey:"builder", prompt:"Review this change", runUrl:"https://untrusted.invalid" }
+  await assert.rejects(h.call("dock_file_run",input),/scope/)
+  h.token.scopes.push("file_run")
+  const ack = await h.call("dock_file_run",input)
+  assert.deepEqual(ack,{ runId, status:"queued", agentKey:"builder", mode:"plan", budgetCents:100,
+    runUrl:"https://dock.example/work?run="+runId })
+  const read = await h.call("dock_get_run",{runId})
+  assert.equal(read.runUrl,ack.runUrl)
+  assert.equal(read.run.status,"succeeded")
+  await assert.rejects(h.call("dock_get_run",{runId:"bad"}),/uuid/)
+  for (const bad of ["http://example.org","https://token@example.org","https://example.org/?secret=x"])
+    assert.equal((await fixture(bad).call("dock_get_run",{runId})).runUrl,null)
 })

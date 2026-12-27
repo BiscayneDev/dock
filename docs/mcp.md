@@ -82,3 +82,7 @@ Every call is bound to the token's workspace; the client cannot name another wor
 ## Tinker experiments
 
 With the [queued execution path](tinker.md) enabled, use `dock_tinker_build` with `file_run` to submit a standalone experiment. Pass a prompt and an explicit integer budget in cents. Include a completed Tinker run ID as `parentRunId` to revise it. Revisions also require `read`. Use `dock_get_run` with `read` to inspect progress and retrieve the generated HTML as data. The worker cannot publish to Agency.
+
+## Reopen a run in Work
+
+`dock_file_run` creates new Dock work and may spend immediately. Do not use it to report work performed elsewhere. Save the returned `runId` and optional `runUrl` for the owner. Opening the link requires signing in to the correct workspace. Queued means accepted. Use `dock_get_run` with the same ID to check stored status and output. Its link points to the same run. Neither a link nor a successful run establishes that tests passed. If acceptance is unclear, check Work before authorizing a new submission. Never automatically resend.

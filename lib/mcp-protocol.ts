@@ -1,3 +1,4 @@
+import { dockRunDeepLink } from "./dock-deep-links.ts"
 import { verificationInput } from "./builder-verification.ts"
 import { tinkerInput } from "./tinker/contract.ts"
 /**
@@ -15,7 +16,11 @@ export const MCP_SERVER_VERSION = "0.1.0"
 export const MCP_INSTRUCTIONS =
   "Dock is the control plane for an agent team. Read the queue first: dock_today, then " +
   "dock_list_decisions and dock_get_brief. Every dock_file_run is budgeted, queued and audited; " +
-  "prefer one narrow run over a broad one, and never re-file work that is already running."
+  "share runUrl with the signed-in owner. Queued is not complete. Keep runId and use dock_get_run. Never automatically retry an uncertain submission."
+
+export function runLink(runId: string, configuredOrigin?: string) {
+  return { runUrl: dockRunDeepLink(configuredOrigin, runId) }
+}
 
 export type JsonRpcId = string | number | null
 
