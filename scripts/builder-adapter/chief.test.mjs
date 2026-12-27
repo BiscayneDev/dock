@@ -17,13 +17,14 @@ const stubs = {
   "@/lib/tenancy": `
     export const sessionClient = async () => globalThis.chiefFixture.client
     export const currentUser = async () => ({id:globalThis.chiefFixture.user})
-    export const resolveUserWorkspace = async () => ({workspaceId:globalThis.chiefFixture.workspace,role:"owner"})
+    export const resolveUserWorkspace = async () => ({workspaceId:globalThis.chiefFixture.workspace,role:globalThis.chiefFixture.role ?? "owner"})
   `,
   "@/lib/revise-artifact": `export const reviseArtifact = async (_ctx, source, note) =>
     globalThis.chiefFixture.revise(source, note)`,
   "@/lib/conversations": `
-    export const getConversation = async () => null
-    export const listConversations = async () => []
+    export { summarize } from "${new URL("../../lib/conversations.ts",import.meta.url).href}"
+    export const getConversation = async id => globalThis.chiefFixture.file?.(id) ?? null
+    export const listConversations = async () => globalThis.chiefFixture.files?.() ?? []
     export const deleteConversation = () => { throw Error("No legacy writes") }
     export const updateConversation = deleteConversation
   `,
@@ -167,6 +168,7 @@ test("Chief partnership pipeline persists versions, reloads scoped history and s
     const detail = await (await thread(new Request(conversationUrl),{params:Promise.resolve({id:conversationId})})).json()
     assert.deepEqual(detail.messages.flatMap(m=>m.meta?.briefIds ?? []),[turnBriefId])
     assert.equal(detail.messages.at(-1).meta.recovered,true)
+    assert.equal(detail.messageCount,3,"a recovered proposal is not a stored message")
     assert.equal((await store.listAssistantMessages(ctx,conversationId)).length,3)
     for(const [actor,change] of [[{ownerId:peer},{}],[{workspaceId:other},{}],
       [{},{conversationId:threads[1].conversationId}],[{},{projectId:projects[1]}]]) {
@@ -218,4 +220,151 @@ test("Chief partnership pipeline persists versions, reloads scoped history and s
     assert.equal((await patch({projectId:projects[1]}, plain.id)).status,409)
     assert.equal((await request(unassigned.id)).status,200)
   })
+})
+
+test("exact detail is independent of sidebar size and legacy collisions",async t=>{
+  const root=mkdtempSync("/tmp/dock-detail-")
+  const {db,session}=await startPostgrest(await cluster(root,t),t,prepare)
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const id="00000000-0000-4000-8000-000000000001"
+  const login=(user,active=workspace)=>Object.assign(fixture,{
+    user,workspace:active,role:user===owner?"owner":"member",client:session("authenticated",user),
+  })
+  login(owner)
+  const get=(key=id)=>thread(new Request(origin+"/api/conversations/"+key),{params:Promise.resolve({id:key})})
+  const legacy={id,title:"Older",agent:"legacy",status:"paused",taskId:"legacy-task",
+    messages:[{id:"old",role:"user",text:"Legacy",agent:"legacy",timestamp:1}],runs:[{id:"file-run"}],events:[{id:"file-event"}]}
+  let reads=0,lists=0
+  fixture.file=key=>{reads++;return key===legacy.id?legacy:null}
+  fixture.files=()=>{lists++;return [{...legacy,messageCount:1,runCount:1}]}
+  t.after(()=>{delete fixture.file;delete fixture.files;delete fixture.role})
+  await db.query(`insert into conversations(id,workspace_id,owner_id,title,agent,project_id,preview,created_at,updated_at)
+    values($1,$2,$3,'Hosted','vic',$4,'Latest','2024-01-01','2024-02-01')`,[id,workspace,owner,projects[0]])
+  await db.query(`insert into messages(conversation_id,role,content,created_at,meta)
+    select $1,'user','Turn '||i,'2024-01-01'::timestamp+i*interval '1 second','{"runId":"demo"}'
+    from generate_series(1,507) i`,[id])
+  const requests=[]
+  let fault
+  const send=globalThis.fetch
+  t.after(()=>{globalThis.fetch=send})
+  globalThis.fetch=async(input,init)=>{
+    const url=new URL(input)
+    assert.equal(url.hostname,"127.0.0.1")
+    if(url.pathname==="/messages"){
+      if(init.method==="HEAD" && fault==="no header")return new Response(null)
+      if(init.method==="HEAD" && fault==="denied")return new Response(null,{status:403})
+      if(init.method==="GET" && fault==="window")return Response.json({message:"display unavailable"},{status:400})
+    }
+    const response=await send(input,init)
+    const body=await response.clone().text()
+    const data=body?JSON.parse(body):[]
+    requests.push({method:init.method,table:url.pathname,filter:url.searchParams.get("conversation_id"),
+      bytes:Buffer.byteLength(body),rows:Array.isArray(data)?data.length:1})
+    return response
+  }
+  async function measure(unrelated){
+    reads=lists=0
+    requests.length=0
+    const response=await get()
+    assert.equal(response.status,200)
+    const detail=await response.json()
+    const stats={requests:requests.length,rows:requests.reduce((n,r)=>n+r.rows,0),
+      bytes:requests.reduce((n,r)=>n+r.bytes,0),reads,lists}
+    t.diagnostic(JSON.stringify({unrelated,...stats,title:detail.title,editable:detail.editable,count:detail.messageCount,
+      queries:requests.map(r=>[r.method,r.table,r.rows,r.bytes])}))
+    assert.ok(requests.every(r=>["GET","HEAD"].includes(r.method)))
+    return {detail,stats}
+  }
+  const small=await measure(0)
+  await db.query(`with added as (
+      insert into conversations(workspace_id,owner_id,title,updated_at)
+      select $1,$2,'Unrelated','2025-01-01' from generate_series(1,201) returning id)
+    insert into messages(conversation_id,role,content)
+      select id,'user','Other' from added cross join generate_series(1,2)`,[workspace,owner])
+  const large=await measure(201)
+  assert.deepEqual(large.stats,small.stats)
+  assert.deepEqual(large.detail,small.detail)
+  const detail=large.detail
+  assert.equal(detail.messageCount,507)
+  assert.equal(detail.messages.length,500)
+  assert.equal(detail.messages[0].text,"Turn 8")
+  assert.equal(detail.messages.at(-1).text,"Turn 507")
+  assert.equal(detail.messages.at(-1).runId,"demo")
+  assert.deepEqual(detail.runs,legacy.runs)
+  assert.deepEqual(detail.events,legacy.events)
+  assert.equal(detail.runCount,1)
+  assert.equal(detail.status,"paused")
+  assert.equal(detail.title,"Hosted")
+  assert.equal(detail.agent,"vic")
+  assert.equal(detail.latestPreview,"Latest")
+  assert.equal(detail.editable,true)
+  assert.equal(detail.projectName,"Partnerships")
+  assert.equal(detail.projectId,projects[0])
+  assert.deepEqual(detail.draftScope,{userId:owner,workspaceId:workspace,projectId:projects[0],conversationId:id,agent:"vic",mode:"hosted"})
+  assert.deepEqual([reads,lists],[1,0])
+  assert.deepEqual(requests.map(r=>r.method+r.table).sort(),["GET/conversations","GET/messages","HEAD/messages"])
+  assert.ok(requests.filter(r=>r.table==="/messages").every(r=>r.filter==="eq."+id))
+
+  // Membership permits reading a shared thread but gives no personal draft or file shadow.
+  reads=0
+  login(peer)
+  const shared=await (await get()).json()
+  assert.equal(shared.projectId,projects[0])
+  assert.equal(shared.messageCount,507)
+  assert.equal(shared.status,"active")
+  assert.equal(shared.runCount,0)
+  assert.equal(shared.draftScope,undefined)
+  assert.deepEqual([shared.runs,shared.events],[[],[]])
+  for(const [user,active] of [[outsider,workspace],[peer,other]]){
+    login(user,active)
+    requests.length=0
+    assert.equal((await get()).status,404)
+    assert.deepEqual(requests.map(r=>r.table),["/conversations"])
+  }
+  assert.deepEqual([reads,lists],[0,0])
+
+  login(owner)
+  for(fault of ["denied","no header"]){
+    const failure=await get()
+    assert.equal(failure.status,503)
+    assert.match((await failure.json()).error,/reload/i)
+  }
+  fault="window"
+  await assert.rejects(get(),/display unavailable/)
+  fault=undefined
+  const patch=body=>PATCH(new Request(origin+"/api/conversations/"+id,{
+    method:"PATCH",body:JSON.stringify(body),
+  }),{params:Promise.resolve({id})})
+  const moved=await patch({projectId:projects[1]})
+  assert.equal(moved.status,200)
+  const after=await moved.json()
+  assert.deepEqual(after,await (await get()).json())
+  assert.equal(after.draftScope.projectId,projects[1])
+  assert.equal(after.projectName,"Holdout")
+  assert.equal(after.messageCount,507)
+  fault="denied"
+  const saved=await patch({title:"Renamed"})
+  assert.equal(saved.status,503)
+  assert.match((await saved.json()).error,/updated.*reload/i)
+  fault=undefined
+  assert.equal((await (await get()).json()).title,"Renamed")
+  const empty=await store.createAssistantConversation(await store.assistantContext(),{})
+  assert.equal((await (await get(empty.id)).json()).messageCount,0)
+
+  reads=0
+  legacy.id="file-only"
+  const file=await (await get(legacy.id)).json()
+  assert.equal(file.taskId,legacy.taskId)
+  assert.equal(file.status,"paused")
+  assert.equal(file.editable,false)
+  assert.equal(file.projectId,null)
+  assert.equal(file.messageCount,1)
+  assert.equal(file.runCount,1)
+  assert.deepEqual(file.messages,legacy.messages)
+  assert.deepEqual(file.events,legacy.events)
+  assert.deepEqual(file.runs,legacy.runs)
+  assert.deepEqual([reads,lists],[1,0])
+  login(peer)
+  assert.equal((await get(legacy.id)).status,404)
+  assert.equal(reads,1)
 })

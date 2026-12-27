@@ -8,7 +8,7 @@ import {
   updateAssistantConversation,
 } from "@/lib/assistant-store"
 import { hasBoundArtifact } from "@/lib/artifact-store"
-import { detailForUser } from "@/lib/assistant-api"
+import { ConversationCountUnavailable, detailForUser } from "@/lib/assistant-api"
 
 export const dynamic = "force-dynamic"
 
@@ -18,11 +18,18 @@ interface Context {
 
 export async function GET(_: Request, context: Context) {
   const { id } = await context.params
-  const detail = await detailForUser(await assistantContext(), id)
-  if (!detail) {
-    return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
+  try {
+    const detail = await detailForUser(await assistantContext(), id)
+    if (!detail) {
+      return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
+    }
+    return NextResponse.json(detail)
+  } catch (error) {
+    if (error instanceof ConversationCountUnavailable) {
+      return NextResponse.json({ error: error.message }, { status: 503 })
+    }
+    throw error
   }
-  return NextResponse.json(detail)
 }
 
 export async function PATCH(request: Request, context: Context) {
@@ -86,7 +93,10 @@ export async function PATCH(request: Request, context: Context) {
       return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
     }
     return NextResponse.json(updated)
-  } catch {
+  } catch (error) {
+    if (error instanceof ConversationCountUnavailable) {
+      return NextResponse.json({ error: "Conversation updated. Reload to see the latest messages." }, { status: 503 })
+    }
     return NextResponse.json({ error: "Failed to update conversation" }, { status: 400 })
   }
 }

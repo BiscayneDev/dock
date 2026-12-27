@@ -22,6 +22,7 @@ const stubs = {
     export const parseModelRef = null, listConfiguredProviders = null, buildModel = null
   `,
   "@/lib/conversations": `
+    export { summarize } from "${new URL("../../lib/conversations.ts",import.meta.url).href}"
     export const createConversation=null, deleteConversation=null, updateConversation=null, appendEvent=null, appendMessage=null, ensureConversation=null, finishRun=null, startRun=null,
       listConversations=async()=>[], getConversation=async()=>null
   `,
