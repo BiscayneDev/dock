@@ -1,0 +1,131 @@
+// Exercise Work and its GET handler in Chromium. Only session, DB and unrelated page modules are replaced.
+import assert from "node:assert/strict"
+import { readFileSync, readdirSync } from "node:fs"
+import { build } from "./agency/node_modules/esbuild/lib/main.js"
+import puppeteer from "puppeteer-core"
+
+const id = "ba42480f-617b-4255-8d98-201463cc979a"
+const mocks = {
+  "next/server": "export const NextResponse = Response",
+  "next/navigation": "export function redirect(){throw Error('redirect')}",
+  "@/lib/tenancy": `export const sessionClient=async()=>({}), currentUser=async()=>({id:'owner'}),
+    adminClient=()=>{throw Error('admin')}, agentTokenWorkspace=adminClient`,
+  "@/lib/agent-auth": "export const agentTokenAuthorized=()=>{throw Error('bearer fallback')}",
+  "@/lib/assistant-store": `export const assistantContext=async()=>window.session,
+    isUuid=id=>id==='${id}'`,
+  "@/lib/queue": `export const getRun=async(client,id)=>{
+    if(client!==window.session.supabase || id!=='${id}')throw Error('wrong query')
+    if (window.row==="fault") throw Error("PRIVATE DB failure")
+    return window.row
+  }, listEvents=()=>{throw Error('unexpected events')}`,
+  "./WorkClient": "export default ()=> 'Regular Work'",
+  "@/components/work/BuilderReplay": "export default ()=> null",
+}
+const bundle=await build({
+  bundle:true, write:false, jsx:"automatic", define:{"process.env.DOCK_BUILDER_REPLAY":"undefined","process.env.NODE_ENV":'"production"'},
+  plugins:[{name:"offline",setup(b){
+    b.onResolve({filter:/.*/},({path})=>Object.hasOwn(mocks,path)?{path,namespace:"lab"}:undefined)
+    b.onLoad({filter:/.*/,namespace:"lab"},({path})=>({contents:mocks[path]}))
+  }}],
+  stdin:{loader:"tsx",resolveDir:process.cwd(),contents:`
+    import {createRoot} from "react-dom/client"
+    import WorkPage from "./app/work/page"
+    import {GET} from "./app/api/runs/[id]/route"
+    window.session={supabase:{},role:"owner",workspaceId:"ws",userId:"owner"}
+    window.row={id:"${id}",ownerId:"owner",workspaceId:"ws",projectId:null,agentKey:"vic",status:"queued",
+      budgetCents:100,spentCents:0,payload:{prompt:"Review patch",connector:"PRIVATE"},output:null}
+    window.calls=[]
+    window.fetch=async(path,opts)=>{
+      window.calls.push(path)
+      const response=await GET(new Request(new URL(path,location.href)),{params:Promise.resolve({id:path.split("?")[0].split("/").pop()})})
+      window.last={status:response.status,body:await response.clone().text()}
+      await new Promise(resolve=>window.release=resolve)
+      return response
+    }
+    const root=createRoot(document.querySelector("main"))
+    window.openRun=async run=>root.render(await WorkPage({searchParams:Promise.resolve({run})}))
+    openRun(new URLSearchParams(location.search).get("run"))
+  `},
+})
+const cssDir=".next/static/chunks"
+const css=readdirSync(cssDir).filter(f=>f.endsWith(".css")).map(f=>readFileSync(cssDir+"/"+f,"utf8")).join("\n")
+const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH,args:["--no-sandbox","--disable-dev-shm-usage"]})
+try {
+  const page=await browser.newPage()
+  const errors=[]
+  page.on("pageerror",e=>errors.push(e.message))
+  await page.setRequestInterception(true)
+  page.on("request",r=>r.isNavigationRequest() && r.url().startsWith("http://127.0.0.1/work") ?
+    r.respond({contentType:"text/html",body:"<!doctype html><meta charset=utf-8><main></main>"}) : r.abort())
+  const show=async text=>page.waitForFunction(t=>document.body.innerText.includes(t),{timeout:5000},text)
+  const start=async()=>{
+    await page.addStyleTag({content:css})
+    await page.addScriptTag({content:bundle.outputFiles[0].text})
+    await show("Loading run")
+    await page.waitForFunction(()=>window.release)
+  }
+  await page.goto("http://127.0.0.1/work?run="+id)
+  await start()
+  assert.deepEqual(await page.evaluate(()=>calls),["/api/runs/"+id+"?view=work"])
+  assert.doesNotMatch(await page.evaluate(()=>window.last.body),/PRIVATE|ownerId|workspaceId|events/)
+  await page.evaluate(()=>release())
+  await show("Chief · queued")
+  await show("No saved output")
+  await show("Review patch")
+  await Promise.all([page.waitForNavigation(),page.click("nav a:last-child")])
+  await start()
+  await page.evaluate(()=>release())
+  await show(id)
+  const denied="Run unavailable in this workspace."
+  for(const invalid of [[id,id], "bad", " "+id]){
+    await page.evaluate(value=>openRun(value),invalid)
+    await show(denied)
+  }
+  assert.equal(await page.evaluate(()=>calls.length),1)
+  for(const fault of ["workspaceId","ownerId","id","member","signed-out","missing","fault","success"]){
+    await page.evaluate(async ({fault,id})=>{
+      window.release=null
+      const session=window.session, row=window.row
+      window.session=fault==="signed-out"?null:{...session,role:fault==="member"?"member":"owner"}
+      window.row=fault==="fault"?"fault":fault==="missing"?null:{...row,status:"succeeded",output:"Verified <script>alert(1)</script>"+"x".repeat(200),[fault]:"other"}
+      window.restore=()=>{window.session=session;window.row=row}
+      await openRun(id)
+    },{fault,id})
+    await page.waitForFunction(()=>window.release)
+    await page.evaluate(()=>release())
+    if(fault==="success")break
+    await show(denied)
+    assert.equal(await page.evaluate(()=>window.last.status),fault==="fault"?500:404)
+    assert.doesNotMatch(await page.evaluate(()=>window.last.body+document.body.innerText),/Verified|Review patch/)
+    await page.evaluate(()=>{window.restore();return openRun("invalid")})
+    await page.waitForFunction(()=>!document.querySelector("nav a:last-child[href*='run=']"))
+  }
+  await show("Chief · succeeded")
+  await show("Verified")
+  for(const [width,height] of [[890,620],[1160,760],[1440,900]]){
+    await page.setViewport({width,height})
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  }
+  await page.evaluate(()=>openRun(undefined))
+  await show("Regular Work")
+  await page.evaluate(async id=>{
+    window.release=null
+    window.row={...window.row,status:"pending_review",spentCents:null,output:null}
+    await openRun(id)
+  },id)
+  await page.waitForFunction(()=>window.release)
+  await page.evaluate(()=>release())
+  await show("Chief · Unknown")
+  await show("Recorded spend Unknown")
+  await page.evaluate(()=>openRun(undefined))
+  await show("Regular Work")
+  await page.evaluate(async id=>{window.release=null;await openRun(id)},id)
+  await page.waitForFunction(()=>window.release)
+  await page.evaluate(()=>openRun("invalid"))
+  await show(denied)
+  await page.evaluate(()=>release())
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
+  assert.doesNotMatch(await page.evaluate(()=>document.body.innerText),/Review patch/)
+  assert.deepEqual(errors,[])
+  console.log("Work exact-run desktop checks passed")
+} finally {await browser.close()}

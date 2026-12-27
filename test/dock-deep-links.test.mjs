@@ -5,6 +5,7 @@ import {
   decisionInboxKey,
   deepLinkNeedsAllFilter,
   dockBriefDeepLink,
+  dockRunDeepLink,
   dockDecisionDeepLink,
   dockWarRoomDeepLink,
   pinDeepLinkedItem,
@@ -59,4 +60,11 @@ test("clipTextWithLink never truncates the link and respects max", () => {
   assert.ok(out.endsWith(`\n${link}`))
   assert.equal(clipTextWithLink("Done.", link), `Done.\n${link}`)
   assert.equal(clipTextWithLink("Done.", null), "Done.")
+})
+
+test("run links require an exact ID and a clean HTTPS origin", () => {
+  assert.equal(dockRunDeepLink("https://x.app/", ID.toUpperCase()), `https://x.app/work?run=${ID}`)
+  for (const raw of ["", "bad", ID + " ", ID + "&run=" + ID]) assert.equal(dockRunDeepLink(null, raw), null)
+  for (const origin of ["http://x.app", "https://user@x.app", "https://x.app/?key=X", "https://x.app/path"])
+    assert.equal(dockRunDeepLink(origin, ID), null)
 })
