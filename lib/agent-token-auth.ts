@@ -1,3 +1,4 @@
+import type { TaskRun } from "@/lib/queue"
 import { createHash } from "crypto"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
@@ -63,6 +64,12 @@ export async function authenticateWorkspaceAgentToken(
     created_at?: string | null
   }
 
+  // Autonomous signup stores its own synthetic principal as owner too.
+  if (!row.created_by) return null
+  const { data: workspace, error } = await admin.from("workspaces")
+    .select("owner_id").eq("id", row.workspace_id).maybeSingle()
+  if (error || workspace?.owner_id !== row.created_by) return null
+
   void admin
     .from("workspace_agent_tokens")
     .update({ last_used_at: new Date().toISOString() })
@@ -115,4 +122,23 @@ export async function authenticateWorkspaceAgentToken(
     createdAt: row.created_at ?? null,
     agent,
   }
+}
+
+// A queued request can outlive its issuer, token or target agent.
+export async function authorizeAgentRun(admin: SupabaseClient, run: TaskRun): Promise<boolean> {
+  if (run.actorKind !== "agent_token" || !run.actorRef || run.actingAs || !run.ownerId || !run.agentKey) return false
+  const owner = await admin.from("workspaces").select("owner_id").eq("id", run.workspaceId).maybeSingle()
+  if (owner.error || owner.data?.owner_id !== run.ownerId) return false
+  const token = await admin.from("workspace_agent_tokens").select("scopes")
+    .eq("id", run.actorRef).eq("workspace_id", run.workspaceId)
+    .eq("created_by", run.ownerId).is("revoked_at", null).maybeSingle()
+  if (token.error || !normalizeScopes(token.data?.scopes).includes("file_run")) return false
+
+  // Tinker queues a roster key without an agent ID. Its dispatcher also validates the job.
+  if (!run.agentId && !Object.hasOwn(run.payload, "tinker")) return false
+  const agent = await admin.from("agents").select("id,config")
+    .eq("workspace_id", run.workspaceId).eq("runtime_agent", run.agentKey).maybeSingle()
+  if (agent.error || !agent.data || (run.agentId && agent.data.id !== run.agentId)) return false
+  const creator = agent.data.config?.createdBy
+  return creator == null || creator === run.ownerId
 }

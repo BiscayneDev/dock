@@ -4,13 +4,12 @@ import {
   adminClient,
   CHIEF_ROLE,
   CHIEF_RUNTIME_AGENT,
-  currentUser,
   DEFAULT_CHIEF_NAME,
   DEFAULT_CHIEF_PERSONA,
   ensureWorkspace,
   sessionClient,
 } from "@/lib/tenancy"
-import { AGENT_TOKEN_PREFIX, allowedToolNames, hasScope } from "@/lib/agent-token-rules"
+import { AGENT_TOKEN_PREFIX, allowedToolNames } from "@/lib/agent-token-rules"
 import {
   AGENT_SIGNUP_INPUT_SCHEMA,
   AUTONOMOUS_GLOBAL_LIMIT_PER_HOUR,
@@ -27,7 +26,6 @@ import {
   type DurableAutonomousRateLimitVerdict,
   type RateLimitEntry,
 } from "@/lib/agent-signup"
-import { authenticateWorkspaceAgentToken } from "@/lib/agent-token-auth"
 import {
   deriveMonogram,
   missingSpecialistsToSeed,
@@ -133,55 +131,35 @@ export async function POST(request: Request) {
   let workspaceId: string | null = null
   let creatorUserId: string | null = null
 
-  // 1. Check existing Bearer dock_... token first
-  const bearerHeader =
-    request.headers.get("authorization") ?? request.headers.get("x-dock-agent-token") ?? ""
-  if (bearerHeader.trim()) {
-    const existingToken = await authenticateWorkspaceAgentToken(request, admin)
-    if (!existingToken) {
+  // No parent relation exists for revocation. Never fall back from an
+  // agent credential to a browser session or autonomous signup.
+  if (request.headers.has("authorization") || request.headers.has("x-dock-agent-token")) {
+    return NextResponse.json(
+      { ok: false, code: "delegation_disabled", error: "Ask the owner to issue a separate token in Settings." },
+      { status: 403, headers: { "cache-control": "no-store" } },
+    )
+  }
+
+  const supabase = await sessionClient().catch(() => null)
+  const session = await supabase?.auth.getUser().catch(() => null)
+  if (!session || (session.error && session.error.name !== "AuthSessionMissingError")) {
+    return NextResponse.json({ ok: false, code: "session_unavailable" }, {
+      status: 503, headers: { "cache-control": "no-store" },
+    })
+  }
+  const sessionUser = session.data.user
+  if (supabase && sessionUser) {
+    const ws = await ensureWorkspace(supabase, sessionUser)
+    const { data, error } = await admin.from("workspaces").select("owner_id").eq("id", ws.id).maybeSingle()
+    if (ws.role !== "owner" || error || data?.owner_id !== sessionUser.id) {
       return NextResponse.json(
-        {
-          ok: false,
-          code: "unauthorized",
-          error: "Provided agent token is invalid or revoked.",
-        },
-        { status: 401, headers: { "cache-control": "no-store" } },
-      )
-    }
-    if (!hasScope(existingToken.scopes, "file_run")) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: "insufficient_scope",
-          error: "Existing agent token requires 'file_run' scope to spawn additional workspace agents.",
-        },
+        { ok: false, code: "owner_required", error: "Workspace owner required." },
         { status: 403, headers: { "cache-control": "no-store" } },
       )
     }
-    const { data: wsRow } = await admin
-      .from("workspaces")
-      .select("id, owner_id")
-      .eq("id", existingToken.workspaceId)
-      .maybeSingle()
-    if (!wsRow) {
-      return NextResponse.json(
-        { ok: false, code: "workspace_not_found", error: "Workspace not found." },
-        { status: 404, headers: { "cache-control": "no-store" } },
-      )
-    }
     signupMode = "workspace_attached"
-    workspaceId = wsRow.id as string
-    creatorUserId = existingToken.createdBy ?? (wsRow.owner_id as string)
-  } else {
-    // 2. Check signed-in human browser session cookie
-    const supabase = await sessionClient().catch(() => null)
-    const sessionUser = supabase ? await currentUser(supabase).catch(() => null) : null
-    if (supabase && sessionUser) {
-      const ws = await ensureWorkspace(supabase, sessionUser)
-      signupMode = "workspace_attached"
-      workspaceId = ws.id
-      creatorUserId = sessionUser.id
-    }
+    workspaceId = ws.id
+    creatorUserId = sessionUser.id
   }
 
   // 3. Zero-human Autonomous Agent Signup (Mode A)

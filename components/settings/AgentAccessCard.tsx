@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 
 // Settings: agent access over MCP. Mint a workspace-scoped token, copy the client
 // config, revoke it later. The plaintext token is shown once and never stored.
@@ -31,29 +31,31 @@ export default function AgentAccessCard() {
   const [tokens, setTokens] = useState<TokenRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [label, setLabel] = useState("hermes")
-  const [allowFileRun, setAllowFileRun] = useState(true)
+  const [allowFileRun, setAllowFileRun] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [minted, setMinted] = useState<MintResponse | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch("/api/agent-tokens", { cache: "no-store" })
-      const data = (await res.json().catch(() => ({}))) as { tokens?: TokenRecord[]; error?: string }
-      if (!res.ok) throw new Error(data.error ?? "Could not load tokens")
-      setTokens((data.tokens ?? []).filter((token) => !token.revoked_at))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load tokens")
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
   useEffect(() => {
-    load()
-  }, [load])
+    const controller = new AbortController()
+    async function load() {
+      try {
+        const res = await fetch("/api/agent-tokens", { cache: "no-store", signal: controller.signal })
+        const data = (await res.json().catch(() => ({}))) as { tokens?: TokenRecord[]; error?: string }
+        if (!res.ok) throw new Error(data.error ?? "Could not load tokens")
+        if (controller.signal.aborted) return
+        setTokens((data.tokens ?? []).filter((token) => !token.revoked_at))
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not load tokens")
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [])
 
   async function mint() {
     setBusy(true)
@@ -159,7 +161,7 @@ export default function AgentAccessCard() {
         </div>
 
         <p className="text-[12px]" style={{ color: "var(--dock-ink-3)" }}>
-          Read-only by default. Run-filing tokens can enqueue work, but every run is budgeted and audited like any other.
+          Tokens start read-only. Enabling “May file runs” also allows budgeted work, proposed briefs, email ingestion and knowledge sync through connected accounts.
         </p>
 
         {minted && (
