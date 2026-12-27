@@ -67,12 +67,14 @@ export function DecisionCard({
   onChanged,
   critique: critiqueProp,
   highlighted = false,
+  readOnly = false,
 }: {
   item: InboxCardItem
   onChanged: () => Promise<void> | void
   critique?: CrossModelCritique | null
   /** Deep-linked from Dinghy (/inbox?d=<id>): hairline highlight. */
   highlighted?: boolean
+  readOnly?: boolean
 }) {
   const [confirmOverride, setConfirmOverride] = useState(false)
   const [serverP0, setServerP0] = useState<string[] | null>(null)
@@ -92,6 +94,7 @@ export function DecisionCard({
     (typeof item.raw?.requested_by_run === "string" ? item.raw.requested_by_run : null)
 
   const inlineCritique = useMemo(() => {
+    if (readOnly) return null
     if (critiqueProp) return readStoredCrossModelCritique(critiqueProp)
     const fromRaw = readStoredCrossModelCritique(item.raw?.critique)
     if (fromRaw) return fromRaw
@@ -113,10 +116,10 @@ export function DecisionCard({
       }
     }
     return null
-  }, [critiqueProp, item.raw])
+  }, [readOnly, critiqueProp, item.raw])
 
   useEffect(() => {
-    if (inlineCritique || !runId) return
+    if (readOnly || inlineCritique || !runId) return
     let cancelled = false
     let poll: ReturnType<typeof setTimeout> | undefined
     const check = () => void fetch(`/api/runs/${encodeURIComponent(runId)}`, { cache: "no-store" })
@@ -150,7 +153,7 @@ export function DecisionCard({
       clearTimeout(poll)
       cancelled = true
     }
-  }, [inlineCritique, runId])
+  }, [readOnly, inlineCritique, runId])
 
   const effectiveCritique = inlineCritique ?? loadedCritique
   // Task 6 hard gate: the server is authoritative (409 unresolved_critic_p0); the card mirrors it
@@ -159,7 +162,7 @@ export function DecisionCard({
   const unresolvedP0 = serverP0 ?? gate.p0
   const needsCritiqueOverride = unresolvedP0.length > 0
   const status = item.status
-  const actionable = status === "pending"
+  const actionable = !readOnly && status === "pending"
   const verdicts = (item.raw?.verdicts ?? []) as Array<{
     id: string
     verdict: string
@@ -170,16 +173,16 @@ export function DecisionCard({
     note?: string | null
     createdAt: string
   }>
-  const options = Array.isArray(item.raw?.options) ? item.raw.options : []
+  const options = !readOnly && Array.isArray(item.raw?.options) ? item.raw.options : []
   const isDraft = actionable && item.artifactRef?.startsWith("github:pr:")
   const isGithubAction =
     typeof item.artifactRef === "string" &&
     (item.artifactRef.startsWith("github:issue:") || item.artifactRef.startsWith("github:pr:"))
-  const tracker=item.artifactRef?.startsWith("tinker:")?item.artifactRef.split(":"):null
-  const githubArtifactUrl = executedUrl ?? extractGithubUrlFromVerdicts(verdicts)
+  const tracker=!readOnly && item.artifactRef?.startsWith("tinker:")?item.artifactRef.split(":"):null
+  const githubArtifactUrl = readOnly ? null : executedUrl ?? extractGithubUrlFromVerdicts(verdicts)
 
   async function send(verdict: string, extra: Record<string, unknown> = {}) {
-    if (busy) return
+    if (readOnly || busy) return
     setBusy(verdict)
     setError(null)
     try {
@@ -250,6 +253,7 @@ export function DecisionCard({
       data-deep-linked={highlighted ? "true" : undefined}
       aria-current={highlighted ? "true" : undefined}
     >
+      {readOnly && <p className="text-sm text-[var(--dock-ink-2)]">Decision history · Read only</p>}
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span

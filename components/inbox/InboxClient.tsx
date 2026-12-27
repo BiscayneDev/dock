@@ -349,11 +349,90 @@ function ActivityRow({ item, items, children }: { item: InboxCardItem; items?: I
   )
 }
 
+function UnavailableDecision() {
+  return <p role="status">This decision is unavailable in the current inbox. Check the link or return to Inbox.</p>
+}
+
+// Keep in sync with isDecided in lib/decisions (which imports Node crypto).
+const settledStatuses = new Set([
+  "approved", "edited_accepted", "answered", "changes_requested", "reassigned", "escalated", "expired",
+])
+
+function validHistory(item: InboxCardItem | undefined, id: string, scope: string): item is InboxCardItem {
+  const optionalText = (v: unknown) => v == null || typeof v === "string"
+  return item?.type === "decision" && item.key === decisionInboxKey(id) && item.raw?.id === id &&
+    typeof item.raw.workspaceId === "string" && typeof item.raw.ownerId === "string" &&
+    item.raw.workspaceId + ":" + item.raw.ownerId === scope &&
+    settledStatuses.has(item.status) && item.status === item.raw.status &&
+    ["approval", "review", "question", "blocker"].includes(item.kind) &&
+    typeof item.title === "string" && typeof item.summary === "string" && typeof item.updatedAt === "string" &&
+    optionalText(item.artifactHash) && optionalText(item.artifactRef) && optionalText(item.raw.reason) &&
+    Array.isArray(item.raw.verdicts) && item.raw.verdicts.every(v =>
+      v?.decisionId === id && typeof v.id === "string" && typeof v.artifactHash === "string" &&
+      typeof v.verdict === "string" && typeof v.status === "string" && typeof v.createdAt === "string" &&
+      optionalText(v.actorId) && optionalText(v.reason) && optionalText(v.note))
+}
+
+// Only mounted for a successful aggregate miss. Keyed by scope and ID so no
+// previous card survives navigation, sign-out or a new list match.
+function DecisionHistory({ id, scope, snapshot }: { id: string; scope: string; snapshot: InboxResponse }) {
+  const [result, setResult] = useState<{ item: InboxCardItem; snapshot: InboxResponse } | "missing" | "error" | null>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const generation = useRef(0)
+  useEffect(() => {
+    const ticket = ++generation.current
+    const controller = new AbortController()
+    const current = () => !controller.signal.aborted && ticket === generation.current
+    void (async () => {
+      try {
+        const response = await fetch("/api/inbox?historicalDecision=" + id, {
+          cache: "no-store", signal: controller.signal, headers: { "X-Dock-Inbox-Scope": scope },
+        })
+        if (!current()) return
+        if ([401, 403, 404].includes(response.status)) return setResult("missing")
+        if (!response.ok) throw Error()
+        const { item, historyScope } = await response.json() as { item?: InboxCardItem; historyScope?: string }
+        if (!current()) return
+        if (scope !== historyScope || !validHistory(item, id, scope)) return setResult("missing")
+        setResult({ item, snapshot })
+      } catch {
+        if (current()) setResult("error")
+      }
+    })()
+    return () => controller.abort()
+  }, [id, scope, snapshot])
+
+  const focusedOnce = useRef(false)
+  const visible = typeof result === "object" && result !== null
+  useEffect(() => {
+    if (!visible || focusedOnce.current) return
+    focusedOnce.current = true
+    if (document.activeElement === document.body)
+      list.current?.querySelector<HTMLElement>("[data-decision-id]")?.focus()
+  }, [visible])
+
+  if (!result) return <p role="status">Loading decision history…</p>
+  if (result === "missing") return <UnavailableDecision />
+  if (result === "error") return <p role="alert">Could not load decision history. Refresh to try again.</p>
+  return (
+    <>
+      <ul ref={list} className="[overflow-wrap:anywhere]">
+        <DecisionCard item={result.item} highlighted readOnly onChanged={() => {}} />
+      </ul>
+      {result.snapshot !== snapshot && (
+        <p role="status" className="text-sm text-[var(--dock-ink-2)]">Showing the last confirmed decision. Refreshing history…</p>
+      )}
+    </>
+  )
+}
+
 function InboxInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const urlFilter = normalizeInboxFilter(searchParams.get("filter"))
-  const deepLinkId = readDeepLinkId(searchParams.get("d"))
+  const targets = searchParams.getAll("d")
+  const linked = targets.length > 0
+  const deepLinkId = targets.length === 1 && targets[0] === targets[0].trim() ? readDeepLinkId(targets[0]) : null
   const deepLinkKey = decisionInboxKey(deepLinkId)
 
   const [filter, setFilter] = useState<InboxFilter>(urlFilter)
@@ -414,6 +493,7 @@ function InboxInner() {
 
   // Deep link (?d=<decisionId>): widen a narrowed filter once when the target is not in view,
   // then scroll it into view once. Without ?d= nothing here runs.
+  const focused = deepLinkKey && data?.items.find(item => item.key.toLowerCase() === deepLinkKey)
   const widenedRef = useRef(false)
   const scrolledRef = useRef<string | null>(null)
   useEffect(() => {
@@ -424,17 +504,17 @@ function InboxInner() {
     }
   }, [data, deepLinkId, deepLinkKey, filter, selectFilter])
   useEffect(() => {
-    if (!deepLinkId || scrolledRef.current === deepLinkId) return
+    // History handles its own initial focus. A poll must not move focus out of its audit trail.
+    if (!focused || !deepLinkId || scrolledRef.current === deepLinkId) return
     const el = document.querySelector(`[data-decision-id="${deepLinkId}"]`)
     if (el) {
       scrolledRef.current = deepLinkId
       if (el instanceof HTMLElement) el.focus({ preventScroll: true })
       if (el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" })
     }
-  }, [data, deepLinkId])
+  }, [focused, deepLinkId])
 
-  const focused = deepLinkKey && data?.items.find(item => item.key.toLowerCase() === deepLinkKey)
-  const home = filter === "all" && !query && !deepLinkId
+  const home = filter === "all" && !query && !linked
   const { attention, active, recent } = overview(items)
   const complete =
     !error && data?.sources.decisions && data.sources.runs && data.sources.briefs && data.sources.messages
@@ -505,7 +585,7 @@ function InboxInner() {
         buttons[index + (event.key === "j" || event.key === "ArrowDown" ? 1 : -1)]?.focus()
       }}
     >
-      {deepLinkId ? (
+      {linked ? (
         <header className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="dock-entry-title">Decision</h1>
           <Link className="inline-flex min-h-11 items-center gap-2 text-sm underline" href="/inbox">
@@ -595,10 +675,11 @@ function InboxInner() {
           />
           Loading inbox…
         </div>
-      ) : deepLinkId ? (
-        focused ? rows([focused]) : (
-          <p role="status">This decision is unavailable in the current inbox. Check the link or return to Inbox.</p>
-        )
+      ) : linked ? (
+        error ? null : focused ? rows([focused]) : deepLinkId && data?.signedIn && data.historyScope ? (
+          <DecisionHistory key={data.historyScope + ":" + deepLinkId}
+            id={deepLinkId} scope={data.historyScope} snapshot={data} />
+        ) : <UnavailableDecision />
       ) : home ? (
         <>
           {complete && attention.length === 0 && (
