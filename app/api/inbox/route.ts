@@ -8,9 +8,12 @@ import { resolveWorkspaceGoogleAccessToken, searchGmailMessages } from "@/lib/go
 import { toInboxEmails, type InboxEmail } from "@/lib/inbox-email"
 import { listAlerts, type AlertRecord } from "@/lib/alerts"
 import { listEventsForRuns } from "@/lib/queue"
+import { readDeepLinkId } from "@/lib/dock-deep-links"
+import { DECISION_STATUSES, isDecided } from "@/lib/decisions"
 import { withPending } from "@/lib/inbox-pending"
 import { queryInbox, type InboxFilter, type InboxItem } from "@/lib/inbox-query"
 import {
+  decisionFromRow,
   expireDueDecisions,
   listDecisions,
   syncRunDecisions,
@@ -105,6 +108,40 @@ function verdictView(row: VerdictRow) {
   }
 }
 
+// A scope echo binds the second request to the aggregate that missed the ID.
+// It grants no access. Both reads use the current authenticated session.
+async function historicalDecision(request: Request, params: URLSearchParams) {
+  const headers = { "Cache-Control": "private, no-store" }
+  const unavailable = () => NextResponse.json({ item: null }, { status: 404, headers })
+  const values = params.getAll("historicalDecision")
+  const id = readDeepLinkId(values[0])
+  if (!id || values.length !== 1 || values[0].toLowerCase() !== id) return unavailable()
+  try {
+    const ctx = await assistantContext()
+    if (ctx?.role !== "owner") return unavailable()
+    const historyScope = ctx.workspaceId + ":" + ctx.userId
+    if (request.headers.get("X-Dock-Inbox-Scope") !== historyScope) return unavailable()
+
+    // One snapshot. The FK joins decision_id, but the verdict's workspace FK
+    // is independent. Keep the outer row even when no verdict matches.
+    const { data, error } = await ctx.supabase.from("decisions")
+      .select("*, decision_verdicts(*)")
+      .eq("id", id).eq("workspace_id", ctx.workspaceId).eq("owner_id", ctx.userId)
+      .in("status", DECISION_STATUSES.filter(isDecided))
+      .eq("decision_verdicts.workspace_id", ctx.workspaceId)
+      .order("created_at", { referencedTable: "decision_verdicts", ascending: true })
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return unavailable()
+    const decision = decisionFromRow(data)
+    const verdicts = data.decision_verdicts.map(verdictView)
+    const { items } = queryInbox({ decisions: [{ ...decision, verdicts }] })
+    return NextResponse.json({ item: items[0], historyScope }, { headers })
+  } catch {
+    return NextResponse.json({ item: null }, { status: 503, headers })
+  }
+}
+
 function emptyCounts() {
   return { all: 0, "needs-you": 0, running: 0, done: 0 }
 }
@@ -116,6 +153,7 @@ function emptyCounts() {
  */
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams
+  if (params.has("historicalDecision")) return historicalDecision(request, params)
   const filterParam = params.get("filter") ?? "all"
   const filter: InboxFilter =
     filterParam === "needs-you" || filterParam === "running" || filterParam === "done" ? filterParam : "all"
@@ -143,6 +181,7 @@ export async function GET(request: Request) {
     email: emails.length > 0,
   }
 
+  let historyScope: string | undefined
   let decisions: Awaited<ReturnType<typeof listDecisions>> = []
   let alerts: AlertRecord[] = []
   let runs: Record<string, unknown>[] = []
@@ -184,6 +223,7 @@ export async function GET(request: Request) {
     )
     // Additional history is read-only: do not replay approvals or create decisions
     // for historical runs outside the normal sync window.
+    let readDecisions = false
     const [runWindow, decisionWindow] = await Promise.all([
       withPending((runRows ?? []) as Array<Record<string, unknown> & { id: string }>, 100, async () => {
         const { data, error } = await ctx.supabase.from("task_runs").select("*")
@@ -192,14 +232,21 @@ export async function GET(request: Request) {
         if (error) throw error
         return data ?? []
       }),
-      listDecisions(ctx.supabase, ctx.workspaceId).then(recent =>
-        withPending(recent, 200, () => listDecisions(ctx.supabase, ctx.workspaceId, { status: "pending" })),
-      ),
+      listDecisions(ctx.supabase, ctx.workspaceId).then(recent => {
+        readDecisions = recent.length < 200
+        return withPending(recent, 200, async () => {
+          const pending = await listDecisions(ctx.supabase, ctx.workspaceId, { status: "pending" })
+          readDecisions = true
+          return pending
+        })
+      }),
     ])
     runs = runWindow.rows
     sources.runs = runWindow.complete
     decisions = decisionWindow.rows
     sources.decisions = decisionWindow.complete
+    // A full pending window is incomplete but still a successful read.
+    if (readDecisions && ctx.role === "owner") historyScope = ctx.workspaceId + ":" + ctx.userId
   } catch {
     // A failed source must not blank the whole inbox; the other sources still render.
   }
@@ -271,6 +318,7 @@ export async function GET(request: Request) {
     counts: result.counts,
     filter: result.filter,
     signedIn: true,
+    historyScope,
     sources,
   })
 }

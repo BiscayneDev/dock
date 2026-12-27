@@ -30,5 +30,6 @@ export interface InboxResponse {
   counts: InboxCounts
   filter: string
   signedIn: boolean
+  historyScope?: string
   sources: Record<string, boolean>
 }
