@@ -31,4 +31,4 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
-      - run: node --test test/github-pinpoint.test.mjs test/github-proposals.test.mjs test/github-connector-bridge.test.mjs test/github-repo-tools.test.mjs test/artifact-routes.test.mjs test/pinpoint*.mjs test/mcp-verification.test.mjs test/beacon-verification.test.mjs
+      - run: node --test test/github-pinpoint.test.mjs test/github-proposals.test.mjs test/github-connector-bridge.test.mjs test/github-repo-tools.test.mjs test/artifact-routes.test.mjs test/pinpoint*.mjs test/mcp-verification.test.mjs test/mcp-ownership.test.mjs test/beacon-verification.test.mjs

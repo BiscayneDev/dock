@@ -26,6 +26,7 @@ import {
 } from "@/lib/route-preview"
 import { previewTargetFromRun } from "@/lib/preview-guard"
 import { inferenceOrigin, routeKeyForWorkspace } from "@/lib/shipyard-connect-server"
+import { authorizeAgentRun } from "@/lib/agent-token-auth"
 import { resolveCreatorPermissions } from "@/lib/creator-permissions-server"
 import { loadSpecialistPromptInjection } from "@/lib/specialist-craft-server"
 import { buildChiefPrompt, loadProfile, loadRules, loadVentureProfile } from "@/lib/onboarding-server"
@@ -395,6 +396,10 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     }
   }
   if (!(await markRunning(admin, run.id, workerId, specialist ? run.attempts : undefined))) return "lease_lost"
+  if (run.actorKind === "agent_token" && !await authorizeAgentRun(admin, run)) {
+    await complete(admin, run.id, workerId, { status: "failed", error: "Agent token authorization unavailable" })
+    return "failed"
+  }
   emitStream({ kind: "running", runId: run.id, agentKey: run.agentKey })
   await addEvent(admin, run.id, EVENT.started, { worker: workerId, attempt: run.attempts })
 
@@ -500,7 +505,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     workspaceId: run.workspaceId,
     workspaceOwnerId: run.ownerId,
     runActingAs: run.actingAs,
-    agentKey: run.agentKey,
+    // Token runs just verified the principal. Do not resolve a different
+    // creator from mutable agent config a second time.
+    agentKey: run.actorKind === "agent_token" ? null : run.agentKey,
   })
 
   // 5. Model call through the inference layer, metered from the gateway's cost telemetry.

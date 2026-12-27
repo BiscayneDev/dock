@@ -27,7 +27,10 @@ function harness(scopes=['read','file_run']){
   let row
   const db={from(table){
     const filters={}
-    return {select(){return this},eq(k,v){filters[k]=v;return this},maybeSingle(){
+    return {select(){return this},is(k,v){return this.eq(k,v)},eq(k,v){filters[k]=v;return this},maybeSingle(){
+      if(table==='workspaces')return {data:filters.id==='A'?{owner_id:'owner'}:null}
+      if(table==='workspace_agent_tokens')return {data:filters.id==='credential'&&filters.workspace_id==='A'&&filters.created_by==='owner'&&filters.revoked_at===null?{scopes}:null}
+      if(table==='agents')return {data:filters.workspace_id==='A'&&filters.runtime_agent==='builder'?{id:'builder',config:{}}:null}
       if(table==='task_run_events')return {data:null}
       assert.equal(table,'task_runs')
       return {data:row&&Object.entries(filters).every(([k,v])=>row[k]===v)?row:null}
@@ -123,7 +126,7 @@ test('real worker dispatcher keeps Tinker separate from ordinary and managed run
  await h.send(build)
  const calls=[]
  const gates=await import('../lib/task-runs.ts')
- const policy={}
+ const policy=load('lib/agent-token-auth',rules)
  const {processRun}=load('lib/worker',{...gates,...policy,...contract,
    guide:(await import("../lib/beacon.ts")).guide,reportFor:async()=>{throw Error("History offline")},
    markRunning:async()=>true,addEvent:async()=>{},listEvents:async()=>[],
@@ -137,7 +140,10 @@ test('real worker dispatcher keeps Tinker separate from ordinary and managed run
  await processRun(h.db,job,opts)
  await processRun(h.db,{...job,payload:{...job.payload,proposedAction:{}}},opts)
  await processRun(h.db,{...job,budgetCents:1},opts)
- assert.deepEqual(calls,['build','succeeded','failed','failed'])
+ await processRun(h.db,{...job,actorRef:'revoked'},opts)
+ await processRun(h.db,{...job,ownerId:'former'},opts)
+ await processRun(h.db,{...job,agentKey:'missing'},opts)
+ assert.deepEqual(calls,['build','succeeded','failed','failed','failed','failed','failed'])
 })
 
 test('invalid generated scripts are rejected before completion without executing user code',()=>{
