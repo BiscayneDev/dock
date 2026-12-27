@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { assistantContext, isUuid } from "@/lib/assistant-store"
+import { workRunScope } from "@/lib/work-run-scope"
 import { getRun, listEvents } from "@/lib/queue"
 import { agentTokenAuthorized } from "@/lib/agent-auth"
 import { adminClient, agentTokenWorkspace } from "@/lib/tenancy"
@@ -21,6 +22,10 @@ export async function GET(request: Request, context: Context) {
   if (!isUuid(id)) return NextResponse.json({ error: "Run not found" }, { status: 404 })
 
   const session = await assistantContext()
+  // Work is an owner-only, session-bound view. No bearer fallback, events or raw payload.
+  const work = new URL(request.url).searchParams.get("view") === "work"
+  const scope = work ? await workRunScope(session, id) : null
+  if (work && (!scope || request.headers.get("X-Dock-Run-Scope") !== scope)) return NextResponse.json({ error: "Run not found" }, { status: 404 })
   let client
   let tokenWorkspaceId: string | null = null
   if (session) {
@@ -42,6 +47,17 @@ export async function GET(request: Request, context: Context) {
   try {
     const run = await getRun(client, id)
     if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 })
+    if (work) {
+      if (!session || run.id !== id || run.workspaceId !== session.workspaceId || run.ownerId !== session.userId ||
+          await workRunScope(session, id) !== scope) {
+        return NextResponse.json({ error: "Run not found" }, { status: 404 })
+      }
+      return NextResponse.json({ scope, run: {
+        id: run.id, agentKey: run.agentKey, status: run.status, output: run.output,
+        budgetCents: run.budgetCents, spentCents: run.spentCents,
+        prompt: typeof run.payload.prompt === "string" ? run.payload.prompt : "",
+      } }, { headers: { "Cache-Control": "private, no-store" } })
+    }
     if (tokenWorkspaceId && run.workspaceId !== tokenWorkspaceId) {
       return NextResponse.json({ error: "Run not found" }, { status: 404 })
     }

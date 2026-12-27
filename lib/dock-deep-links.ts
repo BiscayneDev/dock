@@ -34,6 +34,19 @@ export function dockBriefDeepLink(origin: string | null | undefined, briefId: st
   return `${cleanOrigin(origin)}/work${id ? `?brief=${id}` : ""}`
 }
 
+/** Only trusted deployment origins and exact run IDs. Never fall back to an unrelated view. */
+export function dockRunDeepLink(origin: string | null | undefined, runId: string): string | null {
+  const id = readDeepLinkId(runId)
+  if (!id || runId !== runId.trim()) return null
+  try {
+    const base = cleanOrigin(origin)
+    const url = new URL(base)
+    return url.protocol === "https:" && url.origin === base ? `${base}/work?run=${id}` : null
+  } catch {
+    return null
+  }
+}
+
 /** `/projects/<name>` war room; null when no usable name. */
 export function dockWarRoomDeepLink(origin: string | null | undefined, projectName: string | null | undefined): string | null {
   const name = typeof projectName === "string" ? projectName.trim() : ""
