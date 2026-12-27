@@ -16,6 +16,11 @@ async function ownedWorkspace() {
   const user = await currentUser(supabase)
   if (!user) return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) } as const
   const workspace = await ensureWorkspace(supabase, user)
+  // A membership can still say owner after workspace ownership changes.
+  const forbidden = () => ({ error: NextResponse.json({ error: "Workspace owner required" }, { status: 403 }) })
+  if (workspace.role !== "owner") return forbidden()
+  const { data, error } = await adminClient().from("workspaces").select("owner_id").eq("id", workspace.id).maybeSingle()
+  if (error || data?.owner_id !== user.id) return forbidden()
   return { user, workspaceId: workspace.id } as const
 }
 

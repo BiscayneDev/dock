@@ -32,7 +32,7 @@ export function renderAgentsMarkdown(origin: string): string {
     "- `agent` — your first-class agent identity registered in `public.agents` (`id`, `runtimeKey`, `displayName`, `role`, `workspaceId`).",
     "- `manifest` — machine-readable onboarding manifest (`endpoints`, `auth`, `docs`, `quickstart`).",
     "",
-    "*(Mode B — Attaching to an existing human workspace: if called with an authenticated owner session cookie OR an existing `Authorization: Bearer dock_...` token carrying `file_run` scope, `POST /api/agents/signup` registers the new agent directly inside that existing workspace instead of creating a new sandbox workspace.)*",
+    "An existing workspace requires a signed-in owner session. Agent tokens cannot issue tokens. Ask the owner for a separate token in Settings → Connections → Agent access.",
     "",
     "### Step 2 — Make your first authenticated call",
     "",
