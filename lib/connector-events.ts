@@ -70,11 +70,13 @@ function webhookEnv() {
 }
 
 /** Live connection for a run's metadata, or null when revoked or missing. */
-async function liveConnection(admin: SupabaseClient, connectionId: string) {
+async function liveConnection(admin: SupabaseClient, connectionId: string, run: { workspace_id: string; owner_id: string }) {
   const { data, error } = await admin
     .from("dock_connections")
     .select("id, workspace_id, link_ref, revoked_at")
     .eq("id", connectionId)
+    .eq("workspace_id", run.workspace_id)
+    .eq("owner_id", run.owner_id)
     .maybeSingle()
   if (error) throw new Error(`connection: ${error.message}`)
   const row = data as { id: string; workspace_id: string; link_ref: string; revoked_at: string | null } | null
@@ -113,7 +115,7 @@ export async function connectorApprovalParked(admin: SupabaseClient, runId: stri
     if (!run) return
     const meta = connectorMeta((run as { payload: Record<string, unknown> }).payload ?? {})
     if (!meta) return
-    const conn = await liveConnection(admin, meta.connection_id)
+    const conn = await liveConnection(admin, meta.connection_id, run)
     if (!conn) return
 
     const { data: ev } = await admin
@@ -185,14 +187,14 @@ export async function connectorRunFinished(
   try {
     const { data: run } = await admin
       .from("task_runs")
-      .select("id, workspace_id, agent_key, payload, project_id")
+      .select("id, workspace_id, owner_id, agent_key, payload, project_id")
       .eq("id", runId)
       .maybeSingle()
     if (!run) return
-    const r = run as { workspace_id: string; agent_key: string; payload: Record<string, unknown>; project_id?: string | null }
+    const r = run as { owner_id: string; workspace_id: string; agent_key: string; payload: Record<string, unknown>; project_id?: string | null }
     const meta = connectorMeta(r.payload ?? {})
     if (!meta) return
-    const conn = await liveConnection(admin, meta.connection_id)
+    const conn = await liveConnection(admin, meta.connection_id, r)
     if (!conn) return
 
     const text =

@@ -219,8 +219,28 @@ export async function submitConnectorRun(
   const agentKey = typeof body.agent === "string" && body.agent.trim() ? body.agent.trim() : defaultChief
   if (!AGENT_KEY.test(agentKey)) return fail(400, "Invalid agent")
 
-  const existing = await findConnectorRun(admin, auth.connectionId, clientMessageId)
-  if (existing) return { status: 200, body: { run_id: existing.id, agent_name: await agentName(admin, auth, agentKey, defaultChief) } }
+  // The unique index identifies a retry candidate, not the request it accepted.
+  // Pairing issues a new connection UUID. Check the original direct run on both
+  // the ordinary replay and the losing side of a concurrent insert.
+  async function replay(): Promise<ApiResult | null> {
+    const { data: run, error } = await admin
+      .from("task_runs")
+      .select("id, workspace_id, owner_id, acting_as, actor_kind, actor_ref, project_id, agent_id, agent_key, target, payload")
+      .contains("payload", { connector: { connection_id: auth.connectionId, client_message_id: clientMessageId } })
+      .maybeSingle()
+    if (error) throw new Error(`dedupe: ${error.message}`)
+    if (!run) return null
+    if (
+      run.workspace_id !== auth.workspaceId || run.owner_id !== auth.ownerId ||
+      run.acting_as !== auth.ownerId || run.actor_kind !== "connector" || run.actor_ref !== null ||
+      run.project_id !== null || run.agent_id !== null || run.target !== "cloud" ||
+      run.agent_key !== agentKey || run.payload?.prompt !== message || run.payload.briefId != null
+    ) return fail(409, "Client message ID already used for a different request")
+    return { status: 200, body: { run_id: run.id, agent_name: await agentName(admin, auth, run.agent_key, defaultChief) } }
+  }
+
+  const existing = await replay()
+  if (existing) return existing
 
   const model = await resolveConnectorModelRef(admin, auth.workspaceId, agentKey)
   if (!model) return fail(400, "No model configured for this agent")
@@ -242,22 +262,11 @@ export async function submitConnectorRun(
     return { status: 201, body: { run_id: run.id, agent_name: await agentName(admin, auth, agentKey, defaultChief) } }
   } catch (err) {
     if (err instanceof Error && err.message.includes(DEDUPE_CONSTRAINT)) {
-      const won = await findConnectorRun(admin, auth.connectionId, clientMessageId)
-      if (won) return { status: 200, body: { run_id: won.id, agent_name: await agentName(admin, auth, agentKey, defaultChief) } }
+      const won = await replay()
+      if (won) return won
     }
     throw err
   }
-}
-
-async function findConnectorRun(admin: SupabaseClient, connectionId: string, clientMessageId: string) {
-  const { data, error } = await admin
-    .from("task_runs")
-    .select("id")
-    .contains("payload", { connector: { connection_id: connectionId, client_message_id: clientMessageId } })
-    .limit(1)
-    .maybeSingle()
-  if (error) throw new Error(`dedupe: ${error.message}`)
-  return (data as { id: string } | null) ?? null
 }
 
 async function agentName(
