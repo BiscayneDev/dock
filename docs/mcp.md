@@ -2,7 +2,17 @@
 
 Dock exposes a workspace-scoped MCP endpoint at `POST /api/mcp`. Any MCP client — Hermes, Claude Code, Codex, Cursor — can read the decision queue and file budgeted runs without a browser.
 
-## 1. Zero-human signup or owner-minted token
+## 1. Connect to your existing workspace
+
+As the workspace owner, open **Settings → Connections → Agent access**. Leave **May file runs** unchecked for the first connection. Create a token per client, store it in the client's secret manager, and use the displayed MCP URL. Never paste the token into prompts or tracked config. A new autonomous signup creates a separate workspace.
+
+Start with `dock_today`, then `dock_get_brief` and `dock_get_run` using the returned IDs. Open the exact brief in Dock at `/work?brief=<briefId>` or review a decision at `/inbox?d=<decisionId>`. A read token sees workspace-wide data. Use it only in trusted clients.
+
+Enable **May file runs** only when authorized. It also permits ingestion and sync. `dock_stage_brief` proposes work for human review. `dock_file_run` queues new work immediately. It is unsafe to replay on an uncertain response or to file already-completed external work. Preserve the run ID and poll `dock_get_run`. An optional brief ID must identify a running brief in this workspace with a matching owner and project context. Unattached runs do not inherit the open Chief conversation.
+
+Tokens issued by a former owner or with missing creator attribution require owner review and reissue before MCP use.
+
+### API setup
 
 **Autonomous agent self-signup (no browser or session cookie required):**
 
@@ -31,7 +41,7 @@ Scopes:
 |---|---|
 | `read` (default) | All read tools |
 | `file_run` | `dock_file_run` — enqueue a budgeted run |
-| `approve` | Reserved; not exposed yet |
+| `approve` | Independent Builder verification only, no decision authority |
 
 ## 2. Point a client at it
 
@@ -67,7 +77,7 @@ claude mcp add --transport http dock https://dock-harness.vercel.app/api/mcp \
 | `dock_file_run` | file_run | Enqueues a run (`agentKey`, `prompt`, `mode`, `budgetCents`, `briefId?`) |
 | `dock_ingest_email` | file_run | Pulls recent Gmail into Knowledge as OKF docs (`query?`, `max?`) |
 | `dock_sync_knowledge` | file_run | Reconciles strategy + code knowledge (`target?`, `sinceDays?`) |
-| `dock_stage_brief` | file_run | Stages a `$0.00` proposed 4-specialist swarm brief (`goal`, `context?`, `budgetCents?`) |
+| `dock_stage_brief` | file_run | Stages a `$0.00` proposed swarm brief (`goal`, `context?`, `budgetCents?`) |
 
 Every call is bound to the token's workspace; the client cannot name another workspace. `dock_file_run` goes through the same queue, budget, ledger and approval path as the UI.
 

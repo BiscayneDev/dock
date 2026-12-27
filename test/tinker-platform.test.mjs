@@ -28,6 +28,7 @@ function harness(scopes=['read','file_run']){
   const db={from(table){
     const filters={}
     return {select(){return this},eq(k,v){filters[k]=v;return this},maybeSingle(){
+      if(table==='workspaces')return {data:filters.id==='A'?{owner_id:'owner'}:null}
       if(table==='task_run_events')return {data:null}
       assert.equal(table,'task_runs')
       return {data:row&&Object.entries(filters).every(([k,v])=>row[k]===v)?row:null}

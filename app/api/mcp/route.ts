@@ -341,8 +341,8 @@ async function callTool(
       const modeInput = readString(args, "mode") || "plan"
       const mode = modeInput === "build" || modeInput === "explore" ? modeInput : "plan"
       const budgetCents = clampLimit(args.budgetCents, 100, 5000)
-      const briefId = readString(args, "briefId") || null
-      if (briefId && !isUuid(briefId)) throw new Error("briefId must be a uuid")
+      const briefId = readString(args, "briefId").toLowerCase() || null
+      if (args.briefId !== undefined && (!briefId || !isUuid(briefId))) throw new Error("briefId must be a uuid")
 
       const targetKey = requestedKey || fallbackKey
       let agentQuery = admin
@@ -376,6 +376,29 @@ async function callTool(
         tokenCreatedBy: token.createdBy,
         workspaceOwnerId: wsOwner,
       })
+      // Completion writes results back through the brief. Never accept a caller's
+      // project or attach to a proposed, historical or foreign brief.
+      let projectId: string | null = null
+      if (briefId) {
+        const unavailable = "Running brief not found in this workspace"
+        if (creatorId !== wsOwner || token.createdBy !== wsOwner) throw new Error(unavailable)
+        const { data: brief, error } = await admin.from("project_briefs")
+          .select("project_id, conversation_id")
+          .eq("id", briefId).eq("workspace_id", workspaceId).eq("owner_id", creatorId)
+          .eq("state", "running").maybeSingle()
+        if (error || !brief) throw new Error(unavailable)
+        projectId = brief.project_id
+        if (projectId) {
+          const project = await admin.from("projects").select("id")
+            .eq("id", projectId).eq("workspace_id", workspaceId).maybeSingle()
+          if (project.error || !project.data) throw new Error(unavailable)
+        }
+        if (brief.conversation_id) {
+          const thread = await admin.from("conversations").select("project_id")
+            .eq("id", brief.conversation_id).eq("workspace_id", workspaceId).eq("owner_id", creatorId).maybeSingle()
+          if (thread.error || !thread.data || thread.data.project_id !== projectId) throw new Error(unavailable)
+        }
+      }
       const resolvedAgentKey = String(agent.runtime_agent)
 
       const shipyardReady = Boolean(
@@ -390,7 +413,7 @@ async function callTool(
       const run = await enqueueRun(admin, {
         workspaceId,
         ownerId: creatorId,
-        projectId: null,
+        projectId,
         agentId: (agent.id as string | null) ?? null,
         agentKey: resolvedAgentKey,
         target: "cloud",
@@ -491,7 +514,9 @@ async function callTool(
 
 export async function POST(request: Request) {
   const token = await authenticateWorkspaceAgentToken(request)
-  if (!token) {
+  // Owner-issued tokens and autonomous agents both have a canonical workspace
+  // owner. A missing or former creator must not inherit a successor's access.
+  if (!token?.createdBy || token.createdBy !== await workspaceOwner(adminClient(), token.workspaceId)) {
     return new NextResponse(JSON.stringify({ error: "unauthorized" }), {
       status: 401,
       headers: {
