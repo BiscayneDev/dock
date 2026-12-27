@@ -88,6 +88,7 @@ test("validateGithubPrProposal enforces non-default branches, safe relative path
 test("executeApprovedGithubProposal executes Git Data tree/commit/branch/draft-PR sequence with 422 branch collision fallback", async () => {
   const checked = validateGithubPrProposal({
     repo: "BiscayneDev/dock",
+    baseBranch: "main", baseRepoId: 71, baseSha: "a".repeat(40),
     branchName: "dock/x402-guide",
     title: "docs: add x402 guide",
     body: "Adds x402 developer quickstart.",
@@ -110,12 +111,12 @@ test("executeApprovedGithubProposal executes Git Data tree/commit/branch/draft-P
       })
 
     if (method === "GET" && u === "/repos/BiscayneDev/dock") {
-      return jsonResp(200, { default_branch: "main" })
+      return jsonResp(200, { id: 71, full_name: "BiscayneDev/dock", default_branch: "main" })
     }
     if (method === "GET" && u === "/repos/BiscayneDev/dock/git/ref/heads/main") {
-      return jsonResp(200, { object: { sha: "base-commit-sha" } })
+      return jsonResp(200, { object: { sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } })
     }
-    if (method === "GET" && u === "/repos/BiscayneDev/dock/git/commits/base-commit-sha") {
+    if (method === "GET" && u === "/repos/BiscayneDev/dock/git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
       return jsonResp(200, { tree: { sha: "base-tree-sha" } })
     }
     if (method === "POST" && u === "/repos/BiscayneDev/dock/git/trees") {
@@ -151,3 +152,28 @@ test("executeApprovedGithubProposal executes Git Data tree/commit/branch/draft-P
   assert.equal(calls.length, 8)
 })
 
+
+test("approved PR must still target the reviewed repository and commit before any write", async () => {
+  const pin = { baseBranch: "main", baseSha: "a".repeat(40), baseRepoId: 71 }
+  const pr = { kind: "pr", repo: "team/app", branchName: "dock/fix", title: "Fix docs",
+    body: "Fix a stale note.", files: [{ path: "notes.md", content: "updated" }] }
+  const reviewed = { ...pr, ...pin }
+  const writes = []
+  for (const [proposal, repoId, sha] of [
+    [reviewed, 71, "b".repeat(40)], [reviewed, 72, pin.baseSha], [pr, 71, pin.baseSha],
+  ]) {
+    await assert.rejects(executeApprovedGithubProposal(proposal, {
+      token: "fixture", fetchImpl: async (url, init) => {
+        if (init.method === "POST") writes.push(url)
+        if (url.endsWith("/team/app")) return Response.json({ id: repoId, full_name: pr.repo, default_branch: "main" })
+        if (url.endsWith("/heads/main")) return Response.json({ object: { sha } })
+        return Response.json({ tree: { sha: "tree" } })
+      },
+    }), /restage/i)
+    assert.deepEqual(writes, [])
+  }
+  const hash = computeGithubProposalHash(reviewed)
+  for (const change of [{ baseRepoId: 72 }, { baseSha: "b".repeat(40) }, { baseBranch: "other" }])
+    assert.notEqual(computeGithubProposalHash({ ...reviewed, ...change }), hash)
+  assert.equal(computeGithubProposalHash(validateGithubPrProposal(reviewed).value), hash)
+})

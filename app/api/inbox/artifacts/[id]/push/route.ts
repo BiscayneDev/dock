@@ -2,7 +2,7 @@ import { assistantContext } from "@/lib/assistant-store"
 import { load } from "@/lib/artifact-store"
 import { verifyGithubTokenAgainstApi } from "@/lib/github-connect"
 import { resolveWorkspaceGithubRuntimeConfig } from "@/lib/github-connect-server"
-import { validateGithubPrProposal, validateRepoSlug } from "@/lib/github-proposals"
+import { resolveGithubPrBase, validateGithubPrProposal, validateRepoSlug } from "@/lib/github-proposals"
 import { stageGithubProposalDecision } from "@/lib/github-proposals-server"
 import {
   DEFAULT_LANDING_TARGET_PATH,
@@ -137,13 +137,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     `- Target file: \`${targetPath}\``,
   ].join("\n")
 
+  const base = await resolveGithubPrBase(repo, null, ghCfg.token).catch(() => null)
+  if (!base) return Response.json({ error: "Could not verify the GitHub base. No proposal staged." }, { status: 502 })
   const prCheck = validateGithubPrProposal({
     kind: "pr",
     repo,
     title: prTitle,
     body: prBody,
     branchName,
-    baseBranch: null,
+    ...base,
     files,
   })
   if (!prCheck.ok) {
