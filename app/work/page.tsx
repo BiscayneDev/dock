@@ -3,6 +3,8 @@ import { redirect } from "next/navigation"
 import { currentUser, sessionClient } from "@/lib/tenancy"
 import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { RunReceipt } from "@/components/work/RunReceipt"
+import { assistantContext } from "@/lib/assistant-store"
+import { workRunScope } from "@/lib/work-run-scope"
 import WorkClient from "./WorkClient"
 
 /**
@@ -19,7 +21,9 @@ export default async function WorkPage({ searchParams }: {
   const { run } = await searchParams
   if (run !== undefined) {
     const id = typeof run === "string" && run === run.trim() ? readDeepLinkId(run) : null
-    return <RunReceipt key={id} id={id} />
+    const ctx = id ? await assistantContext() : null
+    const scope = id && ctx?.userId === user.id ? await workRunScope(ctx, id) : null
+    return <RunReceipt key={scope} id={scope ? id : null} scope={scope} />
   }
   return <WorkClient replay={process.env.DOCK_BUILDER_REPLAY === "1" ? <BuilderReplay /> : null} />
 }

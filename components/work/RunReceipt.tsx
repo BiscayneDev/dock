@@ -13,21 +13,23 @@ function money(value: number) {
 type Detail = Pick<TaskRun, "id" | "agentKey" | "status" | "output" | "budgetCents" | "spentCents"> & { prompt: string }
 
 /** Read only. The URL selects a run, never an approval or a recent substitute. */
-export function RunReceipt({ id }: { id: string | null }) {
+export function RunReceipt({ id, scope }: { id: string | null; scope: string | null }) {
   const [run, setRun] = useState<Detail | null | undefined>(undefined)
   useEffect(() => {
-    if (!id) return
+    if (!id || !scope) return
     const controller = new AbortController()
     void fetch(`/api/runs/${encodeURIComponent(id)}?view=work`, {
+      headers: { "X-Dock-Run-Scope": scope },
       signal: controller.signal, cache: "no-store", redirect: "error",
     }).then(async response => {
-      const row = response.status === 200 ? (await response.json())?.run : null
+      const body = response.status === 200 ? await response.json() : null
+      const row = body?.scope === scope ? body.run : null
       if (controller.signal.aborted) return
       setRun(row?.id === id && typeof row.status === "string" && typeof row.agentKey === "string" &&
         typeof row.prompt === "string" && (row.output === null || typeof row.output === "string") ? row : null)
     }).catch(() => { if (!controller.signal.aborted) setRun(null) })
     return () => controller.abort()
-  }, [id])
+  }, [id, scope])
 
   return (
     <article className="mx-auto max-w-3xl space-y-6 px-8 py-10 text-[var(--dock-ink)] [overflow-wrap:anywhere]">
