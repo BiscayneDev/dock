@@ -1,6 +1,6 @@
 import { readResearch } from "./chief-sources.ts"
 import { turnKey, turnProposal } from "./chief-turn.ts"
-import { listConversations, getConversation, type ConversationRecord, type ConversationSummary } from "@/lib/conversations"
+import { listConversations, getConversation, summarize, type ConversationRecord, type ConversationSummary } from "@/lib/conversations"
 import {
   listAssistantConversations,
   getAssistantConversation,
@@ -152,6 +152,8 @@ async function withRecoveredBriefs(
   })
 }
 
+export class ConversationCountUnavailable extends Error {}
+
 export async function detailForUser(
   ctx: AssistantContext | null,
   id: string,
@@ -161,15 +163,18 @@ export async function detailForUser(
   if (ctx) {
     const row = await getAssistantConversation(ctx, id)
     if (row) {
-      const [messages, summaries] = await Promise.all([
-        listAssistantMessages(ctx, id),
-        listForUser(ctx),
+      // A thread can outlive the sidebar window. Count stored messages at
+      // query time, independently of the display window and recovered turns.
+      const [messages, { count, error }] = await Promise.all([
+        listAssistantMessages(ctx, row.id),
+        ctx.supabase.from("messages").select("id", { count: "exact", head: true }).eq("conversation_id", row.id),
       ])
+      if (error || count === null || !Number.isSafeInteger(count) || count < 0) {
+        throw new ConversationCountUnavailable("Could not count messages. Reload the conversation.")
+      }
       const turns = new Map(messages.map(m => [m.id, m]))
-      const summary = summaries.find((s) => s.id === id)
-      const base = summary ?? fromSupabase(row, undefined, messages.length)
       return {
-        ...base,
+        ...fromSupabase(row, file ? summarize(file) : undefined, count),
         draftScope: draftScope(ctx,row),
         messages: (await withRecoveredBriefs(ctx, row, messages)).map((m) => ({
           id: m.id,
@@ -187,10 +192,8 @@ export async function detailForUser(
     if (!allowFileFallback) return null
   }
   if (!file) return null
-  const summary = (await listConversations()).find((s) => s.id === id)
-  if (!summary) return null
   return {
-    ...fromFile(summary),
+    ...fromFile(summarize(file)),
     messages: file.messages.map((m) => ({
       id: m.id,
       role: m.role,

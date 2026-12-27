@@ -133,7 +133,7 @@ function defaultStore(): ConversationStore {
 // lifetime of the instance (seeded from any bundled data file).
 let memoryStore: ConversationStore | null = null
 
-function useMemoryStore(): boolean {
+function shouldUseMemoryStore(): boolean {
   return (
     (Boolean(process.env.VERCEL) || Boolean(process.env.VERCEL_ENV)) &&
     !process.env.KV_REST_API_URL
@@ -166,7 +166,7 @@ async function readStore(): Promise<ConversationStore> {
       // fall through
     }
   }
-  if (useMemoryStore()) {
+  if (shouldUseMemoryStore()) {
     // Serverless: read-only filesystem. Keep state in memory for this
     // instance, seeded from any bundled data file. Cold starts lose
     // history — set KV_REST_API_URL for durable persistence.
@@ -186,14 +186,14 @@ async function writeStore(store: ConversationStore): Promise<void> {
       // fall through
     }
   }
-  if (useMemoryStore()) {
+  if (shouldUseMemoryStore()) {
     memoryStore = store
     return
   }
   return writeStoreToFile(store)
 }
 
-function summarize(conversation: ConversationRecord): ConversationSummary {
+export function summarize(conversation: ConversationRecord): ConversationSummary {
   return {
     id: conversation.id,
     title: conversation.title,
