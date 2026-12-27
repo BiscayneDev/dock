@@ -52,6 +52,7 @@ const dim = { color: "var(--ink-3)" }
 const ink = { color: "var(--ink)" }
 
 interface WorkspaceAgents {
+  projects?: ProjectOption[]
   mainGoal?: string
   workspaceId: string
   viewerId?: string
@@ -89,11 +90,14 @@ function useAgents() {
       .then((r) => (r.ok ? (r.json() as Promise<WorkspaceAgents>) : null))
       .then((ws) => {
         if (cancelled) return
-        if (!ws?.viewerId || !ws.workspaceId) return setIdentityFailed(true)
+        if (typeof ws?.viewerId !== "string" || !ws.viewerId.trim() ||
+            typeof ws.workspaceId !== "string" || !ws.workspaceId.trim()) return setIdentityFailed(true)
         if (!ws.chief) {
           router.replace("/onboarding")
           return
         }
+        if (typeof ws.chief.runtimeAgent !== "string" || !ws.chief.runtimeAgent.trim() ||
+            typeof ws.chief.displayName !== "string" || !ws.chief.displayName.trim()) return setIdentityFailed(true)
         setWorkspace(ws)
       })
       .catch(() => { if (!cancelled) setIdentityFailed(true) })
@@ -122,7 +126,16 @@ function useAgents() {
         : AGENTS.map((a) => ({ ...a, emoji: "" })),
     [roster],
   )
-  return { agents, identityFailed, goal: workspace?.mainGoal, workspaceId: workspace?.workspaceId, viewerId: workspace?.viewerId }
+  // Keep the picker and @ tags tied to the same viewer and Chief as the draft.
+  const projects = useMemo<ProjectOption[]>(() => {
+    if (!Array.isArray(workspace?.projects)) return []
+    return workspace.projects.flatMap((p) =>
+      typeof p?.id === "string" && p.id.trim() && typeof p.name === "string" && p.name.trim()
+        ? [{ id: p.id, name: p.name, goal: typeof p.goal === "string" ? p.goal : undefined }]
+        : [],
+    )
+  }, [workspace])
+  return { agents, projects, identityFailed, goal: workspace?.mainGoal, workspaceId: workspace?.workspaceId, viewerId: workspace?.viewerId }
 }
 
 function useIntegrations(): IntegrationStatus[] {
@@ -131,18 +144,6 @@ function useIntegrations(): IntegrationStatus[] {
     fetch("/api/settings/status", { cache: "no-store" })
       .then((r) => r.json())
       .then((d: IntegrationStatus[]) => setItems(Array.isArray(d) ? d : []))
-      .catch(() => null)
-  }, [])
-  return items
-}
-
-// The user's projects (ventures) for the project picker and "@" tagging.
-function useProjects(): ProjectOption[] {
-  const [items, setItems] = useState<ProjectOption[]>([])
-  useEffect(() => {
-    fetch("/api/workspace", { cache: "no-store" })
-      .then((r) => (r.ok ? (r.json() as Promise<{ projects?: ProjectOption[] }>) : null))
-      .then((ws) => setItems(ws?.projects?.map((p) => ({ id: p.id, name: p.name, goal:p.goal })) ?? []))
       .catch(() => null)
   }, [])
   return items
@@ -715,10 +716,9 @@ function AssistantInner() {
   const id = explore === null ? searchParams.get("id") : null
   const [firstMessage, setFirstMessage] = useState<FirstMessage | null>(null)
   const prefill = searchParams.get("prefill")
-  const { agents, identityFailed, goal, workspaceId, viewerId } = useAgents()
+  const { agents, projects, identityFailed, goal, workspaceId, viewerId } = useAgents()
   const integrations = useIntegrations()
   const catalog = useModelCatalog()
-  const projects = useProjects()
   return (
     <div data-ws-chief className={styles.desk}>
       <div className="flex min-h-0 flex-1 flex-col">

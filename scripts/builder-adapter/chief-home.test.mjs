@@ -17,6 +17,13 @@ test("Home preserves an unsent message across reload and a lost create acknowled
   await page.setViewport({width:1440,height:900})
   await page.setRequestInterception(true)
   const errors=[],writes=[]
+  const reads=[]
+  const snapshot={viewerId:owner,workspaceId:workspace,projects:[{id:projects[0],name:"Launch"}],chief:{id:"chief",runtimeAgent:"vic",displayName:"Chief",role:"Chief of Staff"}}
+  const countReads=label=>{
+    const initiators=reads.splice(0)
+    t.diagnostic(JSON.stringify({label,initiators,responseBytes:Buffer.byteLength(JSON.stringify(snapshot))}))
+    return initiators.length
+  }
   const identity=Promise.withResolvers(), requested=Promise.withResolvers()
   const submitted=Promise.withResolvers(), deliver=Promise.withResolvers()
   let late, hold
@@ -67,10 +74,12 @@ test("Home preserves an unsent message across reload and a lost create acknowled
       return
     }
     if(path==="/api/workspace"){
+      const frame=q.initiator()?.stack?.callFrames[0]
+      reads.push(frame ? [new URL(frame.url).pathname,frame.lineNumber,frame.columnNumber] : q.initiator()?.type)
       requested.resolve()
       await identity.promise
       if(hold?.kind==="identity")await hold.release.promise
-      await json({viewerId:owner,workspaceId:workspace,projects:[{id:projects[0],name:"Launch"}],chief:{id:"chief",runtimeAgent:"vic",displayName:"Chief",role:"Chief of Staff"}})
+      await json(snapshot)
       hold?.identity.resolve()
       return
     }
@@ -95,8 +104,10 @@ test("Home preserves an unsent message across reload and a lost create acknowled
   await page.focus(home)
   await page.keyboard.sendCharacter(text)
   await page.waitForFunction(()=>document.body.innerText.includes("On this device"))
+  const mount=countReads("mount")
   await page.reload()
   await restored()
+  assert.deepEqual([mount,countReads("reload")],[1,1])
   assert.deepEqual(writes,[])
   // Attempt Enter in the first microtask after each selection, before
   // deferred hydration. No previous-scope text may enter the new scope.
@@ -122,6 +133,7 @@ test("Home preserves an unsent message across reload and a lost create acknowled
   await empty()
   await switchTo(agent,"Chief")
   await restored()
+  assert.equal(countReads("picker changes"),0)
   assert.deepEqual(writes,[])
   await page.waitForSelector(home)
   await page.focus(home)
@@ -175,4 +187,99 @@ test("Home preserves an unsent message across reload and a lost create acknowled
   assert.equal(calls,1)
   assert.equal((await db.query("select id from messages where role='user'")).rowCount,1)
   assert.equal((await db.query("select id from project_briefs")).rowCount,0)
+})
+
+test("Home loads one scoped workspace per mount and never mixes drafts or projects", {
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:90000,
+},async t=>{
+  const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  await page.setViewport({width:1160,height:760})
+  await page.setRequestInterception(true)
+  const origin="http://127.0.0.1:3457", home='textarea[placeholder^="Ask a question"]'
+  const picker='form button[title="Choose the project for this chat"]'
+  const a={viewerId:owner,workspaceId:workspace,projects:[{id:projects[0],name:"Launch"}],
+    chief:{id:"chief",runtimeAgent:"vic",displayName:"Chief A",role:"Chief of Staff"}}
+  const b={...a,viewerId:other,workspaceId:other,projects:[{id:projects[1],name:"Orchid"}],chief:{...a.chief,displayName:"Chief B"}}
+  const errors=[],writes=[]
+  let response,reads=0
+  page.on("pageerror",err=>errors.push(err.message))
+  page.on("request",q=>{
+    const url=new URL(q.url()),path=url.pathname
+    if(url.origin!==origin)return q.abort()
+    if(q.method()!=="GET"){writes.push(path);return q.abort()}
+    if(path==="/onboarding")return q.respond({status:200,contentType:"text/html",body:"Onboarding"})
+    if(path==="/api/workspace"){
+      reads++
+      return response(q)
+    }
+    if(/^\/(api|tinker)\//.test(path))return q.respond({status:200,contentType:"application/json",body:"[]"})
+    return q.continue()
+  })
+  const reply=(data,status=200)=>q=>q.respond({status,contentType:"application/json",body:JSON.stringify(data)})
+  const mount=async respond=>{
+    response=respond
+    reads=0
+    await page.goto(origin+"/assistant")
+  }
+  const draft=async value=>{
+    await page.waitForFunction((s,v)=>document.querySelector(s)?.value===v,{},home,value)
+    assert.equal(reads,1)
+  }
+  const edit=async value=>{
+    await page.focus(home)
+    await page.keyboard.sendCharacter(value)
+    await page.waitForFunction(()=>document.body.innerText.includes("On this device"))
+  }
+  const choices=async()=>{
+    await page.click(picker)
+    return page.$eval(picker,el=>Array.from(el.parentElement.querySelectorAll("button:not([aria-expanded])"),b=>b.textContent.trim()))
+  }
+  await mount(reply(a))
+  await draft("")
+  await edit("Unsent A")
+  await mount(reply(b))
+  await draft("")
+  await edit("Unsent B")
+
+  // Leave A's request unanswered until a new document has restored B.
+  const delayed=Promise.withResolvers()
+  await mount(q=>delayed.resolve(q))
+  const old=await delayed.promise
+  assert.equal(await page.$(home),null)
+  await page.setViewport({width:890,height:620})
+  await mount(reply(b))
+  await draft("Unsent B")
+  await reply(a)(old).catch(()=>{}) // Chromium can cancel a request on document replacement.
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
+  await draft("Unsent B")
+  assert.deepEqual(await choices(),["No project","Orchid"])
+  assert.match(await page.$eval("form",el=>el.innerText),/Chief B/)
+  assert.doesNotMatch(await page.$eval("form",el=>el.innerText),/Chief A|Launch/)
+  await mount(reply(a))
+  await draft("Unsent A")
+
+  for(const bad of [reply(a,401),reply(a,500),reply({...a,viewerId:null}),reply({...a,workspaceId:null}),
+    reply({...a,chief:{}}),q=>q.respond({status:200,contentType:"application/json",body:"{"})]){
+    await mount(bad)
+    await page.waitForSelector('[role="alert"] button')
+    assert.equal(reads,1)
+    assert.equal(await page.$(home),null)
+    assert.equal(await page.$(picker),null)
+  }
+  response=reply({...b,projects:undefined})
+  reads=0
+  await Promise.all([page.waitForNavigation(),page.click('[role="alert"] button')])
+  await draft("Unsent B")
+  assert.deepEqual(await choices(),["No project"])
+  await mount(reply({...b,projects:[null,{name:123},...b.projects]}))
+  await draft("Unsent B")
+  assert.deepEqual(await choices(),["No project","Orchid"])
+  const onboarding=page.waitForRequest(q=>new URL(q.url()).pathname==="/onboarding")
+  await mount(reply({...a,chief:null}))
+  await onboarding
+  assert.equal(reads,1)
+  assert.deepEqual(writes,[])
+  assert.deepEqual(errors,[])
 })
