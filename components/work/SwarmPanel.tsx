@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObjec
 import Link from "next/link"
 import { RunFeedback } from "./RunFeedback"
 import { WorkbenchQueue } from "./WorkbenchQueue"
-import { workbenchRows } from "@/lib/workbench"
+import { canAutoStageArrival, workbenchRows } from "@/lib/workbench"
 import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
 import { extractHtmlPreviewsFromMarkdown } from "@/lib/html-preview-pure"
 import { readDeepLinkId } from "@/lib/dock-deep-links"
@@ -334,6 +334,7 @@ export function SwarmPanel({
   const [reviewError, setReviewError] = useState(false)
   const [briefListStale, setBriefListStale] = useState(false)
   const [scopeMismatch, setScopeMismatch] = useState(false)
+  const [snapshotReady, setSnapshotReady] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
 
   const [goalInput, setGoalInput] = useState("")
@@ -357,6 +358,7 @@ export function SwarmPanel({
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({})
 
   const fetchSeqRef = useRef(0)
+  const acceptedSnapshotRef = useRef<{seq:number;briefs:HydratedSwarmBrief[]} | null>(null)
   const proposeAttemptedRef = useRef(false)
   const agentsSeededPromiseRef = useRef<Promise<unknown> | null>(null)
   const postActiveBriefIdsRef = useRef<Set<string>>(new Set())
@@ -381,6 +383,8 @@ export function SwarmPanel({
 
   const fetchSwarm = useCallback(async (): Promise<SwarmGetResponse | null> => {
     const seq = ++fetchSeqRef.current
+    acceptedSnapshotRef.current = null
+    setSnapshotReady(false)
     try {
       const res = await fetch(review ? "/api/swarm?review=" + review : "/api/swarm", { cache: "no-store" })
       // A tab may outlive an account or workspace change. Do not paint a
@@ -409,8 +413,13 @@ export function SwarmPanel({
         setScopeMismatch(false)
         setCanReviewWork(data.canReviewWork === true)
         setChiefName(typeof data.chiefName === "string" ? data.chiefName : null)
-        const incomingBriefs = Array.isArray(data.briefs) ? data.briefs : []
+        if (!Array.isArray(data.briefs)) throw new Error("Missing recent work")
+        const incomingBriefs = data.briefs
         if (review && (incomingBriefs.length !== 1 || incomingBriefs[0].id !== review)) throw new Error("Review unavailable")
+        if (boardScope && boardScope === data.viewerId + ":" + data.workspaceId) {
+          acceptedSnapshotRef.current = {seq,briefs:incomingBriefs}
+          setSnapshotReady(true)
+        }
         setReviewError(false)
         setBriefListStale(false)
         setBriefs((prev) => {
@@ -763,13 +772,14 @@ export function SwarmPanel({
     [applyStreamEvent],
   )
 
-  const tryAutoProposeLaunch = useCallback(async () => {
+  const tryAutoProposeLaunch = useCallback(async (stillCurrent:()=>boolean) => {
     if (proposeAttemptedRef.current) return
-    proposeAttemptedRef.current = true
     try {
       if (agentsSeededPromiseRef.current) {
         await agentsSeededPromiseRef.current
       }
+      if (!stillCurrent() || proposeAttemptedRef.current || !canAutoStageArrival(acceptedSnapshotRef.current, fetchSeqRef.current, activeProjectId)) return
+      proposeAttemptedRef.current = true
       const res = await fetch("/api/swarm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -829,26 +839,26 @@ export function SwarmPanel({
     return () => window.clearTimeout(timer)
   }, [review, focusBriefId])
 
-  const allNonCancelledBriefs = briefs.filter((b) => b.state !== "cancelled")
   const ventureScopedBriefs = activeProjectId
-    ? allNonCancelledBriefs.filter((b) => b.projectId === activeProjectId)
-    : allNonCancelledBriefs
-  const visibleBriefs =
-    activeProjectId && !showAllWorkspace ? ventureScopedBriefs : allNonCancelledBriefs
+    ? briefs.filter((b) => b.projectId === activeProjectId)
+    : briefs
+  const ventureNonCancelledCount = ventureScopedBriefs.filter(b=>b.state !== "cancelled").length
+  const visibleBriefs = activeProjectId && !showAllWorkspace ? ventureScopedBriefs : briefs
   const otherWorkspaceBriefCount = activeProjectId
-    ? Math.max(0, allNonCancelledBriefs.length - ventureScopedBriefs.length)
+    ? Math.max(0, briefs.length - ventureScopedBriefs.length)
     : 0
 
   // Stage a proposal only if `autoProposeLaunch` turns true after workspace arrival resolves while venture briefs are empty.
   useEffect(() => {
-    if (reviewBriefId || !autoProposeLaunch || initialLoading || scopeMismatch || briefListStale || ventureScopedBriefs.length > 0 || proposeAttemptedRef.current) {
+    if (reviewBriefId || !autoProposeLaunch || initialLoading || !snapshotReady || scopeMismatch || briefListStale || ventureNonCancelledCount > 0 || proposeAttemptedRef.current) {
       return
     }
+    let cancelled = false
     const timer = window.setTimeout(() => {
-      void tryAutoProposeLaunch()
+      void tryAutoProposeLaunch(()=>!cancelled)
     }, 0)
-    return () => window.clearTimeout(timer)
-  }, [reviewBriefId, autoProposeLaunch, initialLoading, scopeMismatch, briefListStale, ventureScopedBriefs.length, tryAutoProposeLaunch])
+    return () => {cancelled = true; window.clearTimeout(timer)}
+  }, [reviewBriefId, autoProposeLaunch, initialLoading, snapshotReady, scopeMismatch, briefListStale, ventureNonCancelledCount, tryAutoProposeLaunch])
 
   const activeBrief = review
     ? (reviewError ? null : briefs.find(b => b.id === review))
@@ -1239,7 +1249,7 @@ export function SwarmPanel({
             className="font-mono text-[11px] tracking-[0.04em]"
             style={{ color: "var(--dock-ink-2)" }}
           >
-            swarm / dispatch
+            New brief
           </span>
           <Link
             href="/agents"
@@ -1265,10 +1275,10 @@ export function SwarmPanel({
             placeholder={
               activeVentureName
                 ? `Describe an objective for ${activeVentureName}…`
-                : "Describe an objective to stage a 4-agent swarm…"
+                : "Describe the work you want the crew to do…"
             }
             maxLength={280}
-            aria-label="Describe an objective to stage a 4-agent swarm"
+            aria-label="Describe an objective for the crew"
             className="min-h-[36px] min-w-0 flex-1 rounded-[8px] border px-3 py-1.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
             style={{
               backgroundColor: "var(--dock-canvas)",
@@ -1319,7 +1329,7 @@ export function SwarmPanel({
           <div className="mt-2.5 flex items-center justify-between gap-2 border-t pt-2.5" style={{ borderColor: "var(--dock-line)" }}>
             <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
               {showAllWorkspace
-                ? `Showing all ${allNonCancelledBriefs.length} workspace swarms`
+                ? `Showing all ${briefs.length} recent workspace briefs`
                 : `Scoped to ${activeVentureName || "active venture"} · ${ventureScopedBriefs.length} swarm${ventureScopedBriefs.length === 1 ? "" : "s"}`}
             </span>
             <button
@@ -1377,7 +1387,7 @@ export function SwarmPanel({
       {activeBrief && (
         <article
           aria-label="Active swarm brief"
-          className="min-w-0 rounded-[10px] border"
+          className="min-w-0 self-start rounded-[10px] border"
           style={{
             backgroundColor: "var(--dock-panel)",
             borderColor: "var(--dock-line-2)",
