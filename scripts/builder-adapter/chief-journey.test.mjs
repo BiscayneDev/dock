@@ -22,8 +22,16 @@ test("Chief → one approval with a lost response → Work → original Chief re
   const other = await store.createAssistantConversation(ctx, { projectId, title: "Different project thread" })
   const prompt = "Stage one proposed brief for Growth to draft a follow-up for Fir. Do not send it."
   const goal = "Draft an unsent Fir follow-up"
+  const followUp = "Shorten their draft. Keep the day they proposed. Do not send or delegate."
+  let continuation
   let stages = 0
-  fixture.infer = async ({ message, tools }) => {
+  fixture.infer = async ({ message, tools, history }) => {
+    if (message === followUp) {
+      continuation = history
+      assert.equal(tools.stage_swarm_brief, undefined)
+      const found = history?.some(turn => turn.role === "assistant" && turn.content.includes(fx.output))
+      return { textStream: [found ? "Fir, meet Tuesday?" : "Missing the specialist draft."], steps: [] }
+    }
     assert.equal(message, prompt)
     assert.equal(++stages, 1)
     const proposal = await tools.stage_swarm_brief.execute({
@@ -56,7 +64,7 @@ test("Chief → one approval with a lost response → Work → original Chief re
     if (method !== "GET") {
       writes.push([method,path])
       assert.equal(method, "POST")
-      if (path === "/api/chat/stream" && writes.length === 1) return respond(await POST(req))
+      if (path === "/api/chat/stream" && [1,3].includes(writes.length)) return respond(await POST(req))
       if (path === "/api/briefs/" + briefId + "/approve" && writes.length === 2) {
         const approval = await api.approve(req, params(briefId))
         const result = await approval.json()
@@ -145,7 +153,27 @@ test("Chief → one approval with a lost response → Work → original Chief re
     await page.reload()
     await see(fx.output)
     await see("Work finished")
-    assert.deepEqual(writes,[["POST","/api/chat/stream"],["POST","/api/briefs/" + briefId + "/approve"]])
+    const composer = await page.waitForSelector('textarea[placeholder^="Message"]')
+    await composer.focus()
+    await page.keyboard.sendCharacter(followUp)
+    await page.keyboard.press("Enter")
+    await page.waitForFunction(()=>/meet Tuesday|Missing the specialist draft/.test(document.body.innerText))
+    assert.ok(continuation?.some(turn=>turn.content.includes(fx.output)), "Chief lost the visible Growth draft on follow-up")
+    await see("Fir, meet Tuesday?")
+    await page.reload()
+    await see("Fir, meet Tuesday?")
+    await see("Team context (1)")
+    for (const width of [890,1160,1440]) {
+      await page.setViewport({width,height:width===890?620:900})
+      const summary=await page.waitForFunction(()=>[...document.querySelectorAll("summary")].find(s=>s.innerText.includes("Team context")))
+      await summary.asElement().focus()
+      await page.keyboard.press("Enter")
+      await page.keyboard.press("Tab")
+      await page.keyboard.press("Enter")
+      await page.waitForFunction(text=>document.activeElement.id.startsWith("turn-") && document.activeElement.innerText.includes(text),{},fx.output)
+      await summary.asElement().click()
+    }
+    assert.deepEqual(writes,[["POST","/api/chat/stream"],["POST","/api/briefs/" + briefId + "/approve"],["POST","/api/chat/stream"]])
     assert.deepEqual(errors, [])
     assert.equal(fx.calls, 1)
     assert.equal(fx.kicks.length, 0)

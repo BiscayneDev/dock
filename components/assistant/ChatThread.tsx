@@ -5,7 +5,7 @@ import { useChat, type UIMessage } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { Copy, Check, RotateCcw, ChevronRight, FilePenLine } from "lucide-react"
 import { agentLabel } from "@/lib/tasks"
-import { getText, type AgentDef, type ProjectOption } from "./shared"
+import { getText, type AgentDef, type ProjectOption, type TeamSource } from "./shared"
 import { TraceWaterfall } from "@/components/runs/TraceWaterfall"
 import type { ConversationEvent, ConversationRun } from "@/lib/conversations"
 import { tinkerIntent } from "./tinker-intent"
@@ -126,7 +126,7 @@ const AnswerBody = memo(function AnswerBody({ visible, onRefine, research }: {
 })
 
 function AnswerMessage({
-  research, answerId, saved,
+  research, answerId, saved, sources, historyShortened,
   review,
   edit,
   onRefine,
@@ -146,6 +146,8 @@ function AnswerMessage({
 }: {
   research?: ResearchReceipt
   answerId: string
+  sources?: TeamSource[]
+  historyShortened?: boolean
   saved?: SavedArtifact
   review?: (version?: number) => void
   edit?:()=>void
@@ -167,7 +169,8 @@ function AnswerMessage({
   const [copyLabel, setCopyLabel] = useState("Copy")
   const visible = stripBriefBlocks(text)
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" id={answerId ? "turn-"+answerId : undefined}
+      tabIndex={kind === "result" || kind === "swarm_synthesis" ? -1 : undefined}>
       <div className="flex flex-wrap items-center gap-2">
         <p data-speaker>{agent.name}</p>
         {kind === "result" && <span className="text-sm">
@@ -175,11 +178,26 @@ function AnswerMessage({
             !resultStatus && !saved && text.length >= 2000 ? "Result excerpt" : "Result"}
         </span>}
         {briefId && <a className="text-sm text-[var(--dock-ready)] underline" href={"/work?brief="+briefId}>Inspect in Work</a>}
+        {!!sources?.length && <details className="text-sm text-[var(--ink-3)]">
+          <summary className="cursor-pointer">Team context ({sources.length})</summary>
+          <ul className="mt-1">
+            {sources.map(({ id, agent, synthesis }) => (
+              <li key={id}>
+                <button type="button" className="py-1 underline underline-offset-4" onClick={() => {
+                  const source = document.getElementById("turn-"+id)
+                  source?.focus({ preventScroll: true })
+                  source?.scrollIntoView({ block: "center" })
+                }}>{synthesis ? "Team summary" : agentLabel(agent) + " result"}</button>
+              </li>
+            ))}
+          </ul>
+        </details>}
         {!!toolsUsed?.length && <details className="text-xs text-[var(--ink-3)]">
           <summary className="cursor-pointer">{toolsUsed.length} {toolsUsed.length===1?"tool":"tools"}</summary>
           {toolsUsed.map((name,i)=><p key={i} className="py-1">{name.replaceAll("_"," ")}</p>)}
         </details>}
       </div>
+      {historyShortened && <p className="text-sm text-[var(--ink-3)]">Chief saw excerpts of long messages in this reply’s context.</p>}
       {saved && <div className={styles.saved}>
         <button type="button" onClick={() => review?.()} disabled={!review}>
           <FilePenLine size={18} aria-hidden/>
@@ -688,7 +706,7 @@ export function ChatThread({
                 </div>
               )
             }
-            const meta = message.metadata as {research?:ResearchReceipt;briefId?:string;status?:string;briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
+            const meta = message.metadata as {sources?:TeamSource[];historyShortened?:boolean;research?:ResearchReceipt;briefId?:string;status?:string;briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
             if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
               <p className="whitespace-pre-wrap">{getText(message).replace("Crew access is read-only and can be changed in the card options.", "Manage crew access in artifact options.")}</p>
               {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Open artifact ↗</button>}
@@ -697,6 +715,7 @@ export function ChatThread({
               <AnswerMessage
                 key={message.id}
                 research={meta?.research} answerId={message.id}
+                sources={meta?.sources} historyShortened={meta?.historyShortened}
                 saved={meta?.saved}
                 review={meta?.saved && !busy ? version => setReview({id:meta.saved!.id,version}) : undefined}
                 edit={answers.get(message.id)?.open}
