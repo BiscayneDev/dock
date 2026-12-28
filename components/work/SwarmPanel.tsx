@@ -85,6 +85,7 @@ export type HydratedSwarmBrief = SwarmBriefView & {
 export interface SwarmGetResponse {
   canReviewWork: boolean
   workspaceId: string
+  viewerId: string
   chiefName: string | null
   briefs: HydratedSwarmBrief[]
 }
@@ -130,6 +131,8 @@ export interface SwarmPanelProps {
   focusBriefId?: string | null
   onQuickStageTask?: (taskId: PlaybookTaskId) => void
   stagingQuickTaskId?: PlaybookTaskId | null
+  boardScope?: string | null
+  onScopeChanged?: () => void
 }
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
@@ -312,6 +315,8 @@ export function SwarmPanel({
   focusBriefId = null,
   onQuickStageTask,
   stagingQuickTaskId = null,
+  boardScope,
+  onScopeChanged,
 }: SwarmPanelProps) {
   const router = useRouter()
   const internalInputRef = useRef<HTMLInputElement | null>(null)
@@ -328,6 +333,7 @@ export function SwarmPanel({
   const review = reviewBriefId
   const [reviewError, setReviewError] = useState(false)
   const [briefListStale, setBriefListStale] = useState(false)
+  const [scopeMismatch, setScopeMismatch] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
 
   const [goalInput, setGoalInput] = useState("")
@@ -377,9 +383,30 @@ export function SwarmPanel({
     const seq = ++fetchSeqRef.current
     try {
       const res = await fetch(review ? "/api/swarm?review=" + review : "/api/swarm", { cache: "no-store" })
+      // A tab may outlive an account or workspace change. Do not paint a
+      // newly authenticated response into the prior server-keyed Work surface.
+      if (res.status === 401 || res.status === 403) {
+        if (seq === fetchSeqRef.current) {
+          setScopeMismatch(true)
+          setBriefs([])
+          setSelectedBriefId(null)
+          setCanReviewWork(false)
+          onScopeChanged?.()
+        }
+        return null
+      }
       if (!res.ok) throw new Error("Work unavailable")
       const data = (await res.json()) as SwarmGetResponse
       if (seq === fetchSeqRef.current) {
+        if (boardScope !== undefined && (!boardScope || boardScope !== data.viewerId + ":" + data.workspaceId)) {
+          setScopeMismatch(true)
+          setBriefs([])
+          setSelectedBriefId(null)
+          setCanReviewWork(false)
+          onScopeChanged?.()
+          return null
+        }
+        setScopeMismatch(false)
         setCanReviewWork(data.canReviewWork === true)
         setChiefName(typeof data.chiefName === "string" ? data.chiefName : null)
         const incomingBriefs = Array.isArray(data.briefs) ? data.briefs : []
@@ -412,7 +439,7 @@ export function SwarmPanel({
       }
       return null
     }
-  }, [review])
+  }, [review, boardScope, onScopeChanged])
 
   const applyStreamEvent = useCallback((ev: SwarmStreamEvent) => {
     switch (ev.type) {
@@ -814,14 +841,14 @@ export function SwarmPanel({
 
   // Stage a proposal only if `autoProposeLaunch` turns true after workspace arrival resolves while venture briefs are empty.
   useEffect(() => {
-    if (reviewBriefId || !autoProposeLaunch || initialLoading || ventureScopedBriefs.length > 0 || proposeAttemptedRef.current) {
+    if (reviewBriefId || !autoProposeLaunch || initialLoading || scopeMismatch || briefListStale || ventureScopedBriefs.length > 0 || proposeAttemptedRef.current) {
       return
     }
     const timer = window.setTimeout(() => {
       void tryAutoProposeLaunch()
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [reviewBriefId, autoProposeLaunch, initialLoading, ventureScopedBriefs.length, tryAutoProposeLaunch])
+  }, [reviewBriefId, autoProposeLaunch, initialLoading, scopeMismatch, briefListStale, ventureScopedBriefs.length, tryAutoProposeLaunch])
 
   const activeBrief = review
     ? (reviewError ? null : briefs.find(b => b.id === review))
@@ -1181,6 +1208,8 @@ export function SwarmPanel({
   }
 
   const chiefDisplayName = chiefName?.trim() || "Chief of Staff"
+
+  if (scopeMismatch) return <p role="status" className="mt-8 text-sm text-[var(--dock-ink-2)]">Workspace changed. Refreshing recent work…</p>
 
   return (
     <section
