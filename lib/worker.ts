@@ -511,7 +511,7 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   })
 
   // 5. Model call through the inference layer, metered from the gateway's cost telemetry.
-  const capture = createShipyardCapture()
+  const capture = createShipyardCapture({ allowRouteFallback: false })
   let model: ResolvedModel | null = run.model ? buildModel(run.model, capture) : resolveModel(run.agentKey, capture)
   if (model?.provider === "shipyard") {
     const wsKey = creatorPerms.shipyard

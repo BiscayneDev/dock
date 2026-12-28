@@ -33,7 +33,7 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
   const context=await sourceContext(db,run.workspaceId,request,run.ownerId)
   const generate: Parameters<typeof orchestrateExperiment>[2] = async step=>{
     if(!canSpend(spentCents,estimate,run.budgetCents))throw Error('Budget exhausted')
-    const capture=createShipyardCapture()
+    const capture=createShipyardCapture({ allowRouteFallback: false })
     const resolved=buildModel(step.role==='chief'?process.env.DOCK_TINKER_MODEL||resolveModelRef(ref.chief)||builderModel:builderModel,capture)
     if(!resolved)throw Error('Unavailable model')
     let model=resolved.model

@@ -64,7 +64,7 @@ export async function inferForDevice(
   const prompt = typeof run.payload.prompt === "string" ? run.payload.prompt : ""
   if (!prompt.trim()) return { ok: false, status: 409, error: "empty prompt" }
 
-  const capture = createShipyardCapture()
+  const capture = createShipyardCapture({ allowRouteFallback: false })
   const model = run.model ? buildModel(run.model, capture) : resolveModel(run.agentKey, capture)
   if (!model) return { ok: false, status: 409, error: "no model configured" }
   const system = run.agentKey === CHIEF_RUNTIME_AGENT ? await chiefPromptFor(admin, run) : null

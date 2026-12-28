@@ -175,7 +175,7 @@ async function resolveChiefSynthesisModel(
 ) {
   const resolvedChiefKey =
     pickChief(roster)?.key ?? (await chiefKey(admin, workspaceId).catch(() => null))
-  const capture = createShipyardCapture()
+  const capture = createShipyardCapture({ allowRouteFallback: false })
   const shipyardReady = Boolean(
     process.env.SHIPYARD_INFERENCE_URL ||
       process.env.SHIPYARD_INFERENCE_API_KEY ||
