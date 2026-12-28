@@ -26,5 +26,10 @@ export function referencedBrief(prompt: string) {
       lines[3] !== "" || !change.startsWith(label) || !change.slice(label.length).trim()) return null
   const request = change.slice(label.length).trim()
   const readOnly = /^(?:actually[,]?\s+)?(?:please\s+)?(?:explain only|just explain)(?:[.!\s]|$)/i.test(request)
-  return { id: id.toLowerCase(), revision, readOnly, withdrawn: /^(?:actually[,]?\s+)?(?:please\s+)?(?:never mind|nevermind|withdraw (?:this|the) request|cancel (?:this|the) request)(?:[,]?\s+please)?[.!]*$/i.test(request) }
+  // A negated generated draft must never inherit the static "Stage" lead.
+  // Accept unambiguous courtesy suffixes; mixed instructions also veto staging
+  // and get a deterministic invitation to send a fresh plain message.
+  const withdrawal = /^(?:actually(?:\s*[,;:—–-]\s*|\s+))?(?:please(?:,\s*|\s+))?(?:never mind|nevermind|withdraw (?:this|the) request|cancel (?:this|the) request)\b/i.exec(request)
+  const withdrawn = !!withdrawal && /^[\s,.!;—–-]*(?:(?:please|thanks|thank you)[\s,.!;—–-]*){0,2}$/i.test(request.slice(withdrawal[0].length))
+  return { id: id.toLowerCase(), revision, readOnly, withdrawalPrefix: !!withdrawal, withdrawn }
 }

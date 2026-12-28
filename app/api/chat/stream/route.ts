@@ -109,7 +109,7 @@ export async function POST(request: Request) {
     return new Response("Message is required", { status: 400 })
   }
 
-  const withdrawnDraft = referencedBrief(prompt)?.withdrawn === true
+  const withdrawnDraft = referencedBrief(prompt)?.withdrawalPrefix === true
   const capture = createShipyardCapture()
 
   let override: ResolvedModel | null = null
@@ -206,9 +206,11 @@ export async function POST(request: Request) {
   // Withdrawing an unsent proposed change needs neither the original brief nor a
   // model. Keep the ordinary keyed transcript acknowledgement/recovery path so
   // Chief's existing composer can confirm delivery rather than lose the draft.
-  if (reference?.withdrawn && ctx && turn) {
+  if (reference?.withdrawalPrefix && ctx && turn) {
     if (turn.response) return replay(turn.response.content)
-    const content = "Request withdrawn. No new brief was staged, and existing work was not changed."
+    const content = reference.withdrawn
+      ? "Request withdrawn. No new brief was staged, and existing work was not changed."
+      : "No new brief was staged. Send your new request as a fresh message in Chief."
     try {
       const current = await getAssistantConversation(ctx, conversationId)
       if (!current?.owned || current.projectId !== projectId || current.agent !== agent) {

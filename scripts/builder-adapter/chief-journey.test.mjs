@@ -215,7 +215,7 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
       assert.equal(writes.length,1)
       assert.equal(stages,1)
       assert.equal(await page.$eval(field,el=>el.value.endsWith("Requested changes — ")),true)
-      await page.keyboard.sendCharacter("Actually, never mind.")
+      await page.keyboard.sendCharacter("Actually, never mind, thanks.")
       await page.keyboard.press("Enter")
       await see("Request withdrawn. No new brief was staged, and existing work was not changed.")
       await page.waitForFunction(()=>!document.body.innerText.includes("Delivery unconfirmed"))

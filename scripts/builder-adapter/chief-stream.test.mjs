@@ -339,12 +339,17 @@ test("Withdraw an edited reference with a durable keyed acknowledgement, no orig
     return {status:response.status,body:await response.text()}
   }
   const ack="Request withdrawn. No new brief was staged, and existing work was not changed."
-  for (const wording of ["Never mind.","Actually, never mind","Cancel this request","Please withdraw this request."]) {
+  for (const wording of ["Never mind.","Actually, never mind","Cancel this request","Please withdraw this request.","Never mind. Thanks","Actually, never mind, thanks","Cancel this request, thanks"]) {
     const key=randomUUID()
     assert.match((await request(wording,key)).body,new RegExp(ack.replaceAll(".","\\.")))
     assert.match((await request(wording,key)).body,/Request withdrawn/)
   }
   assert.match((await request("Cancel this request",randomUUID(),randomUUID())).body,/Request withdrawn/)
+  const mixed="Never mind, instead draft a different proposal."
+  const mixedKey=randomUUID()
+  const noStage="No new brief was staged. Send your new request as a fresh message in Chief."
+  assert.ok((await request(mixed,mixedKey)).body.includes(noStage))
+  assert.ok((await request(mixed,mixedKey)).body.includes(noStage))
   // Interrupt after the original request was saved but before the reply, then
   // replay the same id without a second request or any model work.
   await db.query(`create function fail_withdrawal_answer() returns trigger language plpgsql as $$
@@ -355,12 +360,13 @@ test("Withdraw an edited reference with a durable keyed acknowledgement, no orig
   await db.query("drop trigger fail_withdrawal_answer on messages")
   assert.match((await request("Actually, never mind.",lost)).body,/Request withdrawn/)
   const result=await db.query("select id,role,content,meta from messages order by created_at")
-  assert.equal(result.rows.length,12)
-  assert.equal(result.rows.filter(m=>m.role==="assistant" && m.content===ack).length,6)
+  assert.equal(result.rows.length,20)
+  assert.equal(result.rows.filter(m=>m.role==="assistant" && m.content===ack).length,9)
+  assert.equal(result.rows.filter(m=>m.role==="assistant" && m.content===noStage).length,1)
   assert.ok(result.rows.every(m=>!m.meta.runId && !m.meta.briefIds))
   const lastRequest=result.rows.at(-2)
   assert.match((await request("Actually, never mind.",lastRequest.id,id,{trigger:"regenerate-message"})).body,/Request withdrawn/)
-  assert.equal((await db.query("select * from messages")).rowCount,12)
+  assert.equal((await db.query("select * from messages")).rowCount,20)
   assert.equal((await db.query("select state from project_briefs where id=$1",[id])).rows[0].state,"proposed")
   assert.equal((await db.query("select * from task_runs")).rowCount,0)
   assert.equal((await db.query("select * from ledger_entries")).rowCount,0)
