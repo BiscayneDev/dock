@@ -1,5 +1,6 @@
 "use client"
 
+import { type ReportCardData, parseReport } from "@/lib/external-report"
 import Link from "next/link"
 import { useEffect, useState, useCallback, useRef } from "react"
 import {
@@ -94,6 +95,26 @@ function timeAgo(date: Date): string {
 }
 
 // ── Task Card ────────────────────────────────────────────────────────────────
+
+function ReportCard({ report }: { report: ReportCardData }) {
+  const evidence = parseReport(report?.evidence)
+  if (!report || !evidence) return null
+  return (
+    <article className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]"
+      style={{ background: "var(--dock-panel)", borderColor: "var(--dock-line)", color: "var(--dock-ink)" }}>
+      <p className="text-xs" style={{ color: "var(--dock-ink-2)" }}>External report · Unverified</p>
+      <h3 className="font-semibold">{evidence.title}</h3>
+      <p className="text-xs" style={{ color: "var(--dock-ink-2)" }}>
+        <bdi>{report.project}</bdi> · Reported by <bdi>{report.client}</bdi>
+      </p>
+      <a className="block underline underline-offset-4 focus-visible:outline-2" href={evidence.prUrl}
+        target="_blank" rel="noopener noreferrer">
+        {evidence.prUrl.slice("https://github.com/".length).replace("/pull/", " #")} ↗
+      </a>
+      <p className="text-xs">Reported commit <code title={evidence.commit}>{evidence.commit.slice(0, 12)}</code></p>
+    </article>
+  )
+}
 
 interface TaskCardProps {
   task: Task
@@ -433,7 +454,53 @@ function TaskCard({
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
-export default function TasksPage() {
+function useBoardReports(scope: string | null) {
+  const [state, setState] = useState<{ scope: string; rows: ReportCardData[] | null } | null>(null)
+  useEffect(() => {
+    if (!scope) return
+    let active: AbortController | undefined
+    function hide() {
+      active?.abort()
+      setState(null)
+    }
+    async function refresh() {
+      if (!scope || document.hidden) return
+      active?.abort()
+      const controller = new AbortController()
+      active = controller
+      try {
+        const response = await fetch("/api/tasks?view=reports", {
+          cache: "no-store", signal: controller.signal, headers: { "X-Dock-Board-Scope": scope },
+        })
+        if (!response.ok) throw Error()
+        const data = await response.json()
+        if (data?.scope !== scope || !Array.isArray(data.reports)) throw Error()
+        if (!controller.signal.aborted) setState({ scope, rows: data.reports })
+      } catch {
+        if (!controller.signal.aborted) setState({ scope, rows: null })
+      }
+    }
+    const resume = () => { hide(); void refresh() }
+    void refresh()
+    const interval = window.setInterval(refresh, AUTO_REFRESH_INTERVAL)
+    window.addEventListener("focus", resume)
+    window.addEventListener("pageshow", resume)
+    window.addEventListener("pagehide", hide)
+    document.addEventListener("visibilitychange", resume)
+    return () => {
+      active?.abort()
+      window.clearInterval(interval)
+      window.removeEventListener("focus", resume)
+      window.removeEventListener("pageshow", resume)
+      window.removeEventListener("pagehide", hide)
+      document.removeEventListener("visibilitychange", resume)
+    }
+  }, [scope])
+  return state && state.scope === scope ? state.rows : []
+}
+
+export default function TasksPage({ scope = null }: { scope?: string | null }) {
+  const reports = useBoardReports(scope)
   const [tasks, setTasks] = useState<Task[]>([])
   const [goals, setGoals] = useState<GoalOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -455,6 +522,11 @@ export default function TasksPage() {
     try {
       const res = await fetch("/api/tasks")
       const data: Task[] = await res.json()
+      if (!res.ok || !Array.isArray(data)) {
+        tasksSnapshotRef.current = ""
+        setTasks([])
+        return
+      }
       const snapshot = JSON.stringify(data)
 
       if (snapshot !== tasksSnapshotRef.current) {
@@ -482,12 +554,15 @@ export default function TasksPage() {
   }, [])
 
   useEffect(() => {
-    fetchTasks(false)
-    fetchGoals()
+    const initial = window.setTimeout(() => {
+      void fetchTasks(false)
+      void fetchGoals()
+    }, 0)
     fetch("/api/setup/status")
       .then((r) => r.json())
       .then((d: { demoMode?: boolean }) => { if (d.demoMode) setDemoMode(true) })
       .catch(() => null)
+    return () => window.clearTimeout(initial)
   }, [fetchTasks, fetchGoals])
 
   useEffect(() => {
@@ -903,11 +978,14 @@ export default function TasksPage() {
                         color: accent,
                       }}
                     >
-                      {colTasks.length}
+                      {colTasks.length + (colId === "in-review" ? reports?.length ?? 0 : 0)}
                     </span>
                   </div>
                 </div>
 
+                {colId === "in-review" && (reports
+                  ? reports.map(report => <ReportCard key={report.evidence.prUrl} report={report} />)
+                  : <p role="status" className="text-sm">External reports unavailable. Reload Work to refresh.</p>)}
                 {/* Droppable Column */}
                 <Droppable droppableId={colId}>
                   {(provided, snapshot) => (

@@ -51,7 +51,7 @@ function fixture() {
     resolveModelRef: () => "fixture" }
   const management = route("agent-tokens", deps)
   const mcp = route("mcp", deps)
-  const manage = method => management[method](new Request("https://dock.invalid/api/agent-tokens?id=token", { method }))
+  const manage = (method, scopes) => management[method](new Request("https://dock.invalid/api/agent-tokens?id=token", { method, body: scopes && JSON.stringify({ scopes }) }))
   const file = args => mcp.POST(new Request("https://dock.invalid/api/mcp", {
     method: "POST", body: JSON.stringify({ jsonrpc: "2.0", method: "tools/call", id: 1,
       params: { name: "dock_file_run", arguments: { prompt: "Check README", ...args } } }),
@@ -203,4 +203,59 @@ test("shared bearer authentication and dispatch require current owner, token and
     assert.equal(await allowed(),false)
     tables[table][key]=prior
   }
+})
+
+import { parseReport } from "../lib/external-report.ts"
+
+test("report is opt-in only and does not grant reading, signup, approval or execution", () => {
+  assert.deepEqual(rules.allowedToolNames(["report"]),["dock_report_pr"])
+  assert.deepEqual(protocol.toolsFor(["report"]).map(t=>t.name),["dock_report_pr"])
+  assert.equal(protocol.toolsFor(["read","file_run","approve"]).some(t=>t.name==="dock_report_pr"),false)
+  assert.equal(signup.validateAgentSignupInput({scopes:["report"]}).ok,false)
+  const input = {projectId:briefId, title:"Review", commit:"a".repeat(40), prUrl:"https://github.com/Example/App/pull/65"}
+  assert.equal(parseReport(input).prUrl,"https://github.com/example/app/pull/65")
+  for (const path of ["../pull/1","%2e%2e/pull/1","App/pull/01","App/pull/1?x","App/pull/2#x","App/pull/1/"])
+    assert.equal(parseReport({...input,prUrl:"https://github.com/Example/"+path}),null)
+  for (const invalid of [{title:"line\nbreak"},{title:"x".repeat(121)},{commit:"HEAD"},{projectId:"fake"},
+    {prUrl:"https://github.com@bad.invalid/a/b/pull/1"},{prUrl:"http://github.com/a/b/pull/1"},{column:"done"},{verified:true}])
+    assert.equal(parseReport({...input,...invalid}),null)
+})
+
+test("only the signed-in owner can opt into a dedicated report-only token", async () => {
+  const h = fixture()
+  h.viewer.role = "member"
+  assert.equal((await h.manage("POST", ["report"])).status, 403)
+  h.viewer.role = "owner"
+  assert.equal((await h.manage("POST", ["read","report"])).status, 400)
+  assert.equal(h.tokenOps.length, 0)
+  const response = await h.manage("POST", ["report"])
+  assert.equal(response.status, 201)
+  const { token } = await response.json()
+  assert.ok(token.startsWith("dock-report_") && rules.isAgentTokenFormat(token))
+  assert.ok(!token.startsWith(rules.AGENT_TOKEN_PREFIX))
+  assert.deepEqual(Array.from(h.tokenOps[0].insert.scopes), ["report"])
+})
+
+import { reportExternalPr } from "../lib/external-report-store.ts"
+
+test("reporting inserts only unverified knowledge with no client prose in recall fields", async () => {
+  const input = {projectId:briefId, title:"Owner's \"test\" PR: #65", commit:"a".repeat(40), prUrl:"https://github.com/Example/App/pull/65"}
+  const token = {workspaceId:"workspace", createdBy:"owner", id:"issuer", scopes:["report"], label:"Studio"}
+  const db = {from(table) {
+    if(table==="projects") return {
+      select(){return this}, eq(){return this}, maybeSingle(){return {data:{name:"Studio"}}},
+    }
+    assert.equal(table,"knowledge_documents")
+    return {insert(row) {
+      assert.equal(row.type,"domain")
+      assert.equal(row.trust_tier,"unverified")
+      assert.equal(row.frontmatter.extensions.external_pr_v1.title,input.title)
+      assert.ok(![row.title,row.description,row.body].join(" ").includes(input.title))
+      return {error:null}
+    }}
+  }}
+  const receipt = await reportExternalPr(db,token,input)
+  assert.match(receipt.reportId,/^domain\/external-pr-v1\/[a-f0-9]{64}$/)
+  assert.equal(receipt.verification,"unverified")
+  assert.equal("taskId" in receipt,false)
 })

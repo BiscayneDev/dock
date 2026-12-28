@@ -25,5 +25,5 @@ export default async function WorkPage({ searchParams }: {
     const scope = id && ctx?.userId === user.id ? await workRunScope(ctx, id) : null
     return <RunReceipt key={scope} id={scope ? id : null} scope={scope} />
   }
-  return <WorkClient replay={process.env.DOCK_BUILDER_REPLAY === "1" ? <BuilderReplay /> : null} />
+  return <WorkClient key={user.id} viewerId={user.id} replay={process.env.DOCK_BUILDER_REPLAY === "1" ? <BuilderReplay /> : null} />
 }

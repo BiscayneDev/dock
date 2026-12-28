@@ -104,6 +104,10 @@ export function validateAgentSignupInput(rawBody: unknown): AgentSignupValidatio
   }
   const body = (rawBody ?? {}) as Record<string, unknown>
 
+  const requested = Array.isArray(body.scopes) ? body.scopes : [body.scopes]
+  if (requested.some(scope => typeof scope === "string" && scope.trim().toLowerCase() === "report")) {
+    return { ok: false, code: "invalid_signup_input", error: "Only a workspace owner can issue report-only tokens in Settings." }
+  }
   const displayName = normalizeSignupDisplayName(body.name ?? body.displayName, body.client)
   const client = normalizeSignupClientSlug(body.client, displayName)
   const role = cleanPlainString(body.role, 80) || "Autonomous External Agent"

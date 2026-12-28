@@ -7,15 +7,19 @@
  */
 
 export const AGENT_TOKEN_PREFIX = "dock_"
+// Older readers default unknown scopes to read. They must reject report
+// credentials by format before they look up a workspace token.
+export const REPORT_TOKEN_PREFIX = "dock-report_"
 const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/
 
-export const AGENT_SCOPES = ["read", "file_run", "approve"] as const
+export const AGENT_SCOPES = ["read", "file_run", "approve", "report"] as const
 export type AgentScope = (typeof AGENT_SCOPES)[number]
 
 const SCOPE_SET = new Set<string>(AGENT_SCOPES)
 
 /** Shape check only; never a substitute for the digest comparison. */
 export function isAgentTokenFormat(token: string): boolean {
+  if (token.startsWith(REPORT_TOKEN_PREFIX)) return TOKEN_BODY.test(token.slice(REPORT_TOKEN_PREFIX.length))
   if (!token.startsWith(AGENT_TOKEN_PREFIX)) return false
   return TOKEN_BODY.test(token.slice(AGENT_TOKEN_PREFIX.length))
 }
@@ -38,7 +42,7 @@ export function hasScope(scopes: readonly string[], needed: AgentScope): boolean
 
 /** Tools a token may call, derived from its scopes. Keeps the MCP list and the gate in sync. */
 export function allowedToolNames(scopes: readonly string[]): string[] {
-  const names = [
+  const names = hasScope(scopes, "read") ? [
     "dock_today",
     "dock_list_decisions",
     "dock_get_brief",
@@ -46,7 +50,8 @@ export function allowedToolNames(scopes: readonly string[]): string[] {
     "dock_search_knowledge",
     "dock_list_agents",
     "dock_export_workspace",
-  ]
+  ] : []
+  if (hasScope(scopes, "report")) names.push("dock_report_pr")
   if (hasScope(scopes, "file_run")) {
     names.push("dock_tinker_build", "dock_file_run", "dock_stage_brief", "dock_ingest_email", "dock_sync_knowledge")
   }
