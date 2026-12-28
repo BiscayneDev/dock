@@ -113,6 +113,7 @@ export interface SwarmBriefView extends Omit<Brief, "assignments"> {
 export interface SwarmGetResponse {
   canReviewWork: boolean
   workspaceId: string
+  viewerId: string
   chiefName: string | null
   briefs: SwarmBriefView[]
   workspaceEconomics: EventEconomicsRollup
@@ -486,6 +487,7 @@ export async function GET(request: Request) {
     const payload: SwarmGetResponse = {
       canReviewWork: ctx.canReviewWork,
       workspaceId,
+      viewerId: ctx.userId,
       chiefName: state.chief?.displayName ?? null,
       briefs: hydrated,
       workspaceEconomics: aggregateEconomicsRollups(hydrated.map((b) => b.economics)),
