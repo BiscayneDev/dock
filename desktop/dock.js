@@ -280,6 +280,32 @@ async function execute(v) {
   }
 }
 const failedReplies = new WeakSet()
+const executionChoice = new WeakMap(), handoffNotices = new WeakMap()
+let handoffPending = null
+const execution = v => executionChoice.get(v) || "local"
+const providerTitle = id => id === "codex" ? "Codex" : "Claude Code"
+const executionPicker = v => `<select id="chiefExecution" aria-label="Execution" ${busy || handoffPending ? "disabled" : ""}>${[["local","Ollama · Local"],["codex","Codex"],["claude","Claude Code"]].map(([id,name])=>`<option value="${id}" ${execution(v)===id?"selected":""}>${name}</option>`).join("")}</select>`
+async function handoff(v, text, tool) {
+  if (busy || handoffPending) return
+  if (DockRouting.route(text, tool, {}, state.model).id === "local") {
+    handoffNotices.set(v, "This draft asks to stay local. Choose Ollama to keep it on this Mac.")
+    workspace()
+    return
+  }
+  handoffPending = v
+  handoffNotices.set(v, "Choose a trusted folder in the Mac dialog.")
+  workspace()
+  try {
+    // Exactly the entered draft. Do not attach notes, history, local paths, or credentials.
+    const receipt = await native("launchTool", {tool, goal:text})
+    handoffNotices.set(v, (v.input.trim()===text?"":"Earlier draft: ")+DockRouting.handoffMessage(tool, receipt))
+  } catch {
+    handoffNotices.set(v, DockRouting.handoffMessage(tool, null))
+  } finally {
+    handoffPending = null
+    if (screen === "chat") workspace()
+  }
+}
 function findInChat() {
   const field = $("#findChat")
   if (!field) return
@@ -360,9 +386,12 @@ function workspace() {
  <div data-ws-composer class="composer">
  <div class="row spread">${btn("brief",glyph.folder+'<span class="truncate">'+esc(v.name)+'</span>',"small")}<span>Shift + Enter for a new line</span></div>
  <textarea rows="1" id="question" maxlength="5000" aria-label="Message" placeholder="Message Chief…">${esc(v.input)}</textarea><div class="row spread">
- <select aria-label="Crew member" id="role">${["Chief of Staff", "Researcher", "Builder", "Growth", "Operations"].map((r, i) => `<option value="${i}" ${v.role === i ? "selected" : ""}>${esc(i===0?"Chief":r)}</option>`).join("")}</select>
- ${btn("settings", icon("laptop", 15) + "Local · " + esc(state.model || "Set up Ollama"), "small truncate")}
- ${busy ? busy.v === v ? btn("stop", icon("square", 17), "primary", "Stop response") : "" : btn("send", icon("arrow-up", 18), "primary", "Send message")}</div></div></div>${notebook(v)}</div>`
+ ${executionPicker(v)}
+ ${execution(v)==="local" ? `<select aria-label="Crew member" id="role">${["Chief of Staff", "Researcher", "Builder", "Growth", "Operations"].map((r, i) => `<option value="${i}" ${v.role === i ? "selected" : ""}>${esc(i===0?"Chief":r)}</option>`).join("")}</select>
+ ${btn("settings", icon("laptop", 15) + esc(state.model || "Set up Ollama"), "small truncate")}` : `<span class="executionHint">Uses your existing provider account and its limits</span>`}
+ ${busy ? busy.v === v ? btn("stop", icon("square", 17), "primary", "Stop response") : "" : handoffPending ? '<button class="primary" disabled aria-label="Opening coding tool">'+icon("loader",18)+'</button>' : btn("send", icon(execution(v)==="local"?"arrow-up":"external-link", 18), "primary", execution(v)==="local"?"Send message":"Open in "+providerTitle(execution(v)))}</div>
+ ${execution(v)!=="local" && !handoffNotices.has(v) ? `<p class="executionDetail">Choose a folder next. Only your draft is passed to ${providerTitle(execution(v))}. It starts in ${execution(v)==="codex"?"read-only":"plan"} mode with its own permissions. Your draft stays here.</p>` : ""}
+ ${handoffNotices.has(v)?`<p class="handoffNotice" role="status">${esc(handoffNotices.get(v))}</p>`:""}</div></div>${notebook(v)}</div>`
   }
   appEl.innerHTML = `<div class="shell" data-ws-chief>${side}<main>${content}</main></div>`
   if (screen === "chat") {
@@ -395,7 +424,7 @@ function modelPicker() {
     : `<p>Start Ollama and install a chat model, then refresh. Your projects and notes work without a model.</p>${btn("openOllama", "Open Ollama", "outline") + btn("downloadOllama", "Get Ollama" + icon("external-link", 14))}`
 }
 function settings() {
-  popup(`<h2>Settings</h2><p>Chats run through Ollama on this Mac. Your project, notes and recent messages are included when you send a request.</p>
+  popup(`<h2>Settings</h2><p>Local replies use Ollama on this Mac and include project notes and recent messages. Choose Codex or Claude Code in Chief to hand off only your draft to an installed coding tool.</p>
  ${btn("power",icon("sparkles")+" Power your crew","outline")}<div class="row spread"><strong>Local model</strong>${btn("refresh", icon("refresh-cw", 14) + " Refresh", "small")}</div><div id="models"></div>
  <p>Appearance</p><div class="row">${btn("scene", icon(state.night ? "sun" : "moon") + (state.night ? "Use golden hour" : "Use blue hour"), "outline")}${btn("welcome", "Show welcome")}</div><p>Storage</p>
  ${btn("reveal", icon("folder-open") + " Show workspace in Finder", "outline")}</div>`)
@@ -427,7 +456,9 @@ function markdown(v) {
 }
 async function send(v) {
   const text = v.input.trim()
-  if (busy || !text) return
+  if (busy || handoffPending || !text) return
+  const tool = execution(v)
+  if (tool !== "local") return handoff(v, text, tool)
   if (!models.includes(state.model)) {
     settings()
     detect()
@@ -816,6 +847,7 @@ document.addEventListener("input", ({ target: t }) => {
     t.style.height = "auto"
     t.style.height = t.scrollHeight + "px"
     venture().input = t.value
+    if (!handoffPending && handoffNotices.delete(venture())) $(".handoffNotice")?.remove()
     save()
   }
   if (t.id === "notes") {
@@ -824,6 +856,13 @@ document.addEventListener("input", ({ target: t }) => {
   }
 })
 document.addEventListener("change", ({ target: t }) => {
+  if (t.id === "chiefExecution") {
+    if (busy || handoffPending || !["local","codex","claude"].includes(t.value)) return
+    if (execution(venture()) !== t.value) handoffNotices.delete(venture())
+    executionChoice.set(venture(), t.value)
+    workspace()
+    return
+  }
   if (t.id === "role") {
     venture().role = Number(t.value)
     save()

@@ -68,28 +68,42 @@ export function relativeTime(value: string | number): string {
   return date.toLocaleDateString()
 }
 
+export type TeamSource = { id: string; agent: string; synthesis: boolean }
+
 export function toInitialMessages(detail: ConversationDetail | null): UIMessage[] {
   if (!detail) return []
-  return detail.messages.map((message) => ({
-    id: message.id,
-    role: message.role === "agent" ? "assistant" : message.role,
-    parts: [{ type: "text", text: message.text }],
-    metadata: {
-      agent: message.agent,
-      turnOwner: message.role === "user" ? message.meta?.turnOwner : undefined,
-      projectId: message.meta?.projectId,
-      research: message.role === "assistant" ? readResearch(message.meta?.research,message.id,message.text) : undefined,
-      saved: detail.editable ? savedArtifact(message, detail.projectId) : undefined,
-      experiment: message.meta?.experiment,
-      runId: message.runId ?? (typeof message.meta?.runId === "string" ? readDeepLinkId(message.meta.runId) : undefined),
-      briefId: message.meta?.kind === "result" && typeof message.meta.briefId === "string"
-        ? readDeepLinkId(message.meta.briefId) : undefined,
-      status: message.meta?.kind === "result" ? message.meta.status : undefined,
-      ...(Array.isArray(message.meta?.briefIds) ? { briefIds: message.meta.briefIds as string[] } : {}),
-      ...(Array.isArray(message.meta?.toolsUsed) ? { toolsUsed: message.meta.toolsUsed as string[] } : {}),
-      ...(typeof message.meta?.kind === "string" ? { kind: message.meta.kind as string } : {}),
-    },
-  })) as UIMessage[]
+  // Resolve pointers only against earlier results already visible in this
+  // conversation. Never follow a message ID into another transcript.
+  const team = new Map<string, TeamSource>()
+  return detail.messages.map((message) => {
+    const refs = message.role === "assistant" && message.meta?.kind !== "result" && message.meta?.kind !== "swarm_synthesis" && message.meta?.projectId === detail.projectId && message.meta?.teamMessages
+    const sources = Array.isArray(refs) ? refs.slice(-400).flatMap(id => team.get(id) ?? []) : []
+    if (message.role !== "user" && (message.meta?.kind === "result" || message.meta?.kind === "swarm_synthesis")) {
+      team.set(message.id, { id: message.id, agent: message.agent, synthesis: message.meta.kind === "swarm_synthesis" })
+    }
+    return {
+      id: message.id,
+      role: message.role === "agent" ? "assistant" : message.role,
+      parts: [{ type: "text", text: message.text }],
+      metadata: {
+        agent: message.agent,
+        sources,
+        historyShortened: message.role === "assistant" && message.meta?.historyShortened === true,
+        turnOwner: message.role === "user" ? message.meta?.turnOwner : undefined,
+        projectId: message.meta?.projectId,
+        research: message.role === "assistant" ? readResearch(message.meta?.research,message.id,message.text) : undefined,
+        saved: detail.editable ? savedArtifact(message, detail.projectId) : undefined,
+        experiment: message.meta?.experiment,
+        runId: message.runId ?? (typeof message.meta?.runId === "string" ? readDeepLinkId(message.meta.runId) : undefined),
+        briefId: message.meta?.kind === "result" && typeof message.meta.briefId === "string"
+          ? readDeepLinkId(message.meta.briefId) : undefined,
+        status: message.meta?.kind === "result" ? message.meta.status : undefined,
+        ...(Array.isArray(message.meta?.briefIds) ? { briefIds: message.meta.briefIds as string[] } : {}),
+        ...(Array.isArray(message.meta?.toolsUsed) ? { toolsUsed: message.meta.toolsUsed as string[] } : {}),
+        ...(typeof message.meta?.kind === "string" ? { kind: message.meta.kind as string } : {}),
+      },
+    }
+  }) as UIMessage[]
 }
 
 export function getText(message: UIMessage): string {

@@ -430,7 +430,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
                       let input=body["goal"] as? String, input.utf16.count <= 5000 else { return reply(nil,"Check your task.") }
                 guard let path=tool.binary else {
                     let url=tool == .claude ? "https://code.claude.com/docs/en/setup" : "https://developers.openai.com/codex/cli/"
-                    return reply(NSWorkspace.shared.open(URL(string:url)!),nil)
+                    guard NSWorkspace.shared.open(URL(string:url)!) else { return reply(nil,"Could not open the provider setup page.") }
+                    return reply(["kind":"setupOpened","tool":tool.rawValue],nil)
                 }
                 let goal = input.trimmingCharacters(in:.whitespacesAndNewlines)
                 let choose = NSOpenPanel()
@@ -440,12 +441,16 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
                 choose.message = goal.isEmpty ? "Choose a trusted folder for this interactive session. Sign in directly in "+tool.title+"." :
                     "Choose a trusted project. "+tool.title+" will receive your task and can read files here. Provider usage and permissions apply."
                 choose.beginSheetModal(for:window){ [weak self] result in
-                    guard let self, result == .OK, let folder=choose.url else {return reply(false,nil)}
+                    guard let self else { return reply(nil,"Could not confirm the terminal launch.") }
+                    guard result == .OK, let folder=choose.url else {
+                        return reply(["kind":"cancelled","tool":tool.rawValue],nil)
+                    }
                     let session=CrewSession(), key=UUID()
                     sessions[key]=session
                     session.closed={ [weak self] in self?.sessions[key]=nil }
                     session.launch(tool:tool,executable:path,folder:folder,goal:goal)
-                    reply(true,nil)
+                    // Window opened, not evidence of model execution or a completed task.
+                    reply(["kind":"terminalOpened","tool":tool.rawValue],nil)
                 }
                 #else
                 reply(nil,"Terminal unavailable in the test host.")

@@ -21,7 +21,12 @@ function memory() {
       order() { return this },
       limit() { return this },
       eq(k, v) { filters.push(row => row[k] === v); return this },
-      gt(k, v) { filters.push(row => row[k] > v); return this },
+      gt(k, v) {
+        // PostgREST evaluates the SQL timestamptz literal `now` at query time.
+        filters.push(row => k === "lease_until" && v === "now"
+          ? Date.parse(row[k]) > Date.now() : row[k] > v)
+        return this
+      },
       in(k, v) { filters.push(row => v.includes(row[k])); return this },
       then(resolve) {
         let found = rows.filter(row => filters.every(f => f(row)))
@@ -37,6 +42,15 @@ function memory() {
     }
   } }
 }
+
+test("fixture lease comparison uses SQL now semantics and does not revive an expired lease", async () => {
+  const db = memory()
+  for (const lease_until of ["2000-01-01T00:00:00Z", "2999-01-01T00:00:00Z", null]) {
+    await db.from("task_runs").insert({ lease_until })
+  }
+  const { data } = await db.from("task_runs").select().gt("lease_until", "now")
+  assert.deepEqual(data.map(row => row.lease_until), ["2999-01-01T00:00:00Z"])
+})
 
 async function setup({ budget = 10, reviewer = true } = {}) {
   const db = memory()
