@@ -129,9 +129,9 @@ export function RunReceipt({ id, scope }: { id: string | null; scope: string | n
       </header>
       {run && run.id === id && <>
         <p className="font-mono text-sm text-[var(--dock-ink-2)]">{run.id}</p>
-        {(chat || decision) && <div className="flex flex-wrap gap-4 text-sm text-[var(--dock-ready)]">
+        {(chat || decision) && <div className="flex flex-wrap items-center gap-4 text-sm text-[var(--dock-ready)]">
+          {decision && <a href={`/inbox?d=${decision}`} className="dock-action focus-visible:outline-2 focus-visible:outline-offset-2">Review pending decision</a>}
           {chat && <a href={`/assistant?id=${chat}`} className="underline">Return to Chief conversation</a>}
-          {decision && <a href={`/inbox?d=${decision}`} className="underline">Review pending decision</a>}
         </div>}
         {run.prompt && <section><h2 className="mb-2 font-semibold">Request</h2><p className="whitespace-pre-wrap">{run.prompt}</p></section>}
         <section className="border-t border-[var(--dock-line)] pt-5 [&_pre]:overflow-auto">

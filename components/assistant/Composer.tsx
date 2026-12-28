@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ChevronDown, Plus, ArrowUp, Paperclip, X, Sparkles, Plug, Square, Layers, SlidersHorizontal } from "lucide-react"
 import type { AgentDef, ProjectOption } from "./shared"
 import { ModelPicker, type ModelRef, type ProviderModels } from "./ModelPicker"
@@ -233,12 +233,28 @@ export function Composer({
   const mode=tinker?"Tinker":"Chat"
   const expanded=controls===mode
   const field=useRef<HTMLTextAreaElement>(null)
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const el=field.current
     if(!el)return
-    el.style.height="auto"
-    el.style.height=Math.min(el.scrollHeight,164)+"px"
-  },[value,tinker?.selection])
+    const resize=()=>{
+      // Keep the editing caret visible, but do not move someone reading an
+      // earlier part of a restored draft. Reflow on panel/viewport width changes.
+      const scroll=el.scrollTop
+      const atEnd=document.activeElement===el && el.selectionEnd===el.value.length
+      const limit=mode==="Chat" && window.innerWidth>=890 ? Math.min(248,Math.floor(window.innerHeight*.34)) : 164
+      el.style.height="auto"
+      el.style.height=Math.min(el.scrollHeight,limit)+"px"
+      el.scrollTop=atEnd ? el.scrollHeight : scroll
+    }
+    resize()
+    let width=el.clientWidth
+    const observer=typeof ResizeObserver!=="undefined" ? new ResizeObserver(()=>{
+      if(el.clientWidth!==width){width=el.clientWidth;resize()}
+    }) : null
+    observer?.observe(el)
+    window.addEventListener("resize",resize)
+    return ()=>{observer?.disconnect();window.removeEventListener("resize",resize)}
+  },[value,mode,tinker?.selection])
   const fileInput = useRef<HTMLInputElement>(null)
   // "@" tagging: an open mention is the text from "@" to the caret. Choosing a project removes it.
   const [mention, setMention] = useState<{ query: string; start: number; end: number } | null>(null)
@@ -358,7 +374,7 @@ export function Composer({
           }}
           placeholder={placeholder}
           rows={1}
-          className="block min-h-[52px] w-full resize-none bg-transparent px-3 py-3 text-[15px] leading-6 outline-none"
+          className="block min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-6 outline-none"
           style={{ color: "var(--ink)" }}
         />
         <div className="mt-1 flex items-center justify-between gap-1">

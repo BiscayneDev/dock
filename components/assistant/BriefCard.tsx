@@ -249,6 +249,18 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist, compos
     }catch{setError("Couldn’t prepare another pass. No work started.");setBusy(false)}
   }
 
+  const approveAction = (
+    <button
+              type="button"
+              disabled={busy || stale || confirming}
+              onClick={() => decide("approve")}
+              className={inThread ? "dock-action text-sm" : "rounded-[8px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50"}
+              style={inThread ? undefined : { borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
+            >
+              {busy ? "Updating…" : home ? "Approve & run · "+money(brief.budgetCents)+" cap" : "Approve in background"}
+            </button>
+  )
+
   const detail = (
     <section
       aria-label={`Swarm brief: ${brief.goal}`}
@@ -376,22 +388,15 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist, compos
         )}
         {proposed ? (
           <>
+            {inThread && approveAction}
             {!home && <Link
               href={work}
-              className="dock-action inline-flex items-center gap-1.5 text-[13px]"
+              className={inThread ? "inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--dock-line-2)] px-3 py-1.5 text-[13px] font-medium" : "dock-action inline-flex items-center gap-1.5 text-[13px]"}
             >
-              Open &amp; stream in Work
+              {inThread ? "Review in Work" : "Open & stream in Work"}
               <ArrowRight size={13} />
             </Link>}
-            <button
-              type="button"
-              disabled={busy || stale || confirming}
-              onClick={() => decide("approve")}
-              className="rounded-[8px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50"
-              style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
-            >
-              {busy ? "Updating…" : home ? "Approve & run · "+money(brief.budgetCents)+" cap" : "Approve in background"}
-            </button>
+            {!inThread && approveAction}
             <button
               type="button"
               disabled={busy || stale || confirming}
