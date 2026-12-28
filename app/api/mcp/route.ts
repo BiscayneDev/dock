@@ -5,6 +5,7 @@ import {readRef} from "@/lib/tinker/contract"
 import { NextResponse } from "next/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
+import { reportExternalPr } from "@/lib/tasks-store"
 import { enqueueRun } from "@/lib/queue"
 import { ingestEmailToKnowledge } from "@/lib/email-ingest-server"
 import { syncWorkspaceKnowledge, type SyncTarget } from "@/lib/knowledge-sync-server"
@@ -88,6 +89,9 @@ async function callTool(
   }
 
   switch (toolName) {
+    case "dock_report_pr":
+      return reportExternalPr(admin, token, args)
+
     case "dock_today": {
       const [decisions, briefs, liveRuns] = await Promise.all([
         admin
@@ -550,7 +554,10 @@ export async function POST(request: Request) {
 
   switch (method) {
     case "initialize":
-      return json(rpcResult(id, initializeResult()))
+      return json(rpcResult(id, token.scopes.includes("report") ? {
+        ...initializeResult(),
+        instructions: "Report an existing GitHub PR with dock_report_pr. Ask the owner for the project ID. Reports are unverified and visible to workspace members. Never submit private details without permission.",
+      } : initializeResult()))
 
     case "ping":
       return json(rpcResult(id, {}))

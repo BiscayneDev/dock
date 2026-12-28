@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { randomBytes } from "crypto"
 import { createHash } from "crypto"
 import { adminClient, currentUser, ensureWorkspace, sessionClient } from "@/lib/tenancy"
-import { AGENT_TOKEN_PREFIX, normalizeScopes } from "@/lib/agent-token-rules"
+import { AGENT_TOKEN_PREFIX, REPORT_TOKEN_PREFIX, normalizeScopes } from "@/lib/agent-token-rules"
 
 export const dynamic = "force-dynamic"
 
@@ -51,8 +51,12 @@ export async function POST(request: Request) {
   }
   const label = typeof body.label === "string" ? body.label.trim().slice(0, 80) : ""
   const scopes = normalizeScopes(body.scopes)
+  if (scopes.includes("report") && scopes.length !== 1) {
+    return NextResponse.json({ error: "Issue a dedicated report-only token" }, { status: 400 })
+  }
 
-  const token = `${AGENT_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`
+  const prefix = scopes.includes("report") ? REPORT_TOKEN_PREFIX : AGENT_TOKEN_PREFIX
+  const token = `${prefix}${randomBytes(32).toString("base64url")}`
   const tokenHash = createHash("sha256").update(token, "utf8").digest("hex")
 
   const admin = adminClient()

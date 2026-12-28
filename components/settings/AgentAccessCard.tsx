@@ -1,5 +1,6 @@
 "use client"
 
+import { REPORT_TOKEN_PREFIX } from "@/lib/agent-token-rules"
 import { useEffect, useState } from "react"
 
 // Settings: agent access over MCP. Mint a workspace-scoped token, copy the client
@@ -31,6 +32,7 @@ export default function AgentAccessCard() {
   const [tokens, setTokens] = useState<TokenRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [label, setLabel] = useState("hermes")
+  const [reportOnly, setReportOnly] = useState(false)
   const [allowFileRun, setAllowFileRun] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -59,10 +61,11 @@ export default function AgentAccessCard() {
 
   async function mint() {
     setBusy(true)
+    setMinted(null)
     setError(null)
     setCopied(false)
     try {
-      const scopes = allowFileRun ? ["read", "file_run"] : ["read"]
+      const scopes = reportOnly ? ["report"] : allowFileRun ? ["read", "file_run"] : ["read"]
       const res = await fetch("/api/agent-tokens", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -70,6 +73,11 @@ export default function AgentAccessCard() {
       })
       const data = (await res.json().catch(() => ({}))) as MintResponse & { error?: string }
       if (!res.ok || !data.token) throw new Error(data.error ?? "Could not create the token")
+      if (reportOnly && (!data.token.startsWith(REPORT_TOKEN_PREFIX) ||
+          data.record?.scopes?.length !== 1 || data.record.scopes[0] !== "report")) {
+        if (data.record?.id && Array.isArray(data.record.scopes)) setTokens(current => [data.record, ...current])
+        throw new Error("This server did not issue a report-only token. Revoke the unexpected token before retrying.")
+      }
       setMinted(data)
       setTokens((current) => [data.record, ...current])
     } catch (err) {
@@ -142,11 +150,17 @@ export default function AgentAccessCard() {
           <label className="flex h-9 items-center gap-2 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
             <input
               type="checkbox"
+              disabled={busy || reportOnly}
               checked={allowFileRun}
               onChange={(event) => setAllowFileRun(event.target.checked)}
               className="h-4 w-4 rounded border-white/20 bg-transparent"
             />
             May file runs
+          </label>
+          <label className="flex items-center gap-2 text-[13px]" style={{ color: "var(--dock-ink-2)" }}>
+            <input type="checkbox" disabled={busy} checked={reportOnly} className="h-4 w-4"
+              onChange={(event) => { setReportOnly(event.target.checked); setAllowFileRun(false) }} />
+            Report PRs only (no workspace reads or runs)
           </label>
 
           <button
@@ -161,14 +175,16 @@ export default function AgentAccessCard() {
         </div>
 
         <p className="text-[12px]" style={{ color: "var(--dock-ink-3)" }}>
-          Tokens start read-only. Enabling “May file runs” also allows budgeted work, proposed briefs, email ingestion and knowledge sync through connected accounts.
+          {reportOnly
+            ? "This client can add unverified GitHub PRs to Work → Board. Everyone in the workspace can see the report and client label."
+            : "Tokens start read-only. Enabling “May file runs” also allows budgeted work, proposed briefs, email ingestion and knowledge sync through connected accounts."}
         </p>
 
         {minted && (
           <div className="space-y-3 rounded-[8px] border p-4" style={{ borderColor: "var(--dock-line-2)" }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-[11px] uppercase tracking-wider" style={{ color: "var(--dock-ink-3)" }}>
-                Token · shown once
+                Token · {minted.record.scopes.join(" · ")} · shown once
               </span>
               <button
                 type="button"

@@ -1,3 +1,4 @@
+import { isReportId } from "@/lib/external-report"
 import { NextResponse } from "next/server"
 import { MC_URL } from "@/lib/config"
 import { runtime } from "@/lib/runtime"
@@ -48,7 +49,7 @@ function buildBrief(taskId: string, title: string, description: string | undefin
 export async function POST(request: Request) {
   try {
     const { taskId, title, description, assignee, priority } = await request.json()
-    if (!taskId || !title) {
+    if (typeof taskId !== "string" || !taskId || isReportId(taskId.trim()) || !title) {
       return NextResponse.json({ error: "taskId and title required" }, { status: 400 })
     }
 
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
       title,
       description,
       priority: priority || "medium",
-      assignee: (assignee || "unassigned") as any,
+      assignee: assignee || "unassigned",
       tags: [],
     })
 

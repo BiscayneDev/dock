@@ -104,3 +104,24 @@ With the [queued execution path](tinker.md) enabled, use `dock_tinker_build` wit
 ## Reopen a run in Work
 
 `dock_file_run` creates new Dock work and may spend immediately. Do not use it to report work performed elsewhere. Save the returned `runId` and optional `runUrl` for the owner. Opening the link requires signing in to the correct workspace. Queued means accepted. Use `dock_get_run` with the same ID to check stored status and output. Its link points to the same run. Neither a link nor a successful run establishes that tests passed. If acceptance is unclear, check Work before authorizing a new submission. Never automatically resend.
+
+## Report a pull request completed outside Dock
+
+As the workspace owner, select **Settings → Connections → Agent access → Report PRs only**. Give the client a recognizable label. Confirm the token starts with `dock-report_` so older readers reject it. Use this dedicated token at the existing `/api/mcp` endpoint. It exposes only `dock_report_pr`. Existing tokens and autonomous signup do not gain this permission. The owner supplies the project UUID from the selected Work project’s `venture` query parameter.
+
+Only share evidence appropriate for everyone in the workspace. For example, pass these arguments to `dock_report_pr`, replacing the example project ID.
+
+```json
+{
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "title": "Require current workspace ownership for agent access",
+  "prUrl": "https://github.com/BiscayneDev/dock/pull/65",
+  "commit": "dfdcd5a07af1ba004063d199560d57ca5844c85a"
+}
+```
+
+Open **Work → Board → In Review**. The external report includes the client label, project name at submission and a link to GitHub. Dock makes no GitHub request, execution, approval or charge. It does not attest to authorship, merge, commit contents or test status. The Board is member-editable storage.
+
+Each workspace has one card per canonical PR URL, including across projects. On response loss, retry identical input with the same token. Changed evidence, another project or another token conflicts. Never refile as a run. The existing task primary key prevents concurrent duplicates while the row exists. A direct database deletion permits recreation. Owner, token and project checks run before insertion and cannot atomically fence a concurrent transfer or revocation.
+
+For local regression, run `node --experimental-strip-types --test test/mcp-ownership.test.mjs`. After building, with the existing agency and builder-adapter dependencies installed, set `POSTGREST_BIN` to a local PostgREST executable and `CHROME_PATH` to Chromium. Run `node --test scripts/builder-adapter/mcp-report.test.mjs` from the repo root. Without Chromium the test covers the handler and disposable database only.

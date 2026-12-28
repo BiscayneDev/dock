@@ -7,9 +7,9 @@ import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
 import { assistantContext } from "@/lib/assistant-store"
 import { createTaskForContext, listTasksForContext } from "@/lib/tasks-store"
 
-export async function GET() {
+export async function GET(request: Request) {
   const ctx = await assistantContext()
-  const tasks = await listTasksForContext(ctx)
+  const tasks = await listTasksForContext(ctx, new URL(request.url).searchParams.get("view") === "board")
   return NextResponse.json(tasks)
 }
 

@@ -27,6 +27,11 @@ export interface Task {
   tags: string[]
   goalId?: string
   isDemo?: boolean
+  externalReport?: {
+    evidence: import("./external-report").ExternalReport
+    client: string
+    project: string
+  }
   createdAt: string
   updatedAt: string
 }

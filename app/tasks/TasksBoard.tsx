@@ -1,5 +1,6 @@
 "use client"
 
+import { isReportId, parseReport } from "@/lib/external-report"
 import Link from "next/link"
 import { useEffect, useState, useCallback, useRef } from "react"
 import {
@@ -94,6 +95,27 @@ function timeAgo(date: Date): string {
 }
 
 // ── Task Card ────────────────────────────────────────────────────────────────
+
+function ReportCard({ task }: { task: Task }) {
+  const report = task.externalReport
+  const evidence = parseReport(report?.evidence)
+  if (!report || !evidence) return null
+  return (
+    <article className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]"
+      style={{ background: "var(--dock-panel)", borderColor: "var(--dock-line)", color: "var(--dock-ink)" }}>
+      <p className="text-xs" style={{ color: "var(--dock-ink-2)" }}>External report · Unverified</p>
+      <h3 className="font-semibold">{evidence.title}</h3>
+      <p className="text-xs" style={{ color: "var(--dock-ink-2)" }}>
+        <bdi>{report.project}</bdi> · Reported by <bdi>{report.client}</bdi>
+      </p>
+      <a className="block underline underline-offset-4 focus-visible:outline-2" href={evidence.prUrl}
+        target="_blank" rel="noopener noreferrer">
+        {evidence.prUrl.slice("https://github.com/".length).replace("/pull/", " #")} ↗
+      </a>
+      <p className="text-xs">Reported commit <code title={evidence.commit}>{evidence.commit.slice(0, 12)}</code></p>
+    </article>
+  )
+}
 
 interface TaskCardProps {
   task: Task
@@ -453,8 +475,13 @@ export default function TasksPage() {
 
   const fetchTasks = useCallback(async (silent = false) => {
     try {
-      const res = await fetch("/api/tasks")
+      const res = await fetch("/api/tasks?view=board")
       const data: Task[] = await res.json()
+      if (!res.ok || !Array.isArray(data)) {
+        tasksSnapshotRef.current = ""
+        setTasks([])
+        return
+      }
       const snapshot = JSON.stringify(data)
 
       if (snapshot !== tasksSnapshotRef.current) {
@@ -482,12 +509,15 @@ export default function TasksPage() {
   }, [])
 
   useEffect(() => {
-    fetchTasks(false)
-    fetchGoals()
+    const initial = window.setTimeout(() => {
+      void fetchTasks(false)
+      void fetchGoals()
+    }, 0)
     fetch("/api/setup/status")
       .then((r) => r.json())
       .then((d: { demoMode?: boolean }) => { if (d.demoMode) setDemoMode(true) })
       .catch(() => null)
+    return () => window.clearTimeout(initial)
   }, [fetchTasks, fetchGoals])
 
   useEffect(() => {
@@ -506,7 +536,7 @@ export default function TasksPage() {
 
     const newColumn = destination.droppableId as Column
     const task = tasks.find((t) => t.id === draggableId)
-    if (!task || task.column === newColumn) return
+    if (!task || isReportId(task.id) || task.column === newColumn) return
 
     // If moving from backlog to planning, keep it in planning first
     if (newColumn === "planning" && task.column === "backlog") {
@@ -921,7 +951,8 @@ export default function TasksPage() {
                           : "transparent",
                       }}
                     >
-                      {colTasks.map((task, index) => (
+                      {colTasks.filter(task => isReportId(task.id)).map(task => <ReportCard key={task.id} task={task} />)}
+                      {colTasks.filter(task => !isReportId(task.id)).map((task, index) => (
                         <Draggable
                           key={task.id}
                           draggableId={task.id}

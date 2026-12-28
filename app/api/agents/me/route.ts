@@ -30,7 +30,7 @@ function unauthorizedResponse() {
 export async function GET(request: Request) {
   const admin = adminClient()
   const auth = await authenticateWorkspaceAgentToken(request, admin)
-  if (!auth) return unauthorizedResponse()
+  if (!auth || auth.scopes.includes("report")) return unauthorizedResponse()
 
   const [{ data: wsRow }, { count: knowledgeCount }, { count: agentCount }] = await Promise.all([
     admin
@@ -113,7 +113,7 @@ export async function GET(request: Request) {
 export async function DELETE(request: Request) {
   const admin = adminClient()
   const auth = await authenticateWorkspaceAgentToken(request, admin)
-  if (!auth) return unauthorizedResponse()
+  if (!auth || auth.scopes.includes("report")) return unauthorizedResponse()
 
   const { error } = await admin
     .from("workspace_agent_tokens")

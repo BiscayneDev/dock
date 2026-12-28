@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+import { isReportId, parseReport, REPORT_PREFIX, type ExternalReport } from "./external-report.ts"
+import type { AuthenticatedAgentToken } from "./agent-token-auth"
 import { readFile, writeFile } from "fs/promises"
 import { join } from "path"
 import type { SupabaseClient } from "@supabase/supabase-js"
@@ -154,22 +158,81 @@ async function admin(): Promise<SupabaseClient> {
   return adminClient()
 }
 
-export async function listTasksForContext(ctx: TasksContext | null): Promise<Task[]> {
+const sha = (value: string) => createHash("sha256").update(value).digest("hex")
+
+function reportCard(evidence: ExternalReport, client: string, project: string, date: string): Task {
+  return {
+    id: REPORT_PREFIX + sha(evidence.prUrl), title: evidence.title, column: "in-review",
+    assignee: "unassigned", priority: "medium", tags: [], createdAt: date, updatedAt: date,
+    externalReport: { evidence, client, project },
+  }
+}
+
+// Use the existing workspace PK directly. No update, local fallback, planning,
+// activity write or run. A deleted or edited task is not an audit receipt.
+export async function reportExternalPr(
+  db: SupabaseClient, token: AuthenticatedAgentToken, input: unknown,
+) {
+  const evidence = parseReport(input)
+  if (!evidence) throw Error("Expected title, projectId, canonical GitHub pull request URL and full commit SHA")
+  const { workspaceId, createdBy, id } = token
+  if (!createdBy || !id || token.scopes.length !== 1 || token.scopes[0] !== "report") throw Error("Report-only token required")
+  const project = await db.from("projects").select("name")
+    .eq("workspace_id", workspaceId).eq("id", evidence.projectId).maybeSingle()
+  if (project.error || !project.data) throw Error("Project unavailable")
+  const client = token.label.slice(0, 80)
+  const task = reportCard(evidence, client, project.data.name, new Date().toISOString())
+  const reporter = sha(JSON.stringify([workspaceId, createdBy, id]))
+  const row = toTaskRow(workspaceId, task)
+  const { error } = await db.from("tasks").insert({ ...row, data: { ...task, reporter } })
+  if (error) {
+    if (error.code !== "23505") throw Error("Report not confirmed. Retry only with identical input.")
+    const prior = await db.from("tasks").select("data").eq("workspace_id", workspaceId).eq("id", task.id).maybeSingle()
+    const saved = prior.data?.data
+    // Preserve the original project name snapshot if the project was renamed.
+    if (prior.error || typeof saved?.createdAt !== "string" || typeof saved?.externalReport?.project !== "string" ||
+        !isDeepStrictEqual(saved, { ...reportCard(evidence, client, saved.externalReport.project, saved.createdAt), reporter })) {
+      throw Error("Report conflict. Check the Board. No task was replaced.")
+    }
+  }
+  return { taskId: task.id, status: "reported", verification: "unverified", replay: !!error, location: "/work?tab=board" }
+}
+
+function boardTasks(rows: { id: string; data: unknown }[], reports: boolean): Task[] {
+  return rows.flatMap(row => {
+    if (!isReportId(row.id)) {
+      const task = fromTaskRow(row)
+      return isReportId(task.id) ? [] : [task]
+    }
+    if (!reports) return []
+    const stored = row.data as Task
+    const report = stored?.externalReport
+    const evidence = parseReport(report?.evidence)
+    if (!evidence || typeof report?.client !== "string" || typeof report.project !== "string" ||
+        typeof stored.createdAt !== "string") return []
+    // Rebuild a read-only projection from the row PK, ignoring mutable actions, status and URLs.
+    const card = reportCard(evidence, report.client.slice(0, 80), report.project.slice(0, 80), stored.createdAt)
+    return card.id === row.id ? [card] : []
+  })
+}
+
+export async function listTasksForContext(ctx: TasksContext | null, reports = false): Promise<Task[]> {
   const workspaceId = tasksWorkspaceId(ctx)
   if (!workspaceId) return readTasksForContext(ctx)
 
   const { data, error } = await (await admin())
     .from("tasks")
-    .select("data, updated_at")
+    .select("id, data, updated_at")
     .eq("workspace_id", workspaceId)
     .order("updated_at", { ascending: false })
     .order("id", { ascending: true })
 
   if (error) throw new Error(`tasks list failed: ${error.message}`)
-  return (data ?? []).map((row: { data: unknown }) => fromTaskRow(row))
+  return boardTasks(data ?? [], reports)
 }
 
 export async function getTaskForContext(ctx: TasksContext | null, id: string): Promise<Task | null> {
+  if (isReportId(id)) return null
   const workspaceId = tasksWorkspaceId(ctx)
   if (!workspaceId) {
     const tasks = await readTasksForContext(ctx)
@@ -192,6 +255,7 @@ export async function createTaskForContext(
   ctx: TasksContext | null,
   task: Task,
 ): Promise<Task> {
+  if (isReportId(task.id)) throw Error("Reserved task ID")
   const workspaceId = tasksWorkspaceId(ctx)
   if (!workspaceId) {
     const tasks = await readTasksForContext(ctx)
@@ -213,6 +277,7 @@ export async function updateTaskForContext(
   id: string,
   task: Task,
 ): Promise<Task | null> {
+  if (isReportId(id) || isReportId(task.id)) return null
   const workspaceId = tasksWorkspaceId(ctx)
   if (!workspaceId) {
     const tasks = await readTasksForContext(ctx)
@@ -238,6 +303,7 @@ export async function updateTaskForContext(
 
 /** Delete one task. Returns false when the row did not exist. Throws when the delete fails. */
 export async function deleteTaskForContext(ctx: TasksContext | null, id: string): Promise<boolean> {
+  if (isReportId(id)) return false
   const workspaceId = tasksWorkspaceId(ctx)
   if (!workspaceId) {
     const tasks = await readTasksForContext(ctx)
