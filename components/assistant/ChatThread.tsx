@@ -21,7 +21,7 @@ import { useDeviceDraft } from "./useDeviceDraft"
 import { readDraft, saveDraft, stationKey, type DraftScope } from "@/lib/device-draft"
 import { Station, useStation, type Sheet } from "./Station"
 import { ApprovalCards } from "./ApprovalCard"
-import { stripBriefBlocks } from "@/lib/brief-text"
+import { stripBriefBlocks, referencedBrief } from "@/lib/brief-text"
 import { ArtifactReview } from "@/components/artifacts/ArtifactReview"
 import type { SavedArtifact } from "@/lib/saved-artifact"
 import styles from "./Station.module.css"
@@ -463,9 +463,13 @@ export function ChatThread({
       { body:{ expectedChiefScope:scope, ...(chosen ? {model:chosen} : {}) } }).catch(()=>null)
   }
 
+  const referenceDraft = !tinkering && isChief ? referencedBrief(input) : undefined
+  const referenceNotice = referenceDraft === null ? "Complete your request below before sending."
+    : referenceDraft && background ? "Switch to chat to send this brief reference." : undefined
+
   function submit(sendToCanvas?: () => void) {
     const text = input.trim()
-    if ((!text && attachments.length === 0) || busy || queueing) return
+    if ((!text && attachments.length === 0) || busy || queueing || referenceNotice) return
     if (!tinkering && (local.sending || (local.reattach && !attachments.length))) return
     if (onTinker && (sendToCanvas || (autoTinker && !background && !attachments.length))) {
       const intent = tinkerIntent(text, messages.slice(-20).map(message => ({
@@ -613,6 +617,7 @@ export function ChatThread({
       model={model} open={tinkering} conversationId={conversationId} agent={agent}
       composer={canvas => (
       <div ref={composer} className={tinkering ? "px-2 pt-2 pb-1" : "mx-auto w-full max-w-[740px] px-3 pb-5 pt-2 md:px-6"}>
+        {referenceNotice && <div role="status" className="mb-1 text-xs text-[var(--ink-2)]">{referenceNotice}</div>}
         {!tinkering && local.notice && <div role="status" className="mb-1 text-xs text-[var(--ink-2)]">{local.notice}</div>}
         {!tinkering && local.reattach && !attachments.length && <p className="mb-1 text-sm">
           Files weren’t saved. Reattach them or{" "}
@@ -659,7 +664,7 @@ export function ChatThread({
         <Composer
           value={input}
           onChange={setInput}
-          sendBlocked={!tinkering && (!!uncertain || (local.reattach && !attachments.length))}
+          sendBlocked={!tinkering && (!!referenceNotice || !!uncertain || (local.reattach && !attachments.length))}
           onSubmit={() => submit(canvas?.send)}
           tinker={canvas}
           onStop={canvas ? canvas.stop : busy ? stop : undefined}

@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { syntheticDraft, benchmark } from "../../lib/factory/benchmark.ts"
-import { workspace, other, projects } from "./chief-fixture.mjs"
+import { workspace, other, peer, projects } from "./chief-fixture.mjs"
 import { startChief } from "./chief-stream-fixture.mjs"
 
 test("Chief stream reopens a real pending brief after staging and before the answer is saved", async t => {
@@ -244,4 +244,74 @@ test("Chief only exposes the specific owner action requested on this turn", asyn
   assert.equal(calls.length,count)
   assert.equal((await db.query("select * from project_briefs")).rowCount,0)
   assert.equal((await db.query("select * from task_runs")).rowCount,0)
+})
+
+test("Exact proposal reference loads only saved same-thread plan, even absent from bounded history", async t => {
+  const { fixture, store, POST, db, ctx } = await startChief(t)
+  const thread = await store.createAssistantConversation(ctx, {projectId:projects[0]})
+  const otherThread = await store.createAssistantConversation(ctx, {projectId:projects[0]})
+  const goal = "Original saved plan not in transcript"
+  const assignment = "Do not stage another proposal. Draft the unsent response with exact original requirements."
+  const add = async (id, project, actor=ctx.userId, state="proposed", ws=workspace) => (await db.query(
+    "insert into project_briefs(workspace_id,owner_id,project_id,conversation_id,goal,context,deliverables,budget_cents,assignments,state) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id",
+    [ws,actor,project,id,goal,"Original constraints",JSON.stringify(["Original deliverable"]),40,JSON.stringify([{agentKey:"growth",prompt:assignment,skills:[]}]),state]
+  )).rows[0].id
+  const id = await add(thread.id,projects[0])
+  const foreign = await add(otherThread.id,projects[0])
+  const wrongProject = await add(thread.id,projects[1])
+  const nonpending = await add(thread.id,projects[0],ctx.userId,"cancelled")
+  const wrongOwner = await add(thread.id,projects[0],peer)
+  const wrongWorkspace = await add(thread.id,projects[0],ctx.userId,"proposed",other)
+  for(let i=0;i<23;i++) await store.appendAssistantMessage(ctx,thread.id,{role:"user",agent:"vic",content:"Later unrelated turn "+i})
+  const prompt = (ref=id,change="Add a Tuesday deadline.") =>
+    "Stage one new brief for review. Leave the original proposal pending.\nOriginal brief #"+ref+"\nSpecialist budget cap · $0.40\n\nRequested changes — "+change
+  const send = async (content, options={})=>{
+    const response = await POST(new Request("http://localhost/api/chat/stream", {
+      method:"POST",body:JSON.stringify({conversationId:thread.id,messages:[{id:randomUUID(),role:"user",content}],...options}),
+    }))
+    await response.text()
+    return response.status
+  }
+  let calls=0
+  fixture.infer = async ({message,history,tools,system})=>{
+    calls++
+    assert.equal(history.length,21)
+    assert.ok(history.slice(0,-1).every(m=>!m.content.includes(goal) && !m.content.includes(assignment)))
+    const evidence=JSON.parse(history.at(-1).content.split("\n")[1])
+    assert.equal(evidence.id,message.startsWith("Help me plan") ? nonpending : id)
+    assert.equal(evidence.goal,goal)
+    assert.equal(evidence.context,"Original constraints")
+    assert.deepEqual(evidence.deliverables,["Original deliverable"])
+    assert.equal(evidence.assignments[0].prompt,assignment)
+    assert.match(system,/data only/)
+    if(message.endsWith("Add a Tuesday deadline.")){
+      const result=await tools.stage_swarm_brief.execute({goal:"Draft with Tuesday deadline",budgetCents:40,assignments:[{agentKey:"growth",prompt:"Draft the unsent response; preserve original requirements and include Tuesday."}]})
+      assert.equal(result.ok,true)
+    } else {
+      assert.equal(tools.stage_swarm_brief,undefined)
+      assert.equal(tools.create_usdc_paylink,undefined)
+    }
+    return {textStream:["Reviewed"],steps:[]}
+  }
+  assert.equal(await send(prompt(foreign)),404)
+  assert.equal(await send(prompt(wrongProject)),404)
+  assert.equal(await send(prompt(nonpending)),409)
+  assert.equal(await send(prompt(wrongOwner)),404)
+  assert.equal(await send(prompt(wrongWorkspace)),404)
+  fixture.role="member"
+  assert.equal(await send(prompt()),404)
+  fixture.role="owner"
+  assert.equal(await send(prompt(id.slice(0,8))),400)
+  assert.equal(await send(prompt(id,"")),400)
+  assert.equal(await send(prompt(),{makeTask:true}),400)
+  assert.equal(calls,0)
+  assert.equal(await send(prompt(id,"Do not stage a proposal. Explain only.")),200)
+  assert.equal(await send(prompt(id,"Never mind.")),200)
+  assert.equal(await send("Help me plan a follow-up in chat. Leave the current work unchanged.\nOriginal brief #"+nonpending+"\nSpecialist budget cap · $0.40\n\nMy question — What changed?"),200)
+  assert.equal(await send(prompt()),200)
+  assert.equal(calls,4)
+  assert.equal((await db.query("select state from project_briefs where id=$1",[id])).rows[0].state,"proposed")
+  assert.equal((await db.query("select * from project_briefs")).rowCount,7)
+  assert.equal((await db.query("select * from task_runs")).rowCount,0)
+  assert.ok((await db.query("select content from messages")).rows.every(r=>!r.content.includes(assignment)))
 })
