@@ -20,6 +20,7 @@ export const BETA_ALLOWED_PREFIXES: readonly string[] = [
   // Primary 6 surfaces + onboarding + 1-tap Dinghy OAuth consent
   "/onboarding",
   "/connect/dinghy",
+  "/connect/mcp-report",
   "/home",
   "/work",
   "/inbox",
@@ -61,6 +62,7 @@ export const BETA_ALLOWED_PREFIXES: readonly string[] = [
   "/api/knowledge",
   "/api/agents",
   "/api/agent-tokens",
+  "/api/mcp-oauth/consent",
   "/api/conversations",
   "/api/chat/stream",
   "/api/tasks",
