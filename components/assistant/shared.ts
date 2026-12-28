@@ -76,11 +76,11 @@ export function toInitialMessages(detail: ConversationDetail | null): UIMessage[
   // conversation. Never follow a message ID into another transcript.
   const team = new Map<string, TeamSource>()
   return detail.messages.map((message) => {
-    if (message.role === "agent" && (message.meta?.kind === "result" || message.meta?.kind === "swarm_synthesis")) {
+    const refs = message.role === "assistant" && message.meta?.kind !== "result" && message.meta?.kind !== "swarm_synthesis" && message.meta?.projectId === detail.projectId && message.meta?.teamMessages
+    const sources = Array.isArray(refs) ? refs.slice(-400).flatMap(id => team.get(id) ?? []) : []
+    if (message.role !== "user" && (message.meta?.kind === "result" || message.meta?.kind === "swarm_synthesis")) {
       team.set(message.id, { id: message.id, agent: message.agent, synthesis: message.meta.kind === "swarm_synthesis" })
     }
-    const refs = message.role === "assistant" && message.meta?.projectId === detail.projectId && message.meta?.teamMessages
-    const sources = Array.isArray(refs) ? refs.slice(-400).flatMap(id => team.get(id) ?? []) : []
     return {
       id: message.id,
       role: message.role === "agent" ? "assistant" : message.role,

@@ -179,7 +179,7 @@ function AnswerMessage({
         </span>}
         {briefId && <a className="text-sm text-[var(--dock-ready)] underline" href={"/work?brief="+briefId}>Inspect in Work</a>}
         {!!sources?.length && <details className="text-sm text-[var(--ink-3)]">
-          <summary className="cursor-pointer">Team context ({sources.length})</summary>
+          <summary data-team-context className="cursor-pointer">Team context ({sources.length})</summary>
           <ul className="mt-1">
             {sources.map(({ id, agent, synthesis }) => (
               <li key={id}>

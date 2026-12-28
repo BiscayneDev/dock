@@ -13,9 +13,12 @@ export async function priorTurns(
   const team = new Map<string, string>()
   const candidates = messages.filter(m => {
     if (!m.content.trim()) return false
-    if (m.role === "assistant" || m.role === "user") return true
-    if (!owner?.thread.owned || m.role !== "agent") return false
+    if (m.role === "user") return true
     const { kind, briefId, runId, projectId } = m.meta
+    // Saved specialist HTML is an assistant message too. Classify by kind
+    // before admitting ordinary assistant text into the history.
+    if (m.role === "assistant" && kind !== "result" && kind !== "swarm_synthesis") return true
+    if (!owner?.thread.owned || (m.role !== "agent" && m.role !== "assistant")) return false
     if (projectId !== undefined && projectId !== owner.thread.projectId) return false
     if (kind !== "swarm_synthesis" && !(kind === "result" && typeof runId === "string" && uuid.test(runId))) return false
     if (typeof briefId !== "string" || !uuid.test(briefId)) return false
@@ -45,7 +48,7 @@ export async function priorTurns(
   for (let i = candidates.length - 1; i >= 0; i--) {
     const m = candidates[i]
     let content = m.content
-    if (m.role === "agent") {
+    if (team.has(m.id)) {
       const brief = team.get(m.id)
       if (!brief || !allowed.has(brief)) continue
       const agent = /^[\w-]{1,64}$/.test(m.agent) ? m.agent : "team"
@@ -62,7 +65,7 @@ export async function priorTurns(
     }
     if (content.length > remaining) break
     remaining -= content.length
-    if (m.role === "agent") teamMessages.unshift(m.id)
+    if (team.has(m.id)) teamMessages.unshift(m.id)
     history.unshift({ role: m.role === "user" ? "user" : "assistant", content })
   }
   return { history, teamMessages, shortened }

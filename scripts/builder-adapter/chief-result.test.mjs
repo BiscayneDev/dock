@@ -9,6 +9,7 @@ import { prepare, owner, workspace, peer, other, projects } from "./chief-fixtur
 import { cluster } from "./postgres.mjs"
 import { startPostgrest } from "./postgrest.mjs"
 import { turnKey } from "../../lib/chief-turn.ts"
+import { priorTurns } from "../../lib/chief-history.ts"
 import { fence } from "../../lib/artifact-thread.ts"
 
 const stubs = {
@@ -101,6 +102,15 @@ test("specialist result survives interrupted and concurrent writes in the origin
   const [saved] = done.messages
   assert.equal(saved.conversation_id,origin)
   assert.equal(saved.content,output)
+  assert.equal(saved.role,"assistant")
+  const read = (id,projectId) => priorTurns([saved],{turns:20,chars:12000},
+    {ctx:reader(),thread:{owned:true,id,projectId}})
+  const included = await read(origin,project)
+  assert.deepEqual(included.teamMessages,[saved.id])
+  assert.match(included.history[0].content,/Specialist report from growth/)
+  assert.ok(included.history[0].content.endsWith(output))
+  assert.deepEqual((await read(central,project)).history,[])
+  assert.deepEqual((await read(origin,projects[1])).history,[])
   assert.equal(saved.meta.status,"succeeded")
   assert.equal(saved.meta.spentCents,7)
   assert.equal(saved.meta.artifactVersion,1)

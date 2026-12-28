@@ -54,3 +54,20 @@ test("oversized answer keeps the previous request and both ends without splittin
   assert.deepEqual((await priorTurns(batch,{...limits,turns:1},scope())).teamMessages,[])
   assert.equal((await priorTurns(batch,{turns:400,chars:150000},scope())).history.at(-1).content,long.content)
 })
+
+test("assistant results and synthesis require team scope while ordinary answers remain ordinary",async()=>{
+  const reply=row("assistant","Ordinary")
+  const delivered=row("assistant","Saved HTML",report.meta)
+  const synthesis=row("assistant","Summary",{kind:"swarm_synthesis",briefId})
+  const batch=[reply,delivered,synthesis,row("assistant","Missing run",{kind:"result",briefId}),
+    row("assistant","Broken brief",{kind:"swarm_synthesis",briefId:"malformed"})]
+  const owner=scope()
+  const context=await priorTurns(batch,limits,owner)
+  assert.deepEqual(context.teamMessages,[delivered.id,synthesis.id])
+  assert.equal(context.history.length,3)
+  assert.match(context.history[1].content,/Reference only/)
+  owner.query.data=[]
+  for(const auth of [undefined,scope(false),owner]) {
+    assert.deepEqual((await priorTurns(batch,limits,auth)).history,[{role:"assistant",content:"Ordinary"}])
+  }
+})

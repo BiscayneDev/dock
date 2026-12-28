@@ -1,6 +1,8 @@
 // Use only an isolated Next fixture serving /assistant and /work on loopback.
 // All browser API requests are intercepted. The real Chief and approval routes
 // share disposable PostgreSQL, with synthetic user and model adapters.
+import { randomUUID } from "node:crypto"
+import { fence } from "../../lib/artifact-thread.ts"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import puppeteer from "puppeteer-core"
@@ -193,6 +195,29 @@ test("Chief → one approval with a lost response → Work → original Chief re
       assert.equal(events.filter(row => row.kind === event).length,1,event)
     }
     assert.equal((await rows("select id from ledger_entries where run_id=$1 and cost_cents is not null",[runId])).length,1)
+    // Exercise the alternative saved-HTML projection without running a second worker.
+    // chief-result.test.mjs verifies the actual writer and scoped reader.
+    const artifactMessage = randomUUID()
+    const html = "<!doctype html><html><body><h1>Fir timeline</h1><p>Review on Tuesday.</p></body></html>"
+    const meta = {kind:"result",briefId,runId,projectId,status:"succeeded",artifactId:randomUUID(),
+      artifactVersion:1,artifactTitle:"Fir timeline",teamMessages:[artifactMessage]}
+    await rows("insert into messages(id,conversation_id,role,agent,content,meta) values($1,$2,'assistant','growth',$3,$4)",
+      [artifactMessage,thread.id,fence({title:meta.artifactTitle,html}),meta])
+    const answer = randomUUID()
+    await rows("insert into messages(id,conversation_id,role,agent,content,meta) values($1,$2,'assistant','vic','Reviewed the timeline',$3)",
+      [answer,thread.id,{projectId,teamMessages:[artifactMessage,answer]}])
+    await page.reload()
+    await see("Reviewed the timeline")
+    const source = "#turn-"+artifactMessage
+    assert.equal(await page.$(source+" summary[data-team-context]"),null)
+    const toggle = await page.waitForSelector("#turn-"+answer+" summary[data-team-context]")
+    assert.equal(await toggle.evaluate(el=>el.textContent),"Team context (1)")
+    await toggle.focus()
+    for(const key of ["Enter","Tab","Enter"])await page.keyboard.press(key)
+    await page.waitForFunction(id=>document.activeElement.id==="turn-"+id,{},artifactMessage)
+    assert.match(await page.$eval(source,el=>el.innerText),/Saved artifact · v1/)
+    assert.equal(writes.length,3)
+    assert.deepEqual(errors,[])
   } catch (e) {
     console.error({errors,writes,reviews,url:page.url(),screen:await page.evaluate(()=>document.body.innerText.slice(-900))})
     throw e
