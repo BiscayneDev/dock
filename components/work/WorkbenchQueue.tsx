@@ -42,7 +42,7 @@ export function WorkbenchQueue<T extends WorkbenchBrief>({briefs,selectedId,stal
       </div>
     </div>
     {selectedHidden && <p role="status" className="px-3 pt-2 text-xs text-[var(--dock-ink-2)]">Open brief is outside this filter.</p>}
-    <ul className="max-h-[240px] overflow-y-auto min-[1200px]:max-h-[calc(100vh-260px)]">
+    <ul className="max-h-[240px] overflow-y-auto min-[1200px]:max-h-[max(240px,calc(100dvh-570px))]">
       {rows.map(brief=>{
         const phase=workbenchPhase(brief)
         const selected=brief.id===selectedId
