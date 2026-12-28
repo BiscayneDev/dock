@@ -28,7 +28,7 @@ test("offline build contains the exact React label and icon markup used by the w
 test("both renderers consume the same stylesheet, fonts, mark and workstation primitives",()=>{
   assert.match(read("app/globals.css"), /@import "..\/desktop\/workstation.css" \(min-width: 1100px\)/)
   assert.match(read("desktop/index.html"), /href="workstation.css"/)
-  const css = read("desktop/workstation.css") + read("desktop/typography.css")
+  const css = read("desktop/workstation.css") + read("desktop/typography.css") + read("desktop/scenery.css")
   for (const file of ["GeistVF.woff","GeistMonoVF.woff","sail.svg"])
     assert.ok(css.includes('url("./'+file+'")'))
   const local = read("desktop/dock.js")
@@ -54,4 +54,16 @@ test("ordinary launch uses Home and the privileged handler stays with trusted lo
   const resume = native.split('case "resumeWorkspace":')[1].split('case "workspace":')[0]
   assert.match(resume,/window.contentView === web/)
   assert.doesNotMatch(resume,/body\[|URLRequest/)
+})
+
+
+test("compact and wide desktop use a single workspace palette without moving the layout breakpoint",()=>{
+  const scene=read("desktop/scenery.css"), workstation=read("desktop/workstation.css")
+  for(const name of ["sea","selected","brand","canvas","paper","side","ink","muted","accent","input","mark"]){
+    assert.equal((scene.match(new RegExp("--ws-"+name+":","g"))??[]).length,1,name)
+    assert.doesNotMatch(workstation,new RegExp("--ws-"+name+":"))
+  }
+  assert.match(read("app/assistant/Chief.module.css"),/@media\(min-width:890px\)\{\s*\.desk \{\s*--ink:var\(--ws-ink\)/)
+  assert.match(read("components/Sidebar.module.css"),/@media\(min-width:890px\)\{\s*\.rail \{--dock-ink:var\(--ws-brand\)/)
+  assert.match(read("app/globals.css"),/@import "..\/desktop\/workstation.css" \(min-width: 1100px\)/)
 })

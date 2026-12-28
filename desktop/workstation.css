@@ -1,10 +1,6 @@
 /* One workstation stylesheet. Imported by Next and packaged verbatim for the offline view. */
 :root {
 --ws-rail:248px; --ws-compose:692px; --ws-compose-min:132px; --ws-panel:clamp(350px,29vw,490px); --ws-bar:62px;
---ws-sea:#10272b; --ws-selected:#24504a; --ws-rail-text:#becbc9; --ws-brand:#f4f5ec;
---ws-canvas:#fafaf7; --ws-paper:#fffefa; --ws-side:#efefea; --ws-line:#dcded6;
---ws-ink:#192e2c; --ws-muted:#455957; --ws-accent:#126451; --ws-input:#fff;
---ws-mark:url("./sail.svg");
 }
 [data-ws-rail], [data-ws-chief] {font-family:var(--ws-sans);--font-sans:var(--ws-sans);--font-mono:var(--ws-mono)}
 [data-ws-rail][data-compact=false] {width:var(--ws-rail);flex:none}
