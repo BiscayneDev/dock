@@ -1,0 +1,63 @@
+name: Dock complete local app packaging 5f66a5f
+on:
+  push:
+    branches: ['codex/mac-package-smoke-5f66a5f']
+permissions:
+  contents: read
+jobs:
+  package-smoke:
+    if: github.repository == 'BiscayneDev/dock' && github.event.before == '5f66a5fd95d54fcea4e9e299dd4d39b1348d502e'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 5f66a5fd95d54fcea4e9e299dd4d39b1348d502e
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify exact reviewed merged source and build prerequisites
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = 5f66a5fd95d54fcea4e9e299dd4d39b1348d502e
+          test "$(git rev-parse HEAD^{tree})" = 4a23053f0db2dcae5501e58f9af7b9f70bbd0377
+          node --version
+          xcrun swiftc --version
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run desktop checks
+        run: npm run desktop:test
+      - name: Existing Dock app builder with local ad hoc signing only
+        run: npm run desktop:build
+      - name: Verify complete bundle architecture version resources and local signature
+        run: |
+          set -euo pipefail
+          bundle=build/Dock.app
+          plist="$bundle/Contents/Info.plist"
+          resources="$bundle/Contents/Resources"
+          test -x "$bundle/Contents/MacOS/DockDesktop"
+          lipo "$bundle/Contents/MacOS/DockDesktop" -verify_arch arm64
+          plutil -lint "$plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = so.shipyard.dock.desktop
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = 1.2.1
+          test "$(plutil -extract CFBundleVersion raw "$plist")" = 5
+          for item in index.html core.js dock.js power.js routing.js style.css workstation.css GeistVF.woff GeistMonoVF.woff AppIcon.icns SwiftTerm-LICENSE; do
+            test -s "$resources/$item"
+          done
+          test -d "$resources/SwiftTerm_SwiftTerm.bundle"
+          codesign --verify --strict --verbose=2 "$bundle"
+          codesign --display --verbose=2 "$bundle" 2>&1 | grep 'Signature=adhoc'
+      - name: Native offline source instrumented smoke and recovery
+        run: python3 -B desktop/test/offline.py
+      - name: Build and verify temporary local-only zip (never upload)
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/Dock-local-candidate.zip"
+          ditto -c -k --keepParent build/Dock.app "$zip"
+          unzip -t "$zip" > /dev/null
+          shasum -a 256 "$zip"
+          stat -f 'Local zip bytes: %z' "$zip"
+          rm -f "$zip"
+          echo 'Temporary package verified; no artifact published or retained.'
