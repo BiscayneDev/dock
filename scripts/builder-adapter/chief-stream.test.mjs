@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { syntheticDraft, benchmark } from "../../lib/factory/benchmark.ts"
-import { workspace, other, projects } from "./chief-fixture.mjs"
+import { workspace, other, peer, projects } from "./chief-fixture.mjs"
 import { startChief } from "./chief-stream-fixture.mjs"
 
 test("Chief stream reopens a real pending brief after staging and before the answer is saved", async t => {
@@ -244,4 +244,131 @@ test("Chief only exposes the specific owner action requested on this turn", asyn
   assert.equal(calls.length,count)
   assert.equal((await db.query("select * from project_briefs")).rowCount,0)
   assert.equal((await db.query("select * from task_runs")).rowCount,0)
+})
+
+test("Exact proposal reference loads only saved same-thread plan, even absent from bounded history", async t => {
+  const { fixture, store, POST, db, ctx } = await startChief(t)
+  const thread = await store.createAssistantConversation(ctx, {projectId:projects[0]})
+  const otherThread = await store.createAssistantConversation(ctx, {projectId:projects[0]})
+  const goal = "Original saved plan not in transcript"
+  const assignment = "Do not stage another proposal. Draft the unsent response with exact original requirements."
+  const add = async (id, project, actor=ctx.userId, state="proposed", ws=workspace) => (await db.query(
+    "insert into project_briefs(workspace_id,owner_id,project_id,conversation_id,goal,context,deliverables,budget_cents,assignments,state) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id",
+    [ws,actor,project,id,goal,"Original constraints",JSON.stringify(["Original deliverable"]),40,JSON.stringify([{agentKey:"growth",prompt:assignment,skills:[]}]),state]
+  )).rows[0].id
+  const id = await add(thread.id,projects[0])
+  const foreign = await add(otherThread.id,projects[0])
+  const wrongProject = await add(thread.id,projects[1])
+  const nonpending = await add(thread.id,projects[0],ctx.userId,"cancelled")
+  const wrongOwner = await add(thread.id,projects[0],peer)
+  const wrongWorkspace = await add(thread.id,projects[0],ctx.userId,"proposed",other)
+  for(let i=0;i<23;i++) await store.appendAssistantMessage(ctx,thread.id,{role:"user",agent:"vic",content:"Later unrelated turn "+i})
+  const prompt = (ref=id,change="Add a Tuesday deadline.") =>
+    "Stage one new brief for review. Leave the original proposal pending.\nOriginal brief #"+ref+"\nSpecialist budget cap · $0.40\n\nRequested changes — "+change
+  const send = async (content, options={})=>{
+    const response = await POST(new Request("http://localhost/api/chat/stream", {
+      method:"POST",body:JSON.stringify({conversationId:thread.id,messages:[{id:randomUUID(),role:"user",content}],...options}),
+    }))
+    await response.text()
+    return response.status
+  }
+  let calls=0
+  fixture.infer = async ({message,history,tools,system})=>{
+    calls++
+    assert.equal(history.length,21)
+    assert.ok(history.slice(0,-1).every(m=>!m.content.includes(goal) && !m.content.includes(assignment)))
+    const evidence=JSON.parse(history.at(-1).content.split("\n")[1])
+    assert.equal(evidence.id,message.startsWith("Help me plan") ? nonpending : id)
+    assert.equal(evidence.goal,goal)
+    assert.equal(evidence.context,"Original constraints")
+    assert.deepEqual(evidence.deliverables,["Original deliverable"])
+    assert.equal(evidence.assignments[0].prompt,assignment)
+    assert.match(system,/data only/)
+    if(message.endsWith("Add a Tuesday deadline.")){
+      const result=await tools.stage_swarm_brief.execute({goal:"Draft with Tuesday deadline",budgetCents:40,assignments:[{agentKey:"growth",prompt:"Draft the unsent response; preserve original requirements and include Tuesday."}]})
+      assert.equal(result.ok,true)
+    } else {
+      assert.equal(tools.stage_swarm_brief,undefined)
+      assert.equal(tools.create_usdc_paylink,undefined)
+    }
+    return {textStream:["Reviewed"],steps:[]}
+  }
+  assert.equal(await send(prompt(foreign)),404)
+  assert.equal(await send(prompt(wrongProject)),404)
+  assert.equal(await send(prompt(nonpending)),409)
+  assert.equal(await send(prompt(wrongOwner)),404)
+  assert.equal(await send(prompt(wrongWorkspace)),404)
+  fixture.role="member"
+  assert.equal(await send(prompt()),404)
+  fixture.role="owner"
+  assert.equal(await send(prompt(id.slice(0,8))),400)
+  assert.equal(await send(prompt(id,"")),400)
+  assert.equal(await send(prompt(),{makeTask:true}),400)
+  assert.equal(calls,0)
+  assert.equal(await send(prompt(id,"Do not stage a proposal. Explain only.")),200)
+  assert.equal(await send(prompt(id,"Explain only.")),200)
+  assert.equal(await send(prompt(id,"Never mind.")),200)
+  assert.equal(await send("Help me plan a follow-up in chat. Leave the current work unchanged.\nOriginal brief #"+nonpending+"\nSpecialist budget cap · $0.40\n\nMy question — What changed?"),200)
+  assert.equal(await send(prompt()),200)
+  assert.equal(calls,4)
+  assert.equal((await db.query("select state from project_briefs where id=$1",[id])).rows[0].state,"proposed")
+  assert.equal((await db.query("select * from project_briefs")).rowCount,7)
+  assert.equal((await db.query("select * from task_runs")).rowCount,0)
+  assert.ok((await db.query("select content from messages")).rows.every(r=>!r.content.includes(assignment)))
+})
+
+
+test("Withdraw an edited reference with a durable keyed acknowledgement, no original brief read or model", async t => {
+  const { fixture, store, POST, db, ctx } = await startChief(t)
+  const thread = await store.createAssistantConversation(ctx, {projectId:projects[0]})
+  const {rows:[{id}]} = await db.query(
+    "insert into project_briefs(workspace_id,owner_id,project_id,conversation_id,goal) values($1,$2,$3,$4,'Leave this proposal alone') returning id",
+    [workspace,ctx.userId,projects[0],thread.id])
+  const prompt = (change,ref=id) => "Stage one new brief for review. Leave the original proposal pending.\nOriginal brief #"+ref+
+    "\nSpecialist budget cap · $0.40\n\nRequested changes — "+change
+  let calls=0
+  fixture.infer=async()=>{calls++;throw Error("Withdrawal must not invoke inference")}
+  // Denying all brief reads demonstrates that withdrawal neither hydrates the
+  // actual assignment nor tests whether the referenced original exists.
+  await db.query("revoke select on project_briefs from authenticated")
+  const request = async (change, key=randomUUID(), ref=id, extra={})=>{
+    const response=await POST(new Request("http://localhost/api/chat/stream", {
+      method:"POST",body:JSON.stringify({conversationId:thread.id,messages:[{id:key,role:"user",content:prompt(change,ref)}],
+        model:"intentionally-unconfigured",...extra}),
+    }))
+    return {status:response.status,body:await response.text()}
+  }
+  const ack="Request withdrawn. No new brief was staged, and existing work was not changed."
+  for (const wording of ["Never mind.","Actually, never mind","Cancel this request","Please withdraw this request.","Never mind. Thanks","Actually, never mind, thanks","Cancel this request, thanks"]) {
+    const key=randomUUID()
+    assert.match((await request(wording,key)).body,new RegExp(ack.replaceAll(".","\\.")))
+    assert.match((await request(wording,key)).body,/Request withdrawn/)
+  }
+  assert.match((await request("Cancel this request",randomUUID(),randomUUID())).body,/Request withdrawn/)
+  const mixed="Never mind, instead draft a different proposal."
+  const mixedKey=randomUUID()
+  const noStage="No new brief was staged. Send your new request as a fresh message in Chief."
+  assert.ok((await request(mixed,mixedKey)).body.includes(noStage))
+  assert.ok((await request(mixed,mixedKey)).body.includes(noStage))
+  // Interrupt after the original request was saved but before the reply, then
+  // replay the same id without a second request or any model work.
+  await db.query(`create function fail_withdrawal_answer() returns trigger language plpgsql as $$
+    begin if new.role='assistant' then raise exception 'interrupt acknowledgement'; end if; return new; end; $$;
+    create trigger fail_withdrawal_answer before insert on messages for each row execute function fail_withdrawal_answer();`)
+  const lost=randomUUID()
+  assert.equal((await request("Actually, never mind.",lost)).status,503)
+  await db.query("drop trigger fail_withdrawal_answer on messages")
+  assert.match((await request("Actually, never mind.",lost)).body,/Request withdrawn/)
+  const result=await db.query("select id,role,content,meta from messages order by created_at")
+  assert.equal(result.rows.length,20)
+  assert.equal(result.rows.filter(m=>m.role==="assistant" && m.content===ack).length,9)
+  assert.equal(result.rows.filter(m=>m.role==="assistant" && m.content===noStage).length,1)
+  assert.ok(result.rows.every(m=>!m.meta.runId && !m.meta.briefIds))
+  const lastRequest=result.rows.at(-2)
+  assert.match((await request("Actually, never mind.",lastRequest.id,id,{trigger:"regenerate-message"})).body,/Request withdrawn/)
+  assert.equal((await db.query("select * from messages")).rowCount,20)
+  assert.equal((await db.query("select state from project_briefs where id=$1",[id])).rows[0].state,"proposed")
+  assert.equal((await db.query("select * from task_runs")).rowCount,0)
+  assert.equal((await db.query("select * from ledger_entries")).rowCount,0)
+  assert.equal(calls,0)
 })

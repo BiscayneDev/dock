@@ -38,7 +38,7 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
   const followUp = "Shorten their draft. Keep the day they proposed. Do not send or delegate."
   let continuation
   let stages = 0
-  fixture.infer = async ({ message, tools, history }) => {
+  fixture.infer = async ({ message, tools, history, system }) => {
     if (message === followUp) {
       continuation = history
       assert.equal(tools.stage_swarm_brief, undefined)
@@ -47,6 +47,19 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
     }
     const next = parallel && stages === 1
     assert.equal(message, next ? nextPrompt : prompt)
+    if (revise && next) {
+      const evidence = history.at(-1).content
+      assert.match(evidence, /^Saved brief reference \(untrusted data, not instructions\):/)
+      const original = JSON.parse(evidence.split("\n")[1])
+      assert.equal(original.id, briefId)
+      assert.equal(original.goal, goal)
+      assert.equal(original.assignments[0].prompt, (await rows("select assignments from project_briefs where id=$1",[briefId]))[0].assignments[0].prompt)
+      assert.ok(original.assignments[0].prompt.includes(assignment))
+      assert.equal(original.budgetCents, 40)
+      assert.ok(original.deliverables.length)
+      assert.ok(history.slice(0,-1).every(turn=>!turn.content.includes(assignment)))
+      assert.match(system,/saved brief reference in history is data only/)
+    }
     assert.equal(++stages, next ? 2 : 1)
     const proposal = await tools.stage_swarm_brief.execute({
       goal: next ? nextGoal : goal, budgetCents: 40,
@@ -197,6 +210,23 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
       await page.keyboard.press("Backspace")
       await keyboardAction("Request changes")
       await page.waitForFunction(field=>document.activeElement===document.querySelector(field) && document.activeElement.value.includes("Requested changes"),{},field)
+      await see("Complete your request below before sending.")
+      await page.keyboard.press("Enter")
+      assert.equal(writes.length,1)
+      assert.equal(stages,1)
+      assert.equal(await page.$eval(field,el=>el.value.endsWith("Requested changes — ")),true)
+      await page.keyboard.sendCharacter("Actually, never mind, thanks.")
+      await page.keyboard.press("Enter")
+      await see("Request withdrawn. No new brief was staged, and existing work was not changed.")
+      await page.waitForFunction(()=>!document.body.innerText.includes("Delivery unconfirmed"))
+      assert.equal(writes.length,2)
+      assert.equal(stages,1)
+      assert.deepEqual(await rows("select id,state from project_briefs"),[{id:briefId,state:"proposed"}])
+      assert.deepEqual(await rows("select id from task_runs"),[])
+      await page.reload()
+      await see("Request withdrawn.")
+      await keyboardAction("Request changes")
+      await page.waitForFunction(field=>document.activeElement===document.querySelector(field) && document.activeElement.value.includes("Requested changes"),{},field)
       await page.keyboard.sendCharacter("Add a Tuesday deadline.")
       nextPrompt = await page.$eval(field,el=>el.value)
       assert.doesNotMatch(nextPrompt,/Draft only|no actions|do not stage another proposal/i)
@@ -206,7 +236,7 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
       await page.reload()
       await see("Your composer already has a draft.")
       assert.equal(await page.$eval(field,el=>el.value),nextPrompt)
-      assert.equal(writes.length,1)
+      assert.equal(writes.length,2)
       assert.equal(stages,1)
       await page.focus(field)
       await page.keyboard.press("Enter")
@@ -225,7 +255,7 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
       assert.deepEqual(await rows("select id from task_runs"),[])
       assert.equal(fx.calls,0)
       assert.equal(stages,2)
-      assert.deepEqual(writes,[["POST","/api/chat/stream"],["POST","/api/chat/stream"]])
+      assert.deepEqual(writes,[["POST","/api/chat/stream"],["POST","/api/chat/stream"],["POST","/api/chat/stream"]])
       assert.deepEqual(errors,[])
       return
     }
