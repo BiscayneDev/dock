@@ -658,6 +658,8 @@ function WorkInner({ replay, boardScope }: { replay?: React.ReactNode; boardScop
           <SwarmPanel
             key={reviewBriefId ?? "recent"}
             reviewBriefId={reviewBriefId}
+            boardScope={boardScope}
+            onScopeChanged={refreshScope}
             autoProposeLaunch={Boolean(arrival) && !venturesLoading && !ventureError && (!arrival?.projectId || arrival.projectId === activeVenture?.projectId)}
             composerInputRef={swarmComposerRef}
             activeProjectId={activeVenture?.projectId ?? null}
