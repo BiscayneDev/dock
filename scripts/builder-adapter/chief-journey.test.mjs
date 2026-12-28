@@ -27,12 +27,13 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
   const revise = journey === "revise"
   const parallel = journey !== "single"
   const assignment = revise
-    ? "Draft an unsent reply to Fir. Include the proposed product launch, the pilot goals, the review timeline, the terms both parties have already agreed to and an explicit list of open questions for the product lead. Leave out private account numbers."
+    ? "Draft only; no actions. Do not stage another proposal. Draft an unsent reply to Fir. Include the proposed product launch, the pilot goals, the review timeline, the terms both parties have already agreed to and an explicit list of open questions for the product lead. Leave out private account numbers."
     : "Draft an unsent reply to Fir."
   const nextGoal = revise ? "Fir follow-up with Tuesday deadline" : "Prepare a Fir launch checklist"
   let nextPrompt = "Stage one proposed brief for Growth to prepare a Fir launch checklist."
   const jobs = []
   let hideFirst=false
+  let wrongScope
   let offline
   const followUp = "Shorten their draft. Keep the day they proposed. Do not send or delegate."
   let continuation
@@ -105,6 +106,10 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
       return json(detail)
     }
     if (path === "/api/conversations") return json([thread,other])
+    if (wrongScope && path === "/api/briefs/"+briefId) {
+      const data = await (await api.progress(req,params(briefId))).json()
+      return json({...data, ...wrongScope, goal:"Wrong scope proposal"})
+    }
     if (offline && path === "/api/briefs/"+offline) return q.respond({status:503})
     if (path.startsWith("/api/briefs/")) return respond(await api.progress(req, params(path.split("/").at(-1))))
     if (path === "/api/swarm") {
@@ -163,7 +168,19 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
       await page.keyboard.press("Enter")
     }
     if (revise) {
-      await keyboardAction("Assignments & deliverables")
+      for (const mismatch of [{projectId: projects[1]}, {conversationId:other.id}]) {
+        wrongScope = mismatch
+        await page.reload()
+        await see("This brief is unavailable.")
+        assert.equal(await page.evaluate(()=>document.body.innerText.includes("Wrong scope proposal")),false)
+        assert.equal(await page.$('section[aria-label^="Swarm brief"]'),null)
+      }
+      wrongScope = undefined
+      await page.reload()
+      await see("Approve in background")
+      const section = 'section[aria-label^="Swarm brief"]'
+      assert.equal(await page.$$eval(section+" summary",els=>els.length),1)
+      await keyboardAction("Inspect 1 specialist assignment & deliverables")
       const [original] = await rows("select assignments, deliverables from project_briefs")
       const details = await page.$eval("details[open] summary", el=>el.parentElement.textContent)
       assert.ok(details.includes(original.assignments[0].prompt))
@@ -182,8 +199,9 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
       await page.waitForFunction(field=>document.activeElement===document.querySelector(field) && document.activeElement.value.includes("Requested changes"),{},field)
       await page.keyboard.sendCharacter("Add a Tuesday deadline.")
       nextPrompt = await page.$eval(field,el=>el.value)
-      assert.ok(nextPrompt.includes(assignment))
-      assert.ok(nextPrompt.includes(goal) && nextPrompt.includes(briefId.slice(0,8)) && nextPrompt.endsWith("Add a Tuesday deadline."))
+      assert.doesNotMatch(nextPrompt,/Draft only|no actions|do not stage another proposal/i)
+      assert.equal(nextPrompt.includes(assignment),false)
+      assert.ok(!nextPrompt.includes(goal) && nextPrompt.includes(briefId) && nextPrompt.endsWith("Add a Tuesday deadline."))
       await page.setViewport({width:890,height:620})
       await page.reload()
       await see("Your composer already has a draft.")
@@ -247,7 +265,7 @@ for (const journey of ["single","parallel","revise"]) test(journey === "revise" 
       await see("Current work continues.")
       await keyboardAction("Draft follow-up")
       await page.waitForFunction(field=>document.querySelector(field).value.includes("My question"),{},field)
-      assert.ok((await page.$eval(field,el=>el.value)).includes(goal))
+      assert.ok((await page.$eval(field,el=>el.value)).includes(briefId))
       assert.equal(writes.length,4)
       const [a,b]=jobs
       assert.notEqual(a.run,b.run)

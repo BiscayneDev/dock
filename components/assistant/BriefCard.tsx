@@ -90,9 +90,9 @@ function followUp(brief: BriefView) {
   return [
     proposal ? "Stage one new brief for review. Leave the original proposal pending."
       : "Help me plan a follow-up in chat. Leave the current work unchanged.",
-    `Original brief #${brief.id.slice(0,8)} · ${brief.goal}`,
-    ...brief.assignments.map(a => agentLabel(a.agentKey) + " assignment · " + a.prompt),
-    ...brief.deliverables.map(item => "Deliverable · " + item),
+    // Chief parses the entire editable command for user intent. Keep model
+    // prose (including the goal) on the card, outside that authority boundary.
+    `Original brief #${brief.id}`,
     "Specialist budget cap · " + money(brief.budgetCents),
     "",
     proposal ? "Requested changes — " : "My question — ",
@@ -107,8 +107,9 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist, compos
   worklist?: ThreadWork
   composer?: BriefComposer
 }) {
-  const conversationId = worklist?.conversationId
-  const projectId = worklist?.projectId
+  const scope = worklist ?? composer
+  const conversationId = scope?.conversationId
+  const projectId = scope?.projectId
   const router = useRouter()
   const [brief, setBrief] = useState<BriefView | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -191,7 +192,7 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist, compos
         setError(data.error ?? "Could not update this brief.")
         return
       }
-      if (worklist) return // the scoped poll below reconciles even a lost acknowledgement
+      if (scope) return // the scoped poll below reconciles even a lost acknowledgement
       if (data.brief) setBrief(data.brief)
       else {
         const refreshed = await fetch(`/api/briefs/${briefId}?progress=1`, { cache: "no-store" })
@@ -200,14 +201,14 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist, compos
     } catch {
       setError("Could not confirm the result. Check Work before retrying.")
     } finally {
-      if (worklist) setConfirming(true)
+      if (scope) setConfirming(true)
       setReload(n=>n+1)
       onChange?.()
       setBusy(false)
     }
   }
 
-  if (!brief || (worklist && (brief.conversationId !== conversationId || brief.projectId !== projectId))) {
+  if (!brief || brief.id !== briefId || (scope && (brief.conversationId !== conversationId || brief.projectId !== projectId))) {
     return (
       <div
         className="rounded-[12px] border p-4 text-[13px]"
@@ -221,7 +222,7 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist, compos
   const work = readDeepLinkId(briefId) ? `/work?brief=${briefId}` : "/work"
   const proposed = brief.state === "proposed"
   const live = brief.state === "approved" || brief.state === "running"
-  const inThread = composer && brief.conversationId === composer.conversationId && brief.projectId === composer.projectId
+  const inThread = composer && readDeepLinkId(brief.id) === brief.id
   const interrupted = brief.state === "approved" && brief.runId === null && brief.assignments.length <= 1
   const queued = live && brief.progress?.queued
   const waiting = live && brief.progress?.awaitingApproval
@@ -308,22 +309,35 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist, compos
         ))}
       </div>
 
-      {!home && (proposed || live) && <details className="text-sm leading-relaxed [overflow-wrap:anywhere]" key={briefId}>
-        <summary className="cursor-pointer font-medium">Assignments &amp; deliverables</summary>
-        {brief.assignments.map((assignment,i) => (
-          <div key={i} className="mt-3">
-            <h4 className="font-medium">{agentLabel(assignment.agentKey)}</h4>
-            <p className="whitespace-pre-wrap">{assignment.prompt}</p>
-            {assignment.requiresProposal && <p>Requires a proposal for review.</p>}
-            {!!assignment.skills?.length && <p>Skills · {assignment.skills.join(", ")}</p>}
+      {(brief.assignments.length > 0 || brief.deliverables?.length > 0) && (
+        <details
+          className="rounded-[8px] border px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere]"
+          style={{ borderColor: "var(--dock-line)", backgroundColor: "var(--dock-canvas)" }}
+        >
+          <summary className="cursor-pointer font-medium" style={{ color: "var(--dock-ink)" }}>
+            Inspect {brief.assignments.length} specialist assignment{brief.assignments.length === 1 ? "" : "s"} &amp; deliverables
+          </summary>
+          <div className="mt-2.5 flex flex-col gap-2">
+            {brief.assignments.map((a, i) => (
+              <div key={i} className="border-t pt-2 first:border-t-0 first:pt-0" style={{ borderColor: "var(--dock-line)" }}>
+                <p className="font-medium" style={{ color: "var(--dock-ink-2)" }}>
+                  {agentLabel(a.agentKey)}{a.skills?.length > 0 ? ` · ${a.skills.join(", ")}` : ""}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap" style={{ color: "var(--dock-ink)" }}>
+                  {a.prompt}
+                </p>
+                {a.requiresProposal && <p>Requires a proposal for review.</p>}
+              </div>
+            ))}
+            {!!brief.deliverables?.length && <div>
+              <h4 className="font-medium">Deliverables</h4>
+              <ol className="list-decimal pl-5">{brief.deliverables.map((item,i) =>
+                <li key={i} className="whitespace-pre-wrap">{item}</li>)}</ol>
+            </div>}
           </div>
-        ))}
-        {!!brief.deliverables.length && <>
-          <h4 className="mt-3 font-medium">Deliverables</h4>
-          <ol className="list-decimal pl-5">{brief.deliverables.map((item,i) =>
-            <li key={i} className="whitespace-pre-wrap">{item}</li>)}</ol>
-        </>}
-      </details>}
+        </details>
+      )}
+
       {inThread && (proposed || live) && <div className="border-t border-[var(--dock-line)] pt-3 text-sm">
         <button type="button" className="font-medium underline underline-offset-4 disabled:opacity-50"
           disabled={busy || stale || confirming || !!composer.blocked}
@@ -399,29 +413,6 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist, compos
           </Link>
         )}
       </div>
-
-      {brief.assignments.length > 0 && (
-        <details
-          className="rounded-[8px] border px-3 py-2"
-          style={{ borderColor: "var(--dock-line)", backgroundColor: "var(--dock-canvas)" }}
-        >
-          <summary className="cursor-pointer font-mono text-[11px]" style={{ color: "var(--dock-ink-3)" }}>
-            Inspect {brief.assignments.length} specialist assignments
-          </summary>
-          <div className="mt-2.5 flex flex-col gap-2">
-            {brief.assignments.map((a, i) => (
-              <div key={i} className="border-t pt-2 first:border-t-0 first:pt-0" style={{ borderColor: "var(--dock-line)" }}>
-                <p className="font-mono text-[11px]" style={{ color: "var(--dock-ink-2)" }}>
-                  {agentLabel(a.agentKey)}{a.skills.length > 0 ? ` · ${a.skills.join(", ")}` : ""}
-                </p>
-                <p className="mt-1 whitespace-pre-wrap text-[12px] leading-relaxed" style={{ color: "var(--dock-ink-3)" }}>
-                  {a.prompt}
-                </p>
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
 
       {error && (
         <p role="alert" className="text-[12px]" style={{ color: "var(--dock-danger)" }}>
