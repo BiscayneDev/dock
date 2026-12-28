@@ -12,6 +12,7 @@ import { tinkerIntent } from "./tinker-intent"
 import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
+import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { BriefCard, LedgerPanel } from "./BriefCard"
 import type { ResearchReceipt } from "@/lib/chief-sources"
 import { Prose } from "./Prose"
@@ -566,21 +567,30 @@ export function ChatThread({
     return result
   }, [canEdit,messages,busy])
   const answers = new Map<string,{title:string;open:()=>void}>()
+  const [selectedJob, selectJob] = useState<string>()
   const briefs = new Set<string>()
+  const results = new Map<string,{ runId:string; label:string; open:()=>void }>()
   for (const m of messages) {
     if (m.role !== "assistant" || m === messages.at(-1) && busy) continue
-    const meta = m.metadata as {briefIds?:string[];kind?:string;saved?:SavedArtifact}|undefined
-    for(const id of meta?.briefIds??[]) briefs.add(id)
+    const meta = m.metadata as {briefIds?:string[];kind?:string;saved?:SavedArtifact;briefId?:string;runId?:string;status?:string}|undefined
+    for (const id of meta?.briefIds ?? []) if (readDeepLinkId(id)) briefs.add(id)
     if(!canEdit || meta?.kind==="tinker")continue
     const saved = meta?.saved
     if (saved && side) {
       answers.set(saved.id, { title: saved.title + " · v" + saved.version, open: () => setReview({id:saved.id,version:saved.version}) })
     }
     const source=sources.get(m.id)
+    if (meta?.kind === "result" && meta.briefId && meta.runId && (!meta.status || meta.status === "succeeded")) {
+      if (saved) results.set(meta.briefId, { runId:meta.runId, label:"Open v"+saved.version,
+        open:()=>setReview({id:saved.id,version:saved.version}) })
+      else if (source) results.set(meta.briefId, { runId:meta.runId, label:"Edit result", open:()=>void openDraft(m.id,source) })
+    }
     if(source && !saved && !meta?.briefIds?.length) answers.set(m.id,{
       title:source.replace(/[*#]/g,"").split("\n")[0],open:()=>void openDraft(m.id,source),
     })
   }
+  const jobs = [...briefs].reverse()
+  const activeJob = selectedJob && briefs.has(selectedJob) ? selectedJob : jobs[0]
   const uncertain = local.sending
   return (
     <div data-station-body className="flex min-h-0 flex-1">
@@ -759,7 +769,14 @@ export function ChatThread({
       answers={[...answers.values()].reverse()} propose={uncertain ? undefined : makeTask}
       activity={side && <>
         <ApprovalCards conversationId={conversationId} refreshKey={refreshKey}/>
-        {[...briefs].reverse().map(id=><BriefCard key={id} briefId={id} onSettled={onRefresh}/>)}
+        {jobs.length > 0 && <div className="flex flex-col" role="group" aria-label="Work in this chat">
+          {jobs.length > 1 && <p className={styles.label}>Work in this chat ({jobs.length})</p>}
+          {jobs.map(id => <BriefCard key={id} briefId={id} onSettled={busy ? undefined : onRefresh}
+            worklist={jobs.length > 1 ? {
+              conversationId, projectId:projectId ?? null, selected:activeJob === id,
+              select:()=>selectJob(id), result:results.get(id), paused:busy || queueing,
+            } : undefined}/>)}
+        </div>}
         {projectId && <LedgerPanel projectId={projectId} refreshKey={refreshKey}/>}
       </>}/>}
     </div>
