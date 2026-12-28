@@ -36,10 +36,12 @@ export interface ShipyardCallRecord {
 
 export interface ShipyardCapture {
   calls: ShipyardCallRecord[]
+  /** Durable callers choose false: a lost response may hide a billable dispatch. */
+  allowRouteFallback?: boolean
 }
 
-export function createShipyardCapture(): ShipyardCapture {
-  return { calls: [] }
+export function createShipyardCapture(options: { allowRouteFallback?: boolean } = {}): ShipyardCapture {
+  return { calls: [], allowRouteFallback: options.allowRouteFallback ?? true }
 }
 
 function finiteOrNull(value: unknown): number | null {
@@ -242,8 +244,19 @@ export function createCapturingFetch(baseUrl: string, capture: ShipyardCapture, 
       }
     }
 
-    let res = await transport(input, nextInit)
-    if ((res.status === 404 || res.status >= 500) && autoBodyObj && init) {
+    let res: Response
+    try {
+      res = await transport(input, nextInit)
+    } catch (error) {
+      // A rejected transport does not prove the provider received or billed nothing.
+      // Preserve unknown cost and record when this local attempt ended.
+      record.endedAt = new Date().toISOString()
+      throw error
+    }
+    // A 404 or 5xx is not proof a dispatch was free. Durable caller policy must
+    // override this legacy interactive routing fallback even when the model SDK
+    // itself uses maxRetries: 0; that setting cannot control this fetch wrapper.
+    if (capture.allowRouteFallback !== false && (res.status === 404 || res.status >= 500) && autoBodyObj && init) {
       try {
         const fallbackBody = {
           ...autoBodyObj,
