@@ -32,5 +32,15 @@ globalThis.DockRouting = (() => {
     if (!/^B\b/i.test(clean))return 0
     return 1+Number(/log[ -]?in|sign[ -]?in|access|auth/i.test(clean))+Number(clean.split(/\s+/).length<=10)
   }
-  return {route,rank,grade}
+  // A native launch acknowledgment is not an agent result or proof of authentication.
+  function handoffMessage(tool, receipt) {
+    const name = ({codex:"Codex",claude:"Claude Code"})[tool]
+    if (!name) throw Error("Choose a coding tool.")
+    if (receipt?.tool !== tool) return "Couldn’t confirm the handoff. Check the terminal before trying again."
+    if (receipt.kind === "terminalOpened") return name+" terminal opened. Continue in that terminal. No result has been received by Dock."
+    if (receipt.kind === "setupOpened") return name+" setup opened. No task was sent."
+    if (receipt.kind === "cancelled") return "Folder selection cancelled. No task was sent."
+    return "Couldn’t confirm the handoff. Check the terminal before trying again."
+  }
+  return {route,rank,grade,handoffMessage}
 })()

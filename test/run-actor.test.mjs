@@ -15,6 +15,10 @@ registerHooks({
       if (!/\.[cm]?[jt]sx?$/.test(url.pathname)) url = new URL(url.href + ".ts");
       return nextResolve(url.href, context);
     }
+    if (context.parentURL?.startsWith(new URL("../lib/", import.meta.url).href) &&
+        /^\.\.?\//.test(specifier) && !/\.[cm]?[jt]sx?$/.test(specifier)) {
+      return nextResolve(specifier + ".ts", context);
+    }
     return nextResolve(specifier, context);
   },
 });

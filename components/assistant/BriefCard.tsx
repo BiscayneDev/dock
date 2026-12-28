@@ -7,6 +7,7 @@ import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { useEffect, useRef, useState } from "react"
 import { ArrowRight, Check, Loader2, ScrollText, X } from "lucide-react"
 import { agentLabel } from "@/lib/tasks"
+import styles from "./Station.module.css"
 
 // Task / Swarm Brief cards and the project ledger (central thread v1 + Chief executive tools).
 // Proposed briefs stay at $0.00 spent until the owner approves inline or opens Work to stream all 4 specialists live.
@@ -20,6 +21,8 @@ export interface AssignmentView {
 }
 
 export interface BriefView {
+  conversationId?: string | null
+  projectId?: string | null
   progress?: CrewProgress & { queued?:boolean; awaitingApproval?:boolean; partial?:boolean; meteredCostUsd?:number|null }
   id: string
   runId?: string | null
@@ -63,12 +66,32 @@ const RISK_LABEL: Record<string, string> = {
 
 const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
 
-export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolean; onChange?:()=>void; briefId: string; onSettled?: () => void }) {
+// One card per brief continues to own its existing progress poll, including
+// when another brief is selected. No second status cache or polling loop.
+type ThreadWork = {
+  conversationId: string
+  projectId: string | null
+  selected: boolean
+  select: () => void
+  result?: { runId: string; label: string; open: () => void }
+  paused: boolean
+}
+
+export function BriefCard({ briefId, onSettled, home, onChange, worklist }: {
+  home?: boolean
+  onChange?: () => void
+  briefId: string
+  onSettled?: () => void
+  worklist?: ThreadWork
+}) {
+  const conversationId = worklist?.conversationId
+  const projectId = worklist?.projectId
   const router = useRouter()
   const [brief, setBrief] = useState<BriefView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const [confirming, setConfirming] = useState(false)
   const [stale, setStale] = useState(false)
   const [reload, setReload] = useState(0)
   useEffect(() => {
@@ -90,7 +113,13 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = (await res.json()) as BriefView
         if (cancelled) return
-        if (data.id !== briefId || !Object.hasOwn(STATE_LABEL,data.state)) throw Error("Invalid response")
+        if (data.id !== briefId || (conversationId && (data.conversationId !== conversationId || data.projectId !== projectId))) {
+          setBrief(null)
+          setError("This brief is unavailable.")
+          return
+        }
+        if (!Object.hasOwn(STATE_LABEL,data.state)) throw Error("Invalid response")
+        setConfirming(false)
         setStale(false)
         setError(last => last === "This brief is unavailable." ? null : last)
         setBrief(data)
@@ -109,7 +138,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
       window.removeEventListener("focus", load)
       if (timer) clearTimeout(timer)
     }
-  }, [briefId,reload,home,busy])
+  }, [briefId,reload,home,busy,conversationId,projectId])
 
   const notified = useRef("")
   const refresh = useRef(onSettled)
@@ -139,6 +168,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
         setError(data.error ?? "Could not update this brief.")
         return
       }
+      if (worklist) return // the scoped poll below reconciles even a lost acknowledgement
       if (data.brief) setBrief(data.brief)
       else {
         const refreshed = await fetch(`/api/briefs/${briefId}?progress=1`, { cache: "no-store" })
@@ -147,13 +177,14 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
     } catch {
       setError("Could not confirm the result. Check Work before retrying.")
     } finally {
+      if (worklist) setConfirming(true)
       setReload(n=>n+1)
       onChange?.()
       setBusy(false)
     }
   }
 
-  if (!brief) {
+  if (!brief || (worklist && (brief.conversationId !== conversationId || brief.projectId !== projectId))) {
     return (
       <div
         className="rounded-[12px] border p-4 text-[13px]"
@@ -179,6 +210,9 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
     : brief.state === "succeeded" && !brief.progress?.decision ? "Work finished. Inspect the result in Work."
     : crewUpdate(brief.state, brief.progress)
   const isSwarm = brief.assignments.length >= 2
+  const run = brief.assignments.length === 1 && readDeepLinkId(brief.runId)
+  const result = !stale && brief.state === "succeeded" && run && worklist?.result?.runId === run
+    ? worklist.result : undefined
   const retryRevision = home && brief.state==="failed" && brief.context.startsWith("Revision of ") && !brief.goal.startsWith("Retry ·") && !brief.progress?.decision
   async function retry(){
     setBusy(true)
@@ -190,7 +224,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
     }catch{setError("Couldn’t prepare another pass. No work started.");setBusy(false)}
   }
 
-  return (
+  const detail = (
     <section
       aria-label={`Swarm brief: ${brief.goal}`}
       className="flex flex-col gap-3 rounded-[12px] border p-4"
@@ -255,7 +289,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
           {brief.outputSummary}
         </p>
       )}
-      {retryRevision && <button type="button" disabled={busy || stale} className="dock-action" onClick={retry}>Review retry budget</button>}
+      {retryRevision && <button type="button" disabled={busy || stale || confirming} className="dock-action" onClick={retry}>Review retry budget</button>}
       {!retryRevision && brief.state === "failed" && brief.error && (
         <p className="text-[13px]" style={{ color: "var(--dock-danger)" }}>
           {brief.error}
@@ -263,8 +297,15 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
       )}
 
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {worklist && run && !result && !stale && brief.state === "succeeded" && <>
+          <span className="text-sm">No matching result in this chat.</span>
+          {onSettled && <button type="button" className="text-sm underline" onClick={onSettled}>Refresh result</button>}
+        </>}
+        {result && <button type="button" className="dock-action text-sm" disabled={worklist?.paused}
+          onClick={result.open}>{result.label}</button>}
+        {worklist && run && <Link prefetch={false} className="text-sm underline" href={"/work?run="+run}>Run details</Link>}
         {interrupted && (
-          <button type="button" className="dock-action text-sm" disabled={busy || stale}
+          <button type="button" className="dock-action text-sm" disabled={busy || stale || confirming}
             onClick={() => decide("approve")}>{busy ? "Checking…" : "Resume approved handoff"}</button>
         )}
         {proposed ? (
@@ -278,7 +319,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
             </Link>}
             <button
               type="button"
-              disabled={busy || stale}
+              disabled={busy || stale || confirming}
               onClick={() => decide("approve")}
               className="rounded-[8px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--dock-selection)] disabled:opacity-50"
               style={{ borderColor: "var(--dock-line-2)", color: "var(--dock-ink)" }}
@@ -287,7 +328,7 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
             </button>
             <button
               type="button"
-              disabled={busy || stale}
+              disabled={busy || stale || confirming}
               onClick={() => decide("cancel")}
               className="rounded-[8px] px-2.5 py-1.5 text-[12px] hover:bg-[var(--dock-selection)] disabled:opacity-50"
               style={{ color: "var(--dock-ink-3)" }}
@@ -337,6 +378,17 @@ export function BriefCard({ briefId, onSettled, home, onChange }: { home?:boolea
       )}
     </section>
   )
+  if (!worklist) return detail
+  const phase = stale ? "Last known · " + status : brief.progress?.decision ? "Review needed"
+    : interrupted ? "Check handoff" : brief.progress?.partial ? status + " · Partial" : status
+  return <>
+    <button type="button" className={styles.job} aria-pressed={worklist.selected}
+      onClick={worklist.select} title={brief.goal}>
+      <span>{brief.goal}</span>
+      <small>{phase}</small>
+    </button>
+    {worklist.selected && <div className="order-last mt-3">{detail}</div>}
+  </>
 }
 
 const KIND_LABEL: Record<string, string> = {

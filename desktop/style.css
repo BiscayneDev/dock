@@ -1030,6 +1030,10 @@ body:has(.shell) #drag {width:88px}
 .localStudio .composer textarea {max-height:25vh;resize:none}
 .shell main .composer textarea:focus {outline:none}
 .localStudio .composer select {font-size:13px}
+.localStudio .composer #chiefExecution {flex-shrink:0;max-width:42%;font-weight:550;color:var(--ws-accent)}
+.localStudio .composer .executionHint {flex:1;min-width:0;font-size:12px;color:var(--dim);line-height:1.4}
+.localStudio .composer .executionDetail,.localStudio .composer .handoffNotice {margin:5px 7px 3px;font-size:12px;line-height:1.45;color:var(--dim)}
+.localStudio .composer .handoffNotice {color:var(--ws-accent)}
 .notebook {display:flex;flex-direction:column;width:var(--book);overflow:auto}
 .notebook header button:last-child {margin-left:auto;color:var(--ws-accent)}
 .answerList {border-bottom:1px solid var(--ws-line);margin-bottom:16px}

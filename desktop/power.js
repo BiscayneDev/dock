@@ -1,7 +1,7 @@
 "use strict"
 ;(()=>{
 const view=$("#power"), router=DockRouting
-let machine={}, inventory=[], accounts={}, origin={}, page, goal, choice, current, testing=false, scanning=false, running=false, note="", answer="", error="", ticket=0
+let machine={}, inventory=[], accounts={}, origin={}, page, goal, choice, current, testing=false, scanning=false, running=false, note="", answer="", error="", handoffNotice="", ticket=0
 const pulse='<span class="pulse" aria-hidden="true"><i></i><i></i><i></i></span>'
 const pretty=name=>name.replace(/^llama([0-9.]+):(\d+)b/i,"Llama $1 · $2B").replace(/^qwen([0-9.]+):(\d+)b-instruct/i,"Qwen $1 · $2B Instruct")
 const names={auto:"Automatic",local:"On this Mac",codex:"Codex",claude:"Claude Code",cloud:"Dock Cloud"}
@@ -23,7 +23,7 @@ function frame(content){
    <p>${page==="setup"?"Give your crew the tools you already have. Choose what stays on your Mac.":"Tell Dock what you need. See who will work on it before anything starts."}</p>
    <div class="spec">${[machine.chip,machine.memory&&machine.memory+" GB memory",machine.disk&&machine.disk+" GB free"].filter(Boolean).map(x=>"<span>"+esc(x)+"</span>").join("")}</div></div></section>
    <section class="controls"><nav>${button("setup","Setup",page==="setup"?"on":"")}${button("work","Start work",page==="work"?"on":"")}<span></span>${button("close",icon("x",20)+"<span class='sr'>Close crew setup</span>")}</nav>
-   <main>${content}<div id="powerError" role="alert">${esc(error)}</div></main></section></div>`
+   <main>${content}<div id="powerError" role="alert">${esc(error)}</div><p id="powerHandoff" role="status">${esc(handoffNotice)}</p></main></section></div>`
 }
 function setup(){
   const rec=best(), selected=ranked().find(x=>x.name===current)
@@ -103,7 +103,7 @@ function close(){
 window.dismissPower=close
 window.openPower=async(input={})=>{
   if(view.open)return
-  origin=input;goal=input.goal||"";choice="auto";page=goal?"work":"setup";answer=note=error=""
+  origin=input;goal=input.goal||"";choice="auto";page=goal?"work":"setup";answer=note=error=handoffNotice=""
   view.showModal()
   await scan()
 }
@@ -118,14 +118,18 @@ view.onchange=e=>{
 view.onclick=async e=>{
   const a=e.target.closest("[data-power]")?.dataset.power
   if(!a)return
-  error=""
+  error=handoffNotice=""
   try{
     if(a==="close")return close()
     if(a==="stop"){++ticket;await native("cancel");return}
     if(a==="scan")return await scan()
     if(a==="test")return await test()
     if(a==="ollama"||a==="download"){await native(a==="ollama"?"openOllama":"downloadOllama");return}
-    if(a.startsWith("tool-")){await native("launchTool",{tool:a.slice(5),goal:""});return}
+    if(a.startsWith("tool-")){
+      const tool=a.slice(5)
+      const receipt=await native("launchTool",{tool,goal:""})
+      handoffNotice=router.handoffMessage(tool,receipt);draw();return
+    }
     if(a==="setup"||a==="work"){page=a;draw();return}
     if(a==="use"){
       state.power={...state.power,model:current}
@@ -149,7 +153,8 @@ view.onclick=async e=>{
       try{answer=await native("generate",{model:current,prompt:goal})}
       finally{running=false;draw()}
     }else if(accounts[id]==="account"){
-      await native("launchTool",{tool:id,goal:origin.project?"Project: "+origin.project+"\n"+goal:goal})
+      const receipt=await native("launchTool",{tool:id,goal:origin.project?"Project: "+origin.project+"\n"+goal:goal})
+      handoffNotice=router.handoffMessage(id,receipt);draw()
     }else{page="setup";draw()}
   }catch(err){error=err.message||"Try again.";if($("#powerError"))$("#powerError").textContent=error}
 }

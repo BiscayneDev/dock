@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from "react"
 import Link from "next/link"
 import { RunFeedback } from "./RunFeedback"
+import { WorkbenchQueue } from "./WorkbenchQueue"
+import { canAutoStageArrival, workbenchRows } from "@/lib/workbench"
 import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
 import { extractHtmlPreviewsFromMarkdown } from "@/lib/html-preview-pure"
 import { readDeepLinkId } from "@/lib/dock-deep-links"
@@ -83,6 +85,7 @@ export type HydratedSwarmBrief = SwarmBriefView & {
 export interface SwarmGetResponse {
   canReviewWork: boolean
   workspaceId: string
+  viewerId: string
   chiefName: string | null
   briefs: HydratedSwarmBrief[]
 }
@@ -128,6 +131,8 @@ export interface SwarmPanelProps {
   focusBriefId?: string | null
   onQuickStageTask?: (taskId: PlaybookTaskId) => void
   stagingQuickTaskId?: PlaybookTaskId | null
+  boardScope?: string | null
+  onScopeChanged?: () => void
 }
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
@@ -180,22 +185,6 @@ function runStatusLabel(status: SwarmRunView["status"]): string {
       return "Failed"
     case "cancelled":
       return "Cancelled"
-  }
-}
-
-function briefPillStateLabel(state: SwarmBriefView["state"]): string {
-  switch (state) {
-    case "proposed":
-      return "proposed"
-    case "approved":
-    case "running":
-      return "running"
-    case "succeeded":
-      return "done"
-    case "failed":
-      return "failed"
-    case "cancelled":
-      return "cancelled"
   }
 }
 
@@ -326,6 +315,8 @@ export function SwarmPanel({
   focusBriefId = null,
   onQuickStageTask,
   stagingQuickTaskId = null,
+  boardScope,
+  onScopeChanged,
 }: SwarmPanelProps) {
   const router = useRouter()
   const internalInputRef = useRef<HTMLInputElement | null>(null)
@@ -341,6 +332,9 @@ export function SwarmPanel({
   // A route-pinned review outranks a Playbook selection retained by WorkClient.
   const review = reviewBriefId
   const [reviewError, setReviewError] = useState(false)
+  const [briefListStale, setBriefListStale] = useState(false)
+  const [scopeMismatch, setScopeMismatch] = useState(false)
+  const [snapshotReady, setSnapshotReady] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
 
   const [goalInput, setGoalInput] = useState("")
@@ -364,6 +358,7 @@ export function SwarmPanel({
   const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({})
 
   const fetchSeqRef = useRef(0)
+  const acceptedSnapshotRef = useRef<{seq:number;briefs:HydratedSwarmBrief[]} | null>(null)
   const proposeAttemptedRef = useRef(false)
   const agentsSeededPromiseRef = useRef<Promise<unknown> | null>(null)
   const postActiveBriefIdsRef = useRef<Set<string>>(new Set())
@@ -388,16 +383,45 @@ export function SwarmPanel({
 
   const fetchSwarm = useCallback(async (): Promise<SwarmGetResponse | null> => {
     const seq = ++fetchSeqRef.current
+    acceptedSnapshotRef.current = null
+    setSnapshotReady(false)
     try {
       const res = await fetch(review ? "/api/swarm?review=" + review : "/api/swarm", { cache: "no-store" })
+      // A tab may outlive an account or workspace change. Do not paint a
+      // newly authenticated response into the prior server-keyed Work surface.
+      if (res.status === 401 || res.status === 403) {
+        if (seq === fetchSeqRef.current) {
+          setScopeMismatch(true)
+          setBriefs([])
+          setSelectedBriefId(null)
+          setCanReviewWork(false)
+          onScopeChanged?.()
+        }
+        return null
+      }
       if (!res.ok) throw new Error("Work unavailable")
       const data = (await res.json()) as SwarmGetResponse
       if (seq === fetchSeqRef.current) {
+        if (boardScope !== undefined && (!boardScope || boardScope !== data.viewerId + ":" + data.workspaceId)) {
+          setScopeMismatch(true)
+          setBriefs([])
+          setSelectedBriefId(null)
+          setCanReviewWork(false)
+          onScopeChanged?.()
+          return null
+        }
+        setScopeMismatch(false)
         setCanReviewWork(data.canReviewWork === true)
         setChiefName(typeof data.chiefName === "string" ? data.chiefName : null)
-        const incomingBriefs = Array.isArray(data.briefs) ? data.briefs : []
+        if (!Array.isArray(data.briefs)) throw new Error("Missing recent work")
+        const incomingBriefs = data.briefs
         if (review && (incomingBriefs.length !== 1 || incomingBriefs[0].id !== review)) throw new Error("Review unavailable")
+        if (boardScope && boardScope === data.viewerId + ":" + data.workspaceId) {
+          acceptedSnapshotRef.current = {seq,briefs:incomingBriefs}
+          setSnapshotReady(true)
+        }
         setReviewError(false)
+        setBriefListStale(false)
         setBriefs((prev) => {
           const prevById = new Map(prev.map((item) => [item.id, item]))
           return incomingBriefs.map((item) => {
@@ -418,10 +442,13 @@ export function SwarmPanel({
       }
       return data
     } catch {
-      if (review && seq === fetchSeqRef.current) setReviewError(true)
+      if (seq === fetchSeqRef.current) {
+        if (review) setReviewError(true)
+        else setBriefListStale(true)
+      }
       return null
     }
-  }, [review])
+  }, [review, boardScope, onScopeChanged])
 
   const applyStreamEvent = useCallback((ev: SwarmStreamEvent) => {
     switch (ev.type) {
@@ -745,13 +772,14 @@ export function SwarmPanel({
     [applyStreamEvent],
   )
 
-  const tryAutoProposeLaunch = useCallback(async () => {
+  const tryAutoProposeLaunch = useCallback(async (stillCurrent:()=>boolean) => {
     if (proposeAttemptedRef.current) return
-    proposeAttemptedRef.current = true
     try {
       if (agentsSeededPromiseRef.current) {
         await agentsSeededPromiseRef.current
       }
+      if (!stillCurrent() || proposeAttemptedRef.current || !canAutoStageArrival(acceptedSnapshotRef.current, fetchSeqRef.current, activeProjectId)) return
+      proposeAttemptedRef.current = true
       const res = await fetch("/api/swarm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -811,30 +839,30 @@ export function SwarmPanel({
     return () => window.clearTimeout(timer)
   }, [review, focusBriefId])
 
-  const allNonCancelledBriefs = briefs.filter((b) => b.state !== "cancelled")
   const ventureScopedBriefs = activeProjectId
-    ? allNonCancelledBriefs.filter((b) => b.projectId === activeProjectId)
-    : allNonCancelledBriefs
-  const visibleBriefs =
-    activeProjectId && !showAllWorkspace ? ventureScopedBriefs : allNonCancelledBriefs
+    ? briefs.filter((b) => b.projectId === activeProjectId)
+    : briefs
+  const ventureNonCancelledCount = ventureScopedBriefs.filter(b=>b.state !== "cancelled").length
+  const visibleBriefs = activeProjectId && !showAllWorkspace ? ventureScopedBriefs : briefs
   const otherWorkspaceBriefCount = activeProjectId
-    ? Math.max(0, allNonCancelledBriefs.length - ventureScopedBriefs.length)
+    ? Math.max(0, briefs.length - ventureScopedBriefs.length)
     : 0
 
   // Stage a proposal only if `autoProposeLaunch` turns true after workspace arrival resolves while venture briefs are empty.
   useEffect(() => {
-    if (reviewBriefId || !autoProposeLaunch || initialLoading || ventureScopedBriefs.length > 0 || proposeAttemptedRef.current) {
+    if (reviewBriefId || !autoProposeLaunch || initialLoading || !snapshotReady || scopeMismatch || briefListStale || ventureNonCancelledCount > 0 || proposeAttemptedRef.current) {
       return
     }
+    let cancelled = false
     const timer = window.setTimeout(() => {
-      void tryAutoProposeLaunch()
+      void tryAutoProposeLaunch(()=>!cancelled)
     }, 0)
-    return () => window.clearTimeout(timer)
-  }, [reviewBriefId, autoProposeLaunch, initialLoading, ventureScopedBriefs.length, tryAutoProposeLaunch])
+    return () => {cancelled = true; window.clearTimeout(timer)}
+  }, [reviewBriefId, autoProposeLaunch, initialLoading, snapshotReady, scopeMismatch, briefListStale, ventureNonCancelledCount, tryAutoProposeLaunch])
 
   const activeBrief = review
     ? (reviewError ? null : briefs.find(b => b.id === review))
-    : (selectedBriefId && visibleBriefs.find(b => b.id === selectedBriefId)) || visibleBriefs[0]
+    : (selectedBriefId && visibleBriefs.find(b => b.id === selectedBriefId)) || workbenchRows(visibleBriefs, "all", "")[0]
   const origin = readDeepLinkId(activeBrief?.conversationId)
 
   const activeBriefId = activeBrief?.id ?? null
@@ -843,6 +871,32 @@ export function SwarmPanel({
   const isPostActiveForBrief =
     activeBriefId !== null &&
     (workingBriefId === activeBriefId || approvingBriefId === activeBriefId)
+
+  // Keep selection stable as background briefs change phase. The visible queue
+  // is a selection tool, not another dispatcher.
+  useEffect(() => {
+    if (review || !activeBriefId || selectedBriefId === activeBriefId) return
+    const timer = window.setTimeout(() => setSelectedBriefId(activeBriefId), 0)
+    return () => window.clearTimeout(timer)
+  }, [review, activeBriefId, selectedBriefId])
+
+  const otherLive = !review && visibleBriefs.some(brief => brief.id !== activeBriefId &&
+    (brief.state === "approved" || brief.state === "running"))
+  useEffect(() => {
+    if (review) return
+    let loading = false
+    const refresh = async () => {
+      if (loading || document.visibilityState === "hidden") return
+      loading = true
+      try { await fetchSwarm() } finally { loading = false }
+    }
+    window.addEventListener("focus", refresh)
+    const timer = otherLive ? window.setInterval(refresh, 12000) : null
+    return () => {
+      window.removeEventListener("focus", refresh)
+      if (timer !== null) window.clearInterval(timer)
+    }
+  }, [review, otherLive, fetchSwarm])
 
   // Mid-run reconnect: attach GET /api/swarm/stream?briefId= when viewing a live brief with no active POST stream in this tab.
   useEffect(() => {
@@ -1165,6 +1219,8 @@ export function SwarmPanel({
 
   const chiefDisplayName = chiefName?.trim() || "Chief of Staff"
 
+  if (scopeMismatch) return <p role="status" className="mt-8 text-sm text-[var(--dock-ink-2)]">Workspace changed. Refreshing recent work…</p>
+
   return (
     <section
       id="swarm-panel"
@@ -1193,7 +1249,7 @@ export function SwarmPanel({
             className="font-mono text-[11px] tracking-[0.04em]"
             style={{ color: "var(--dock-ink-2)" }}
           >
-            swarm / dispatch
+            New brief
           </span>
           <Link
             href="/agents"
@@ -1219,10 +1275,10 @@ export function SwarmPanel({
             placeholder={
               activeVentureName
                 ? `Describe an objective for ${activeVentureName}…`
-                : "Describe an objective to stage a 4-agent swarm…"
+                : "Describe the work you want the crew to do…"
             }
             maxLength={280}
-            aria-label="Describe an objective to stage a 4-agent swarm"
+            aria-label="Describe an objective for the crew"
             className="min-h-[36px] min-w-0 flex-1 rounded-[8px] border px-3 py-1.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
             style={{
               backgroundColor: "var(--dock-canvas)",
@@ -1273,7 +1329,7 @@ export function SwarmPanel({
           <div className="mt-2.5 flex items-center justify-between gap-2 border-t pt-2.5" style={{ borderColor: "var(--dock-line)" }}>
             <span className="font-mono text-[11px] tabular-nums" style={{ color: "#6b6b73" }}>
               {showAllWorkspace
-                ? `Showing all ${allNonCancelledBriefs.length} workspace swarms`
+                ? `Showing all ${briefs.length} recent workspace briefs`
                 : `Scoped to ${activeVentureName || "active venture"} · ${ventureScopedBriefs.length} swarm${ventureScopedBriefs.length === 1 ? "" : "s"}`}
             </span>
             <button
@@ -1316,65 +1372,22 @@ export function SwarmPanel({
         </div>
       )}
 
-      {/* Compact switcher pills when multiple recent briefs exist */}
-      {visibleBriefs.length > 1 && (
-        <div
-          role="tablist"
-          aria-label="Recent swarm briefs"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {visibleBriefs.slice(0, 6).map((item) => {
-            const selected = activeBrief?.id === item.id
-            const isRunning = item.state === "approved" || item.state === "running"
-            const isSucceeded = item.state === "succeeded"
-            const isFailed = item.state === "failed"
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => {
-                  setSelectedBriefId(item.id)
-                  setActionError(null)
-                }}
-                className="inline-flex min-h-[32px] max-w-full items-center gap-2 rounded-[8px] border px-2.5 py-1 text-left text-[12px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
-                style={{
-                  backgroundColor: selected ? "var(--dock-panel)" : "var(--dock-canvas)",
-                  borderColor: selected ? "var(--dock-line-2)" : "var(--dock-line)",
-                  color: selected ? "var(--dock-ink)" : "var(--dock-ink-2)",
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-[5px] w-[5px] shrink-0 rounded-full"
-                  style={{
-                    backgroundColor:
-                      isRunning || isSucceeded
-                        ? "var(--dock-ready)"
-                        : isFailed
-                          ? "#f0b9b9"
-                          : "#6b6b73",
-                  }}
-                />
-                <span className="max-w-[200px] truncate">{item.goal}</span>
-                <span
-                  className="shrink-0 font-mono text-[10.5px]"
-                  style={{ color: "#6b6b73" }}
-                >
-                  {briefPillStateLabel(item.state)}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      )}
+      {!review && briefListStale && !visibleBriefs.length && <p role="alert" className="text-sm text-[var(--dock-ink-2)]">Couldn’t load recent work. <button type="button" className="underline" onClick={()=>void fetchSwarm()}>Retry</button></p>}
+
+      <div className={!review && visibleBriefs.length ? "grid min-w-0 gap-3 min-[1200px]:grid-cols-[minmax(225px,280px)_minmax(0,1fr)]" : "min-w-0"}>
+      {!review && visibleBriefs.length > 0 && <WorkbenchQueue
+        briefs={visibleBriefs}
+        selectedId={activeBriefId}
+        stale={briefListStale}
+        onSelect={id=>{ setSelectedBriefId(id); setActionError(null) }}
+        onRefresh={()=>void fetchSwarm()}
+      />}
 
       {/* Active Swarm Brief Card */}
       {activeBrief && (
         <article
           aria-label="Active swarm brief"
-          className="rounded-[10px] border"
+          className="min-w-0 self-start rounded-[10px] border"
           style={{
             backgroundColor: "var(--dock-panel)",
             borderColor: "var(--dock-line-2)",
@@ -2372,6 +2385,7 @@ export function SwarmPanel({
           })()}
         </article>
       )}
+      </div>
     </section>
   )
 }

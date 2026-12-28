@@ -122,6 +122,39 @@ test("Chief stream reopens a real pending brief after staging and before the ans
   assert.equal(fixture.calls, 7)
 })
 
+test("team context follows the original brief and fails before a new turn if scope cannot be checked", async t => {
+  const {fixture,store,POST,db,ctx} = await startChief(t)
+  const thread = await store.createAssistantConversation(ctx,{projectId:projects[0]})
+  const otherThread = await store.createAssistantConversation(ctx,{projectId:projects[0]})
+  const seen = []
+  fixture.infer = async ({history})=>{
+    seen.push(history)
+    return {textStream:["Revised"],steps:[]}
+  }
+  const send = async () => {
+    const res=await POST(new Request("http://localhost/api/chat/stream",{
+      method:"POST",body:JSON.stringify({conversationId:thread.id,messages:[{id:randomUUID(),role:"user",content:"Shorten that draft"}]}),
+    }))
+    await res.text()
+    return res.status
+  }
+  for(const [id,project,content] of [[thread.id,projects[0],"in scope"],[otherThread.id,projects[0],"different thread"],[thread.id,projects[1],"different project"]]){
+    const {rows:[brief]}=await db.query(`insert into project_briefs(workspace_id, owner_id, project_id, conversation_id, goal, state)
+      values($1,$2,$3,$4,'Draft','succeeded') returning id`,[workspace,ctx.userId,project,id])
+    await db.query(`insert into messages(conversation_id,agent,role,content,meta)
+      values($1,'growth','agent',$2,$3)`,[thread.id,content,{kind:"result",briefId:brief.id,runId:randomUUID()}])
+  }
+  assert.equal(await send(),200)
+  assert.equal(seen[0].length,1)
+  assert.match(seen[0][0].content,/in scope/)
+  const count=async()=> (await db.query("select id from messages")).rowCount
+  const before=await count()
+  await db.query("revoke select on project_briefs from authenticated")
+  assert.equal(await send(),503)
+  assert.equal(seen.length,1)
+  assert.equal(await count(),before)
+})
+
 test("Chief only exposes the specific owner action requested on this turn", async t => {
   const {fixture,store,POST,db,ctx} = await startChief(t)
   const {id:conversationId}=await store.createAssistantConversation(ctx,{projectId:projects[0]})

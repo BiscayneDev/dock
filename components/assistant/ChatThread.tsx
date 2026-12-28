@@ -5,13 +5,14 @@ import { useChat, type UIMessage } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import { Copy, Check, RotateCcw, ChevronRight, FilePenLine } from "lucide-react"
 import { agentLabel } from "@/lib/tasks"
-import { getText, type AgentDef, type ProjectOption } from "./shared"
+import { getText, type AgentDef, type ProjectOption, type TeamSource } from "./shared"
 import { TraceWaterfall } from "@/components/runs/TraceWaterfall"
 import type { ConversationEvent, ConversationRun } from "@/lib/conversations"
 import { tinkerIntent } from "./tinker-intent"
 import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
+import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { BriefCard, LedgerPanel } from "./BriefCard"
 import type { ResearchReceipt } from "@/lib/chief-sources"
 import { Prose } from "./Prose"
@@ -126,7 +127,7 @@ const AnswerBody = memo(function AnswerBody({ visible, onRefine, research }: {
 })
 
 function AnswerMessage({
-  research, answerId, saved,
+  research, answerId, saved, sources, historyShortened,
   review,
   edit,
   onRefine,
@@ -146,6 +147,8 @@ function AnswerMessage({
 }: {
   research?: ResearchReceipt
   answerId: string
+  sources?: TeamSource[]
+  historyShortened?: boolean
   saved?: SavedArtifact
   review?: (version?: number) => void
   edit?:()=>void
@@ -167,7 +170,8 @@ function AnswerMessage({
   const [copyLabel, setCopyLabel] = useState("Copy")
   const visible = stripBriefBlocks(text)
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" id={answerId ? "turn-"+answerId : undefined}
+      tabIndex={kind === "result" || kind === "swarm_synthesis" ? -1 : undefined}>
       <div className="flex flex-wrap items-center gap-2">
         <p data-speaker>{agent.name}</p>
         {kind === "result" && <span className="text-sm">
@@ -175,11 +179,26 @@ function AnswerMessage({
             !resultStatus && !saved && text.length >= 2000 ? "Result excerpt" : "Result"}
         </span>}
         {briefId && <a className="text-sm text-[var(--dock-ready)] underline" href={"/work?brief="+briefId}>Inspect in Work</a>}
+        {!!sources?.length && <details className="text-sm text-[var(--ink-3)]">
+          <summary data-team-context className="cursor-pointer">Team context ({sources.length})</summary>
+          <ul className="mt-1">
+            {sources.map(({ id, agent, synthesis }) => (
+              <li key={id}>
+                <button type="button" className="py-1 underline underline-offset-4" onClick={() => {
+                  const source = document.getElementById("turn-"+id)
+                  source?.focus({ preventScroll: true })
+                  source?.scrollIntoView({ block: "center" })
+                }}>{synthesis ? "Team summary" : agentLabel(agent) + " result"}</button>
+              </li>
+            ))}
+          </ul>
+        </details>}
         {!!toolsUsed?.length && <details className="text-xs text-[var(--ink-3)]">
           <summary className="cursor-pointer">{toolsUsed.length} {toolsUsed.length===1?"tool":"tools"}</summary>
           {toolsUsed.map((name,i)=><p key={i} className="py-1">{name.replaceAll("_"," ")}</p>)}
         </details>}
       </div>
+      {historyShortened && <p className="text-sm text-[var(--ink-3)]">Chief saw excerpts of long messages in this reply’s context.</p>}
       {saved && <div className={styles.saved}>
         <button type="button" onClick={() => review?.()} disabled={!review}>
           <FilePenLine size={18} aria-hidden/>
@@ -548,21 +567,30 @@ export function ChatThread({
     return result
   }, [canEdit,messages,busy])
   const answers = new Map<string,{title:string;open:()=>void}>()
+  const [selectedJob, selectJob] = useState<string>()
   const briefs = new Set<string>()
+  const results = new Map<string,{ runId:string; label:string; open:()=>void }>()
   for (const m of messages) {
     if (m.role !== "assistant" || m === messages.at(-1) && busy) continue
-    const meta = m.metadata as {briefIds?:string[];kind?:string;saved?:SavedArtifact}|undefined
-    for(const id of meta?.briefIds??[]) briefs.add(id)
+    const meta = m.metadata as {briefIds?:string[];kind?:string;saved?:SavedArtifact;briefId?:string;runId?:string;status?:string}|undefined
+    for (const id of meta?.briefIds ?? []) if (readDeepLinkId(id)) briefs.add(id)
     if(!canEdit || meta?.kind==="tinker")continue
     const saved = meta?.saved
     if (saved && side) {
       answers.set(saved.id, { title: saved.title + " · v" + saved.version, open: () => setReview({id:saved.id,version:saved.version}) })
     }
     const source=sources.get(m.id)
+    if (meta?.kind === "result" && meta.briefId && meta.runId && (!meta.status || meta.status === "succeeded")) {
+      if (saved) results.set(meta.briefId, { runId:meta.runId, label:"Open v"+saved.version,
+        open:()=>setReview({id:saved.id,version:saved.version}) })
+      else if (source) results.set(meta.briefId, { runId:meta.runId, label:"Edit result", open:()=>void openDraft(m.id,source) })
+    }
     if(source && !saved && !meta?.briefIds?.length) answers.set(m.id,{
       title:source.replace(/[*#]/g,"").split("\n")[0],open:()=>void openDraft(m.id,source),
     })
   }
+  const jobs = [...briefs].reverse()
+  const activeJob = selectedJob && briefs.has(selectedJob) ? selectedJob : jobs[0]
   const uncertain = local.sending
   return (
     <div data-station-body className="flex min-h-0 flex-1">
@@ -688,7 +716,7 @@ export function ChatThread({
                 </div>
               )
             }
-            const meta = message.metadata as {research?:ResearchReceipt;briefId?:string;status?:string;briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
+            const meta = message.metadata as {sources?:TeamSource[];historyShortened?:boolean;research?:ResearchReceipt;briefId?:string;status?:string;briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
             if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
               <p className="whitespace-pre-wrap">{getText(message).replace("Crew access is read-only and can be changed in the card options.", "Manage crew access in artifact options.")}</p>
               {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Open artifact ↗</button>}
@@ -697,6 +725,7 @@ export function ChatThread({
               <AnswerMessage
                 key={message.id}
                 research={meta?.research} answerId={message.id}
+                sources={meta?.sources} historyShortened={meta?.historyShortened}
                 saved={meta?.saved}
                 review={meta?.saved && !busy ? version => setReview({id:meta.saved!.id,version}) : undefined}
                 edit={answers.get(message.id)?.open}
@@ -740,7 +769,14 @@ export function ChatThread({
       answers={[...answers.values()].reverse()} propose={uncertain ? undefined : makeTask}
       activity={side && <>
         <ApprovalCards conversationId={conversationId} refreshKey={refreshKey}/>
-        {[...briefs].reverse().map(id=><BriefCard key={id} briefId={id} onSettled={onRefresh}/>)}
+        {jobs.length > 0 && <div className="flex flex-col" role="group" aria-label="Work in this chat">
+          {jobs.length > 1 && <p className={styles.label}>Work in this chat ({jobs.length})</p>}
+          {jobs.map(id => <BriefCard key={id} briefId={id} onSettled={busy ? undefined : onRefresh}
+            worklist={jobs.length > 1 ? {
+              conversationId, projectId:projectId ?? null, selected:activeJob === id,
+              select:()=>selectJob(id), result:results.get(id), paused:busy || queueing,
+            } : undefined}/>)}
+        </div>}
         {projectId && <LedgerPanel projectId={projectId} refreshKey={refreshKey}/>}
       </>}/>}
     </div>
