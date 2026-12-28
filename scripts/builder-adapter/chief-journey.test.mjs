@@ -11,7 +11,7 @@ import { owner, workspace, projects } from "./chief-fixture.mjs"
 import { setup } from "./specialist-fixture.mjs"
 
 const origin = "http://127.0.0.1:3457"
-for (const parallel of [false,true]) test(parallel ? "Chief → two independent jobs → edit one result while the other runs" : "Chief → one approval with a lost response → Work → original Chief result", {
+for (const journey of ["single","parallel","revise"]) test(journey === "revise" ? "Chief → inspect and redraft a proposal without approving either version" : journey === "parallel" ? "Chief → two independent jobs → edit one result while the other runs" : "Chief → one approval with a lost response → Work → original Chief result", {
   skip: !process.env.DOCK_CHIEF_BROWSER, timeout: 150000,
 }, async t => {
   // Ordinary unmarked execution, no specialist schema, enrollment or dispatch flag.
@@ -24,8 +24,13 @@ for (const parallel of [false,true]) test(parallel ? "Chief → two independent 
   const other = await store.createAssistantConversation(ctx, { projectId, title: "Different project thread" })
   const prompt = "Stage one proposed brief for Growth to draft a follow-up for Fir. Do not send it."
   const goal = "Draft an unsent Fir follow-up"
-  const nextGoal = "Prepare a Fir launch checklist"
-  const nextPrompt = "Stage one proposed brief for Growth to prepare a Fir launch checklist."
+  const revise = journey === "revise"
+  const parallel = journey !== "single"
+  const assignment = revise
+    ? "Draft an unsent reply to Fir. Include the proposed product launch, the pilot goals, the review timeline, the terms both parties have already agreed to and an explicit list of open questions for the product lead. Leave out private account numbers."
+    : "Draft an unsent reply to Fir."
+  const nextGoal = revise ? "Fir follow-up with Tuesday deadline" : "Prepare a Fir launch checklist"
+  let nextPrompt = "Stage one proposed brief for Growth to prepare a Fir launch checklist."
   const jobs = []
   let hideFirst=false
   let offline
@@ -44,7 +49,7 @@ for (const parallel of [false,true]) test(parallel ? "Chief → two independent 
     assert.equal(++stages, next ? 2 : 1)
     const proposal = await tools.stage_swarm_brief.execute({
       goal: next ? nextGoal : goal, budgetCents: 40,
-      assignments: [{ agentKey: "growth", prompt: next ? nextGoal : "Draft an unsent reply to Fir." }],
+      assignments: [{ agentKey: "growth", prompt: next ? nextGoal : assignment }],
     })
     assert.ok(proposal.ok)
     return { textStream: [""], steps: [] }
@@ -150,6 +155,62 @@ for (const parallel of [false,true]) test(parallel ? "Chief → two independent 
     assert.equal(proposals[0].conversation_id, thread.id)
     assert.deepEqual(await rows("select id from task_runs"), [])
     assert.equal(fx.calls, 0)
+    const field = 'textarea[placeholder^="Message"]'
+    const keyboardAction = async text => {
+      const button = await page.waitForFunction(text=>[...document.querySelectorAll("button,summary")]
+        .find(el=>el.innerText.trim()===text && !el.disabled),{},text)
+      await button.asElement().focus()
+      await page.keyboard.press("Enter")
+    }
+    if (revise) {
+      await keyboardAction("Assignments & deliverables")
+      const [original] = await rows("select assignments, deliverables from project_briefs")
+      const details = await page.$eval("details[open] summary", el=>el.parentElement.textContent)
+      assert.ok(details.includes(original.assignments[0].prompt))
+      assert.ok(details.includes(assignment))
+      assert.ok(details.includes(original.deliverables[0]))
+      await page.focus(field)
+      await page.keyboard.sendCharacter("Keep this private")
+      await see("Your composer already has a draft.")
+      await page.evaluate(()=>[...document.querySelectorAll("button")].find(b=>b.innerText==="Request changes").click())
+      assert.equal(await page.$eval(field,el=>el.value),"Keep this private")
+      await page.keyboard.down("Control")
+      await page.keyboard.press("a")
+      await page.keyboard.up("Control")
+      await page.keyboard.press("Backspace")
+      await keyboardAction("Request changes")
+      await page.waitForFunction(field=>document.activeElement===document.querySelector(field) && document.activeElement.value.includes("Requested changes"),{},field)
+      await page.keyboard.sendCharacter("Add a Tuesday deadline.")
+      nextPrompt = await page.$eval(field,el=>el.value)
+      assert.ok(nextPrompt.includes(assignment))
+      assert.ok(nextPrompt.includes(goal) && nextPrompt.includes(briefId.slice(0,8)) && nextPrompt.endsWith("Add a Tuesday deadline."))
+      await page.setViewport({width:890,height:620})
+      await page.reload()
+      await see("Your composer already has a draft.")
+      assert.equal(await page.$eval(field,el=>el.value),nextPrompt)
+      assert.equal(writes.length,1)
+      assert.equal(stages,1)
+      await page.focus(field)
+      await page.keyboard.press("Enter")
+      await see(nextGoal)
+      await page.setViewport({width:1160,height:760})
+      await page.reload()
+      const list = '[aria-label="Work in this chat"] button[aria-pressed]'
+      await page.waitForFunction(list=>document.querySelectorAll(list).length===2,{},list)
+      const both = await rows("select id,state,goal from project_briefs")
+      assert.equal(both.length,2)
+      assert.ok(both.some(b=>b.id===briefId && b.goal===goal))
+      for(const b of both) {
+        assert.equal(b.state,"proposed")
+        assert.ok(await page.$$eval(list,(buttons,b)=>buttons.some(el=>el.textContent.includes(b.goal) && el.textContent.includes(b.id.slice(0,8))),b))
+      }
+      assert.deepEqual(await rows("select id from task_runs"),[])
+      assert.equal(fx.calls,0)
+      assert.equal(stages,2)
+      assert.deepEqual(writes,[["POST","/api/chat/stream"],["POST","/api/chat/stream"]])
+      assert.deepEqual(errors,[])
+      return
+    }
     if (parallel) {
       await page.focus('textarea[placeholder^="Message"]')
       await page.keyboard.sendCharacter(nextPrompt)
@@ -183,6 +244,11 @@ for (const parallel of [false,true]) test(parallel ? "Chief → two independent 
       await page.setViewport({width:1100,height:760})
       await page.reload()
       await choose(goal,"Queued")
+      await see("Current work continues.")
+      await keyboardAction("Draft follow-up")
+      await page.waitForFunction(field=>document.querySelector(field).value.includes("My question"),{},field)
+      assert.ok((await page.$eval(field,el=>el.value)).includes(goal))
+      assert.equal(writes.length,4)
       const [a,b]=jobs
       assert.notEqual(a.run,b.run)
       offline=b.id

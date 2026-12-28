@@ -18,6 +18,7 @@ export interface AssignmentView {
   agentKey: string
   prompt: string
   skills: string[]
+  requiresProposal?: boolean
 }
 
 export interface BriefView {
@@ -77,12 +78,34 @@ type ThreadWork = {
   paused: boolean
 }
 
-export function BriefCard({ briefId, onSettled, home, onChange, worklist }: {
+export type BriefComposer = {
+  conversationId: string
+  projectId: string | null
+  blocked?: string
+  draft: (text: string) => void
+}
+
+function followUp(brief: BriefView) {
+  const proposal = brief.state === "proposed"
+  return [
+    proposal ? "Stage one new brief for review. Leave the original proposal pending."
+      : "Help me plan a follow-up in chat. Leave the current work unchanged.",
+    `Original brief #${brief.id.slice(0,8)} · ${brief.goal}`,
+    ...brief.assignments.map(a => agentLabel(a.agentKey) + " assignment · " + a.prompt),
+    ...brief.deliverables.map(item => "Deliverable · " + item),
+    "Specialist budget cap · " + money(brief.budgetCents),
+    "",
+    proposal ? "Requested changes — " : "My question — ",
+  ].join("\n")
+}
+
+export function BriefCard({ briefId, onSettled, home, onChange, worklist, composer }: {
   home?: boolean
   onChange?: () => void
   briefId: string
   onSettled?: () => void
   worklist?: ThreadWork
+  composer?: BriefComposer
 }) {
   const conversationId = worklist?.conversationId
   const projectId = worklist?.projectId
@@ -198,6 +221,7 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist }: {
   const work = readDeepLinkId(briefId) ? `/work?brief=${briefId}` : "/work"
   const proposed = brief.state === "proposed"
   const live = brief.state === "approved" || brief.state === "running"
+  const inThread = composer && brief.conversationId === composer.conversationId && brief.projectId === composer.projectId
   const interrupted = brief.state === "approved" && brief.runId === null && brief.assignments.length <= 1
   const queued = live && brief.progress?.queued
   const waiting = live && brief.progress?.awaitingApproval
@@ -269,6 +293,7 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist }: {
         {brief.assignments.length > 0 && (
           <span>Crew: {brief.assignments.map((a) => agentLabel(a.agentKey)).join(" · ")}</span>
         )}
+        {inThread && <span>· #{brief.id.slice(0,8)}</span>}
         <span>· Cap {money(brief.budgetCents)}</span>
         {!proposed && <span>{brief.progress?.meteredCostUsd == null ? "Cost unavailable" :
           "Metered samples · $" + brief.progress.meteredCostUsd.toLocaleString("en-US", {maximumFractionDigits:6})}</span>}
@@ -283,6 +308,33 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist }: {
         ))}
       </div>
 
+      {!home && (proposed || live) && <details className="text-sm leading-relaxed [overflow-wrap:anywhere]" key={briefId}>
+        <summary className="cursor-pointer font-medium">Assignments &amp; deliverables</summary>
+        {brief.assignments.map((assignment,i) => (
+          <div key={i} className="mt-3">
+            <h4 className="font-medium">{agentLabel(assignment.agentKey)}</h4>
+            <p className="whitespace-pre-wrap">{assignment.prompt}</p>
+            {assignment.requiresProposal && <p>Requires a proposal for review.</p>}
+            {!!assignment.skills?.length && <p>Skills · {assignment.skills.join(", ")}</p>}
+          </div>
+        ))}
+        {!!brief.deliverables.length && <>
+          <h4 className="mt-3 font-medium">Deliverables</h4>
+          <ol className="list-decimal pl-5">{brief.deliverables.map((item,i) =>
+            <li key={i} className="whitespace-pre-wrap">{item}</li>)}</ol>
+        </>}
+      </details>}
+      {inThread && (proposed || live) && <div className="border-t border-[var(--dock-line)] pt-3 text-sm">
+        <button type="button" className="font-medium underline underline-offset-4 disabled:opacity-50"
+          disabled={busy || stale || confirming || !!composer.blocked}
+          onClick={()=>composer.draft(followUp(brief))}>
+          {proposed ? "Request changes" : "Draft follow-up"}
+        </button>
+        <p className="mt-1 text-[var(--dock-ink-2)]">
+          {composer.blocked || (proposed ? "Edit before sending. This proposal stays pending."
+            : "Current work continues. Your draft won’t change it.")}
+        </p>
+      </div>}
       {home && proposed && <p className="text-xs text-[var(--ink-2)]">The cap covers specialist runs. Chief synthesis is metered separately.</p>}
       {brief.state === "succeeded" && brief.outputSummary && (
         <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]" style={{ color: "var(--dock-ink-2)" }}>
@@ -385,7 +437,7 @@ export function BriefCard({ briefId, onSettled, home, onChange, worklist }: {
     <button type="button" className={styles.job} aria-pressed={worklist.selected}
       onClick={worklist.select} title={brief.goal}>
       <span>{brief.goal}</span>
-      <small>{phase}</small>
+      <small>{phase}<br />#{brief.id.slice(0,8)}</small>
     </button>
     {worklist.selected && <div className="order-last mt-3">{detail}</div>}
   </>

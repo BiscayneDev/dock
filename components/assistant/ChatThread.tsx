@@ -13,7 +13,7 @@ import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
 import { readDeepLinkId } from "@/lib/dock-deep-links"
-import { BriefCard, LedgerPanel } from "./BriefCard"
+import { BriefCard, LedgerPanel, type BriefComposer } from "./BriefCard"
 import type { ResearchReceipt } from "@/lib/chief-sources"
 import { Prose } from "./Prose"
 import { SourceReceipts } from "./SourceReceipts"
@@ -139,7 +139,7 @@ function AnswerMessage({
   runId,
   briefId,
   resultStatus,
-  briefIds,
+  briefIds, briefComposer,
   toolsUsed,
   kind,
   onSettled,
@@ -162,6 +162,7 @@ function AnswerMessage({
   briefId?: string
   resultStatus?: string
   briefIds?: string[]
+  briefComposer?: BriefComposer
   toolsUsed?: string[]
   kind?: string
   onSettled?: () => void
@@ -211,7 +212,7 @@ function AnswerMessage({
       <AnswerBody visible={visible} onRefine={onRefine} research={research?.answerId===answerId?research:undefined} />
       <SourceReceipts receipt={research} answerId={answerId} />
       {briefIds?.map((id) => (
-        <BriefCard key={id} briefId={id} onSettled={onSettled} />
+        <BriefCard key={id} briefId={id} composer={briefComposer} onSettled={onSettled} />
       ))}
       <div className="flex flex-wrap items-center gap-1 pt-1">
         <button
@@ -592,6 +593,16 @@ export function ChatThread({
   const jobs = [...briefs].reverse()
   const activeJob = selectedJob && briefs.has(selectedJob) ? selectedJob : jobs[0]
   const uncertain = local.sending
+  const briefComposer: BriefComposer | undefined = isChief && scope && !tinkering ? {
+    conversationId, projectId:projectId ?? null,
+    blocked: busy || queueing || uncertain ? "Finish the current message first."
+      : background ? "Switch to chat to draft a follow-up."
+      : input || attachments.length || local.reattach ? "Your composer already has a draft. Finish it first."
+      : undefined,
+    draft: text => {
+      if (!chatInput.current) refine(text)
+    },
+  } : undefined
   return (
     <div data-station-body className="flex min-h-0 flex-1">
     {review && <ArtifactReview id={review.id} pinnedVersion={review.version}
@@ -737,6 +748,7 @@ export function ChatThread({
                 runId={(message.metadata as { runId?: string } | undefined)?.runId}
                 briefId={meta?.briefId}
                 resultStatus={meta?.status}
+                briefComposer={briefComposer}
                 briefIds={side ? undefined : meta?.briefIds}
                 toolsUsed={(message.metadata as { toolsUsed?: string[] } | undefined)?.toolsUsed}
                 kind={(message.metadata as { kind?: string } | undefined)?.kind}
@@ -771,7 +783,7 @@ export function ChatThread({
         <ApprovalCards conversationId={conversationId} refreshKey={refreshKey}/>
         {jobs.length > 0 && <div className="flex flex-col" role="group" aria-label="Work in this chat">
           {jobs.length > 1 && <p className={styles.label}>Work in this chat ({jobs.length})</p>}
-          {jobs.map(id => <BriefCard key={id} briefId={id} onSettled={busy ? undefined : onRefresh}
+          {jobs.map(id => <BriefCard key={id} briefId={id} composer={briefComposer} onSettled={busy ? undefined : onRefresh}
             worklist={jobs.length > 1 ? {
               conversationId, projectId:projectId ?? null, selected:activeJob === id,
               select:()=>selectJob(id), result:results.get(id), paused:busy || queueing,
