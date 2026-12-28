@@ -37,3 +37,10 @@ export function workbenchProgress(brief: WorkbenchBrief): string {
   const recorded = brief.runs.filter(run => run.status === "succeeded").length
   return brief.state === "proposed" ? total + (total === 1 ? " specialist" : " specialists") : `${recorded}/${total} recorded complete`
 }
+
+/** Only a completed, still-current, scope-confirmed GET can permit the legacy
+ * onboarding proposal. A cancelled history entry is not existing live work. */
+export function canAutoStageArrival(snapshot: {seq:number; briefs: readonly {state:string;projectId:string|null}[]} | null, latestSeq:number, projectId:string|null): boolean {
+  return snapshot !== null && snapshot.seq === latestSeq &&
+    !snapshot.briefs.some(brief=>brief.state !== "cancelled" && (!projectId || brief.projectId === projectId))
+}
