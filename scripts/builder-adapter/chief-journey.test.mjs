@@ -11,7 +11,7 @@ import { owner, workspace, projects } from "./chief-fixture.mjs"
 import { setup } from "./specialist-fixture.mjs"
 
 const origin = "http://127.0.0.1:3457"
-test("Chief → one approval with a lost response → Work → original Chief result", {
+for (const parallel of [false,true]) test(parallel ? "Chief → two independent jobs → edit one result while the other runs" : "Chief → one approval with a lost response → Work → original Chief result", {
   skip: !process.env.DOCK_CHIEF_BROWSER, timeout: 150000,
 }, async t => {
   // Ordinary unmarked execution, no specialist schema, enrollment or dispatch flag.
@@ -24,6 +24,11 @@ test("Chief → one approval with a lost response → Work → original Chief re
   const other = await store.createAssistantConversation(ctx, { projectId, title: "Different project thread" })
   const prompt = "Stage one proposed brief for Growth to draft a follow-up for Fir. Do not send it."
   const goal = "Draft an unsent Fir follow-up"
+  const nextGoal = "Prepare a Fir launch checklist"
+  const nextPrompt = "Stage one proposed brief for Growth to prepare a Fir launch checklist."
+  const jobs = []
+  let hideFirst=false
+  let offline
   const followUp = "Shorten their draft. Keep the day they proposed. Do not send or delegate."
   let continuation
   let stages = 0
@@ -34,10 +39,12 @@ test("Chief → one approval with a lost response → Work → original Chief re
       const found = history?.some(turn => turn.role === "assistant" && turn.content.includes(fx.output))
       return { textStream: [found ? "Fir, meet Tuesday?" : "Missing the specialist draft."], steps: [] }
     }
-    assert.equal(message, prompt)
-    assert.equal(++stages, 1)
+    const next = parallel && stages === 1
+    assert.equal(message, next ? nextPrompt : prompt)
+    assert.equal(++stages, next ? 2 : 1)
     const proposal = await tools.stage_swarm_brief.execute({
-      goal, budgetCents: 40, assignments: [{ agentKey: "growth", prompt: "Draft an unsent reply to Fir." }],
+      goal: next ? nextGoal : goal, budgetCents: 40,
+      assignments: [{ agentKey: "growth", prompt: next ? nextGoal : "Draft an unsent reply to Fir." }],
     })
     assert.ok(proposal.ok)
     return { textStream: [""], steps: [] }
@@ -66,6 +73,15 @@ test("Chief → one approval with a lost response → Work → original Chief re
     if (method !== "GET") {
       writes.push([method,path])
       assert.equal(method, "POST")
+      if (parallel && path === "/api/chat/stream" && writes.length <= 2) return respond(await POST(req))
+      if (parallel && path === "/api/briefs/"+jobs.at(-1)?.id+"/approve") {
+        const job = jobs.at(-1)
+        const response = await api.approve(req,params(job.id))
+        assert.equal(response.status,201)
+        job.run = (await response.clone().json()).brief.runId
+        job.kicks = fx.kicks.splice(0)
+        return respond(response)
+      }
       if (path === "/api/chat/stream" && [1,3].includes(writes.length)) return respond(await POST(req))
       if (path === "/api/briefs/" + briefId + "/approve" && writes.length === 2) {
         const approval = await api.approve(req, params(briefId))
@@ -78,8 +94,13 @@ test("Chief → one approval with a lost response → Work → original Chief re
       }
       throw Error("Unexpected mutation " + path)
     }
-    if (path === "/api/conversations/" + thread.id) return json(await detailForUser(ctx, thread.id))
+    if (path === "/api/conversations/" + thread.id) {
+      const detail = await detailForUser(ctx, thread.id)
+      if (hideFirst) detail.messages = detail.messages.filter(m=>m.meta?.runId !== jobs[0].run)
+      return json(detail)
+    }
     if (path === "/api/conversations") return json([thread,other])
+    if (offline && path === "/api/briefs/"+offline) return q.respond({status:503})
     if (path.startsWith("/api/briefs/")) return respond(await api.progress(req, params(path.split("/").at(-1))))
     if (path === "/api/swarm") {
       assert.equal(url.search, "?review=" + briefId)
@@ -129,6 +150,91 @@ test("Chief → one approval with a lost response → Work → original Chief re
     assert.equal(proposals[0].conversation_id, thread.id)
     assert.deepEqual(await rows("select id from task_runs"), [])
     assert.equal(fx.calls, 0)
+    if (parallel) {
+      await page.focus('textarea[placeholder^="Message"]')
+      await page.keyboard.sendCharacter(nextPrompt)
+      await page.keyboard.press("Enter")
+      await page.waitForSelector('[aria-label="Work in this chat"] button[aria-pressed]')
+      const choose = async (title,status)=>{
+        const selector=await page.waitForFunction((title,status)=>[...document.querySelectorAll('[aria-label="Work in this chat"] button[aria-pressed]')]
+          .find(b=>b.textContent.includes(title) && b.textContent.includes(status)),{},title,status)
+        await selector.asElement().scrollIntoView()
+        assert.ok(await selector.evaluate(el=>{
+          const r = el.getBoundingClientRect()
+          return r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))
+        }))
+        await selector.asElement().focus()
+        await page.keyboard.press("Enter")
+        await page.waitForFunction(title=>document.querySelector('[aria-label="Work in this chat"] section')?.getAttribute("aria-label")?.endsWith(title),{},title)
+      }
+      const click = async text=>{
+        const el=await page.waitForFunction(text=>[...document.querySelectorAll("button")].find(b=>b.innerText.trim()===text),{},text)
+        await el.asElement().click()
+      }
+      for(const title of [goal,nextGoal]){
+        const [job]=await rows("select id from project_briefs where goal=$1",[title])
+        jobs.push(job)
+        await choose(title,"Proposed")
+        await click("Approve in background")
+        await see("Waiting for a worker")
+        await page.waitForSelector('a[href="/work?run='+job.run+'"]')
+      }
+      assert.equal(fx.calls,0)
+      await page.setViewport({width:1100,height:760})
+      await page.reload()
+      await choose(goal,"Queued")
+      const [a,b]=jobs
+      assert.notEqual(a.run,b.run)
+      offline=b.id
+      await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
+      await see("Last known")
+      offline=null
+      hideFirst=true
+      for(const kick of a.kicks) await kick()
+      await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
+      await choose(goal,"Completed")
+      await see("No matching result in this chat.")
+      assert.equal(await page.evaluate(()=>[...document.querySelectorAll("button")].some(b=>b.innerText==="Edit result")),false)
+      hideFirst=false
+      await click("Refresh result")
+      await click("Edit result")
+      const editor='textarea[aria-label="Working draft"]'
+      const draft=await page.waitForSelector(editor)
+      assert.equal(await draft.evaluate(e=>e.value),fx.output)
+      await draft.focus()
+      await page.keyboard.down("Control")
+      await page.keyboard.press("End")
+      await page.keyboard.up("Control")
+      await page.keyboard.sendCharacter(" Please confirm.")
+      await click("Show activity")
+      await choose(nextGoal,"Queued")
+      await page.waitForSelector('a[href="/work?run='+b.run+'"]')
+      fx.output="Fir launch checklist: confirm scope and timing."
+      for (const kick of b.kicks) await kick()
+      await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
+      await choose(nextGoal,"Completed")
+      await see(fx.output)
+      await click("Return to draft")
+      await page.waitForSelector(editor)
+      assert.match(await page.$eval(editor,e=>e.value),/Tuesday.*Please confirm/)
+      await page.setViewport({width:1440,height:900})
+      await page.reload()
+      await choose(nextGoal,"Completed")
+      await click("Edit result")
+      await page.waitForSelector(editor)
+      assert.equal(await page.$eval(editor,e=>e.value),fx.output)
+      await click("Show activity")
+      await choose(goal,"Completed")
+      await click("Edit result")
+      await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Working draft"]')?.value.includes("Please confirm."))
+      assert.equal(stages,2)
+      assert.equal(writes.length,4)
+      assert.equal(fx.calls,2)
+      assert.deepEqual(errors,[])
+      assert.deepEqual((await rows("select id from task_runs where attempts=1 and status='succeeded'")).map(r=>r.id).sort(),[a.run,b.run].sort())
+      assert.equal((await rows("select id from project_briefs")).length,2)
+      return
+    }
     const approve = await page.waitForFunction(() => [...document.querySelectorAll("button")].find(b => b.innerText.includes("Approve in background")))
     await approve.asElement().click()
     await see("Could not confirm")
