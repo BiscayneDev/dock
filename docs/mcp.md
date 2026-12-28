@@ -4,7 +4,7 @@ Dock exposes a workspace-scoped MCP endpoint at `POST /api/mcp`. Any MCP client 
 
 ## 1. Connect to your existing workspace
 
-As the workspace owner, open **Settings → Connections → Agent access**. Leave **May file runs** unchecked for the first connection. Create a token per client, store it in the client's secret manager, and use the displayed MCP URL. Never paste the token into prompts or tracked config. A new autonomous signup creates a separate workspace.
+As the workspace owner, open **Settings → Connections → Agent access**. Leave **May file runs** unchecked for the first connection. To report completed external work without read access, explicitly select **Report PRs only** instead. Create a token per client. Copy the token to the client's secret store, then choose Codex, Claude Code or Hermes and copy the configuration separately. The configuration contains only a secret variable name, never the token. A new autonomous signup creates a separate workspace.
 
 Start with `dock_today`, then `dock_get_brief` and `dock_get_run` using the returned IDs. Open the exact brief in Dock at `/work?brief=<briefId>` or review a decision at `/inbox?d=<decisionId>`. A read token sees workspace-wide data. Use it only in trusted clients.
 
@@ -50,26 +50,57 @@ Scopes:
 | `read` (default) | All read tools |
 | `file_run` | `dock_file_run` — enqueue a budgeted run |
 | `approve` | Independent Builder verification only, no decision authority |
+| `report` | Dedicated report-only credential; existing external PRs, no reads or runs |
 
 ## 2. Point a client at it
 
-Hermes (`~/.hermes/config.yaml`):
+Open the **Connect your client** panel after creating a token. Use the endpoint supplied by your trusted Dock deployment and keep only its secret variable name in configuration. For a report-only token, the examples below use `DOCK_REPORT_TOKEN`. For other agent credentials, use `DOCK_MCP_TOKEN` and the server name `dock`; remove the report-only tool filters. Never save a plaintext token in checked-in or shared configuration, a chat, or a shell command argument.
+
+**Codex** (~/.codex/config.toml, merge this entry into existing configuration):
+
+```toml
+[mcp_servers.dock_reports]
+url = "https://dock-harness.vercel.app/api/mcp"
+bearer_token_env_var = "DOCK_REPORT_TOKEN"
+enabled_tools = ["dock_report_pr"]
+default_tools_approval_mode = "prompt"
+```
+
+For local Codex, provide the variable to the process that starts Codex using your secret manager. For Codex Cloud, use Settings → Codex Cloud → Personal vault and add a network secret with this name, restricted to the Dock HTTPS host; the chosen environment must request it. Verify live connection and authorization separately before reporting. Source: [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp) and [cloud environment secrets](https://learn.chatgpt.com/docs/environments/cloud-environments).
+
+**Claude Code** (merge the entry into `.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "dock_reports": {
+      "type": "http",
+      "url": "https://dock-harness.vercel.app/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${DOCK_REPORT_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Supply the named variable to Claude Code through your secret store. [Claude Code environment variable expansion](https://code.claude.com/docs/en/mcp#environment-variable-expansion-in-mcp-json).
+
+**Hermes** (merge the entry into ~/.hermes/config.yaml):
 
 ```yaml
 mcp_servers:
-  dock:
-    transport: http
-    url: https://dock-harness.vercel.app/api/mcp
+  dock_reports:
+    url: "https://dock-harness.vercel.app/api/mcp"
     headers:
-      Authorization: "Bearer dock_…"
+      Authorization: "Bearer ${DOCK_REPORT_TOKEN}"
+    tools:
+      include: [dock_report_pr]
 ```
 
-Claude Code:
+Supply the variable using your secret manager. [Hermes MCP runtime substitution](https://hermesagent.com/docs/user-guide/features/mcp).
 
-```bash
-claude mcp add --transport http dock https://dock-harness.vercel.app/api/mcp \
-  --header "Authorization: Bearer dock_…"
-```
+Restart the client. For report-only access, confirm that discovery exposes only `dock_report_pr`. A report-only connection is not a read or execution credential. The client can submit one existing PR after the owner supplies the destination project UUID (see below). The hosted ChatGPT custom-plugin connection uses OAuth, which is not supplied by this token setup.
 
 ## 3. Tools
 
@@ -107,7 +138,7 @@ With the [queued execution path](tinker.md) enabled, use `dock_tinker_build` wit
 
 ## Report a pull request completed outside Dock
 
-As the workspace owner, select **Settings → Connections → Agent access → Report PRs only**. Give the client a recognizable label. Confirm the token starts with `dock-report-v2_` so older readers reject it. Use this dedicated token at the existing `/api/mcp` endpoint. It exposes only `dock_report_pr`. Existing tokens and autonomous signup do not gain this permission. The owner supplies the project UUID from the selected Work project’s `venture` query parameter.
+As the workspace owner, select **Settings → Connections → Agent access → Report PRs only**. Give the client a recognizable label. Confirm the token starts with `dock-report-v2_` so older readers reject it. Use this dedicated token at the existing `/api/mcp` endpoint. It exposes only `dock_report_pr`. Existing tokens and autonomous signup do not gain this permission. The owner opens **Work → Board** on the web, selects the destination project, copies its UUID from the `venture` query parameter, and gives only that project UUID to the client (not the token).
 
 Only share evidence appropriate for everyone in the workspace. For example, pass these arguments to `dock_report_pr`, replacing the example project ID.
 
@@ -126,6 +157,6 @@ No task row is created. Older Board readers have nothing to drag, quote, complet
 
 Each workspace has one card per canonical PR URL, including across projects. On response loss, retry identical input with the same token. Changed evidence, another project or another token conflicts. Never refile as a run. The existing (workspace_id, doc_id) unique constraint prevents concurrent duplicates while the row exists. A direct database deletion permits recreation. Owner, token and project checks run before insertion and cannot atomically fence a concurrent transfer or revocation.
 
-For local regression, run `node --experimental-strip-types --test test/mcp-ownership.test.mjs`. After building, with the existing agency and builder-adapter dependencies installed, set `POSTGREST_BIN` to a local PostgREST executable and `CHROME_PATH` to Chromium. Run `node --test scripts/builder-adapter/mcp-report.test.mjs` from the repo root. Without Chromium the test covers the handler and disposable database only.
+For local regression, run `node --experimental-strip-types --test test/mcp-client-setup.test.mjs test/mcp-ownership.test.mjs`. With the existing agency dependencies and disposable Chromium, set `CHROME_PATH` and run `node --test scripts/builder-adapter/mcp-client-setup-browser.test.mjs` to check Settings at desktop widths with mock credentials and no production requests. After building, with the existing agency and builder-adapter dependencies installed, set `POSTGREST_BIN` to a local PostgREST executable and `CHROME_PATH` to Chromium. Run `node --test scripts/builder-adapter/mcp-report.test.mjs` from the repo root. Without Chromium the test covers the handler and disposable database only.
 
 Use report credentials only with trusted, low-volume clients. There is no per-token quota or immutable audit retention. Restrict or retire superseded previews before rollout, especially the obsolete task-writing preview. Never issue tokens there. That preview rejects the Knowledge-only prefix before digest lookup, even with a shared database. Current builds reject its obsolete report credentials. Revoke any test credentials separately.
