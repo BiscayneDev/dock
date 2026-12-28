@@ -434,7 +434,7 @@ function WorkInner({ replay, boardScope }: { replay?: React.ReactNode; boardScop
   return (
     <div
       className={`relative mx-auto pb-24 pt-2 sm:px-5 lg:px-8 ${
-        activeTab === "board" ? "max-w-[1120px]" : "max-w-[860px]"
+        activeTab === "projects" || reviewBriefId ? "max-w-[860px]" : "max-w-[1120px]"
       }`}
     >
       {/* Top meta row */}
@@ -539,7 +539,7 @@ function WorkInner({ replay, boardScope }: { replay?: React.ReactNode; boardScop
       </div>
 
       {/* Venture switcher bar on Swarms tab */}
-      {activeTab === "swarms" && (
+      {activeTab === "swarms" && !reviewBriefId && (
         <div className="mt-6">
           {ventureError ? <p role="alert">Couldn’t refresh the venture list. Reload before assigning work.</p> : <VentureSwitcher
             ventures={ventures}
@@ -551,7 +551,7 @@ function WorkInner({ replay, boardScope }: { replay?: React.ReactNode; boardScop
       )}
 
       {/* One-time post-onboarding arrival card */}
-      {arrival && (
+      {arrival && !reviewBriefId && (
         <LaunchCard
           goal={arrival.goal}
           onDismiss={dismissArrival}
@@ -591,25 +591,8 @@ function WorkInner({ replay, boardScope }: { replay?: React.ReactNode; boardScop
         </div>
       )}
 
-      {/* 4-Stage Venture Launch Playbook (Idea -> Identity -> Build -> Sell) */}
-      {activeTab === "swarms" && activeVenture && (
-        <div className="mt-6">
-          <VenturePlaybook
-            playbook={activeVenture}
-            stagingTaskId={stagingTaskId}
-            stagingCustomMissionId={stagingCustomMissionId}
-            savingPatch={savingPatch}
-            onOpenWorkshop={() => setWorkshopOpen(true)}
-            onStageTaskSwarm={(taskId) => void handleStageTaskSwarm(taskId)}
-            onStageCustomMission={(missionId) => void handleStageCustomMission(missionId)}
-            onSavePatch={handleSavePlaybookPatch}
-            onFocusBrief={handleFocusBrief}
-          />
-        </div>
-      )}
-
       {/* Golden-path setup bar when Inference is not connected yet (external beta invitees) */}
-      {!arrival && readiness && !readiness.inference.ready && activeTab === "swarms" && (
+      {!arrival && !reviewBriefId && readiness && !readiness.inference.ready && activeTab === "swarms" && (
         <div
           className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border px-4 py-3"
           style={{
@@ -633,10 +616,10 @@ function WorkInner({ replay, boardScope }: { replay?: React.ReactNode; boardScop
         </div>
       )}
 
-      {activeTab === "swarms" && <VenturePnlStrip data={pnlSummary} />}
+      {activeTab === "swarms" && !reviewBriefId && <VenturePnlStrip data={pnlSummary} />}
 
       {/* Clickable Risk -> War Room banner (only rendered when a repo needs attention) */}
-      {riskRepo && activeTab === "swarms" && (
+      {riskRepo && !reviewBriefId && activeTab === "swarms" && (
         <Link
           href={`/projects/${encodeURIComponent(riskRepo.name)}`}
           className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border px-4 py-3 transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65"
@@ -684,6 +667,23 @@ function WorkInner({ replay, boardScope }: { replay?: React.ReactNode; boardScop
             focusBriefId={focusBriefId}
             onQuickStageTask={(taskId) => void handleStageTaskSwarm(taskId)}
             stagingQuickTaskId={stagingTaskId}
+          />
+        </div>
+      )}
+
+      {/* 4-Stage Venture Launch Playbook (Idea -> Identity -> Build -> Sell) */}
+      {activeTab === "swarms" && !reviewBriefId && activeVenture && (
+        <div className="mt-6">
+          <VenturePlaybook
+            playbook={activeVenture}
+            stagingTaskId={stagingTaskId}
+            stagingCustomMissionId={stagingCustomMissionId}
+            savingPatch={savingPatch}
+            onOpenWorkshop={() => setWorkshopOpen(true)}
+            onStageTaskSwarm={(taskId) => void handleStageTaskSwarm(taskId)}
+            onStageCustomMission={(missionId) => void handleStageCustomMission(missionId)}
+            onSavePatch={handleSavePlaybookPatch}
+            onFocusBrief={handleFocusBrief}
           />
         </div>
       )}
