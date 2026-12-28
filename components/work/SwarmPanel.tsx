@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from "react"
 import Link from "next/link"
 import { RunFeedback } from "./RunFeedback"
+import { WorkbenchQueue } from "./WorkbenchQueue"
+import { workbenchRows } from "@/lib/workbench"
 import { InlineHtmlPreview } from "@/components/artifacts/InlineHtmlPreview"
 import { extractHtmlPreviewsFromMarkdown } from "@/lib/html-preview-pure"
 import { readDeepLinkId } from "@/lib/dock-deep-links"
@@ -183,22 +185,6 @@ function runStatusLabel(status: SwarmRunView["status"]): string {
   }
 }
 
-function briefPillStateLabel(state: SwarmBriefView["state"]): string {
-  switch (state) {
-    case "proposed":
-      return "proposed"
-    case "approved":
-    case "running":
-      return "running"
-    case "succeeded":
-      return "done"
-    case "failed":
-      return "failed"
-    case "cancelled":
-      return "cancelled"
-  }
-}
-
 function nextActionKindTag(kind: SwarmActionKind): string {
   switch (kind) {
     case "save_knowledge":
@@ -341,6 +327,7 @@ export function SwarmPanel({
   // A route-pinned review outranks a Playbook selection retained by WorkClient.
   const review = reviewBriefId
   const [reviewError, setReviewError] = useState(false)
+  const [briefListStale, setBriefListStale] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
 
   const [goalInput, setGoalInput] = useState("")
@@ -398,6 +385,7 @@ export function SwarmPanel({
         const incomingBriefs = Array.isArray(data.briefs) ? data.briefs : []
         if (review && (incomingBriefs.length !== 1 || incomingBriefs[0].id !== review)) throw new Error("Review unavailable")
         setReviewError(false)
+        setBriefListStale(false)
         setBriefs((prev) => {
           const prevById = new Map(prev.map((item) => [item.id, item]))
           return incomingBriefs.map((item) => {
@@ -418,7 +406,10 @@ export function SwarmPanel({
       }
       return data
     } catch {
-      if (review && seq === fetchSeqRef.current) setReviewError(true)
+      if (seq === fetchSeqRef.current) {
+        if (review) setReviewError(true)
+        else setBriefListStale(true)
+      }
       return null
     }
   }, [review])
@@ -834,7 +825,7 @@ export function SwarmPanel({
 
   const activeBrief = review
     ? (reviewError ? null : briefs.find(b => b.id === review))
-    : (selectedBriefId && visibleBriefs.find(b => b.id === selectedBriefId)) || visibleBriefs[0]
+    : (selectedBriefId && visibleBriefs.find(b => b.id === selectedBriefId)) || workbenchRows(visibleBriefs, "all", "")[0]
   const origin = readDeepLinkId(activeBrief?.conversationId)
 
   const activeBriefId = activeBrief?.id ?? null
@@ -843,6 +834,32 @@ export function SwarmPanel({
   const isPostActiveForBrief =
     activeBriefId !== null &&
     (workingBriefId === activeBriefId || approvingBriefId === activeBriefId)
+
+  // Keep selection stable as background briefs change phase. The visible queue
+  // is a selection tool, not another dispatcher.
+  useEffect(() => {
+    if (review || !activeBriefId || selectedBriefId === activeBriefId) return
+    const timer = window.setTimeout(() => setSelectedBriefId(activeBriefId), 0)
+    return () => window.clearTimeout(timer)
+  }, [review, activeBriefId, selectedBriefId])
+
+  const otherLive = !review && visibleBriefs.some(brief => brief.id !== activeBriefId &&
+    (brief.state === "approved" || brief.state === "running"))
+  useEffect(() => {
+    if (review) return
+    let loading = false
+    const refresh = async () => {
+      if (loading || document.visibilityState === "hidden") return
+      loading = true
+      try { await fetchSwarm() } finally { loading = false }
+    }
+    window.addEventListener("focus", refresh)
+    const timer = otherLive ? window.setInterval(refresh, 12000) : null
+    return () => {
+      window.removeEventListener("focus", refresh)
+      if (timer !== null) window.clearInterval(timer)
+    }
+  }, [review, otherLive, fetchSwarm])
 
   // Mid-run reconnect: attach GET /api/swarm/stream?briefId= when viewing a live brief with no active POST stream in this tab.
   useEffect(() => {
@@ -1316,65 +1333,22 @@ export function SwarmPanel({
         </div>
       )}
 
-      {/* Compact switcher pills when multiple recent briefs exist */}
-      {visibleBriefs.length > 1 && (
-        <div
-          role="tablist"
-          aria-label="Recent swarm briefs"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {visibleBriefs.slice(0, 6).map((item) => {
-            const selected = activeBrief?.id === item.id
-            const isRunning = item.state === "approved" || item.state === "running"
-            const isSucceeded = item.state === "succeeded"
-            const isFailed = item.state === "failed"
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => {
-                  setSelectedBriefId(item.id)
-                  setActionError(null)
-                }}
-                className="inline-flex min-h-[32px] max-w-full items-center gap-2 rounded-[8px] border px-2.5 py-1 text-left text-[12px] transition-colors hover:bg-[var(--dock-selection)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/65 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-[44px]"
-                style={{
-                  backgroundColor: selected ? "var(--dock-panel)" : "var(--dock-canvas)",
-                  borderColor: selected ? "var(--dock-line-2)" : "var(--dock-line)",
-                  color: selected ? "var(--dock-ink)" : "var(--dock-ink-2)",
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-[5px] w-[5px] shrink-0 rounded-full"
-                  style={{
-                    backgroundColor:
-                      isRunning || isSucceeded
-                        ? "var(--dock-ready)"
-                        : isFailed
-                          ? "#f0b9b9"
-                          : "#6b6b73",
-                  }}
-                />
-                <span className="max-w-[200px] truncate">{item.goal}</span>
-                <span
-                  className="shrink-0 font-mono text-[10.5px]"
-                  style={{ color: "#6b6b73" }}
-                >
-                  {briefPillStateLabel(item.state)}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      )}
+      {!review && briefListStale && !visibleBriefs.length && <p role="alert" className="text-sm text-[var(--dock-ink-2)]">Couldn’t load recent work. <button type="button" className="underline" onClick={()=>void fetchSwarm()}>Retry</button></p>}
+
+      <div className={!review && visibleBriefs.length ? "grid min-w-0 gap-3 min-[1200px]:grid-cols-[minmax(225px,280px)_minmax(0,1fr)]" : "min-w-0"}>
+      {!review && visibleBriefs.length > 0 && <WorkbenchQueue
+        briefs={visibleBriefs}
+        selectedId={activeBriefId}
+        stale={briefListStale}
+        onSelect={id=>{ setSelectedBriefId(id); setActionError(null) }}
+        onRefresh={()=>void fetchSwarm()}
+      />}
 
       {/* Active Swarm Brief Card */}
       {activeBrief && (
         <article
           aria-label="Active swarm brief"
-          className="rounded-[10px] border"
+          className="min-w-0 rounded-[10px] border"
           style={{
             backgroundColor: "var(--dock-panel)",
             borderColor: "var(--dock-line-2)",
@@ -2372,6 +2346,7 @@ export function SwarmPanel({
           })()}
         </article>
       )}
+      </div>
     </section>
   )
 }
