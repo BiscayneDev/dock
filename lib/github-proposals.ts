@@ -478,6 +478,21 @@ export async function resolveGithubPrBase(
   return { baseRepoId, baseBranch, baseSha }
 }
 
+// Approval is durable even if the resulting GitHub write cannot be confirmed.
+export const githubUnknown = {
+  code: "github_outcome_unknown",
+  error: "GitHub outcome unknown. Approval is locked. Check the reviewed branch and pull requests before restaging.",
+}
+export class GithubWriteUnknown extends Error {
+  constructor() { super(githubUnknown.error) }
+}
+
+type PrSide = { ref: string; sha: string; repo: { id: number; full_name: string } }
+type DraftProof = {
+  number: number; html_url: string; title: string; body: string; draft: boolean
+  state: string; merged_at: string | null; head: PrSide; base: PrSide
+}
+
 export async function executeApprovedGithubProposal(
   proposal: GithubProposal,
   opts: { token?: string | null; allowEnvFallback?: boolean; fetchImpl?: typeof fetch } = {},
@@ -526,107 +541,80 @@ export async function executeApprovedGithubProposal(
   if (current.baseRepoId !== baseRepoId || current.baseSha !== baseCommitSha || current.baseBranch !== baseBranch)
     throw new Error("GitHub repository or branch changed. Restage the edits on the current base for review.")
 
-  const baseCommit = await ghJson<{ tree: { sha: string } }>(
-    fetchFn,
-    token,
-    `/repos/${proposal.repo}/git/commits/${baseCommitSha}`,
-  )
+  const { repo, branchName, title, body } = proposal
+  const read = { cache: "no-store", redirect: "error" } as const
+  const get = <T>(path: string) => ghJson<T>(fetchFn, token, `/repos/${repo}${path}`, read)
+  const post = <T>(path: string, payload: unknown) => ghJson<T>(fetchFn, token, `/repos/${repo}${path}`, {
+    ...read, method: "POST", body: JSON.stringify(payload),
+  })
+  const history = (name: string) => {
+    const head = encodeURIComponent(repo.split("/")[0] + ":" + name)
+    return get<DraftProof[]>(`/pulls?state=all&head=${head}&per_page=2`)
+  }
+  type Ref = { ref: string; object: { sha: string } }
+  const feature = (name: string) => get<Ref>(`/git/ref/heads/${encodeURIComponent(name)}`)
+  const ref = `refs/heads/${branchName}`
+  const sha = /^[0-9a-f]{40}$/
+  const baseCommit = await get<{ tree: { sha: string } }>(`/git/commits/${baseCommitSha}`)
   if (!baseCommit.ok) throw new Error(baseCommit.error)
+  if (!sha.test(baseCommit.data?.tree?.sha)) throw new Error("Invalid base tree")
 
-  const newTree = await ghJson<{ sha: string }>(
-    fetchFn,
-    token,
-    `/repos/${proposal.repo}/git/trees`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        base_tree: baseCommit.data.tree.sha,
-        tree: proposal.files.map((f) => ({
-          path: f.path,
-          mode: "100644",
-          type: "blob",
-          content: f.content,
-        })),
-      }),
-    },
-  )
-  if (!newTree.ok) throw new Error(newTree.error)
-
-  const newCommit = await ghJson<{ sha: string }>(
-    fetchFn,
-    token,
-    `/repos/${proposal.repo}/git/commits`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        message: proposal.title,
-        tree: newTree.data.sha,
-        parents: [baseCommitSha],
-      }),
-    },
-  )
-  if (!newCommit.ok) throw new Error(newCommit.error)
-
-  let effectiveBranch = proposal.branchName
-  const refCreate = await ghJson<{ ref: string }>(
-    fetchFn,
-    token,
-    `/repos/${proposal.repo}/git/refs`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        ref: `refs/heads/${effectiveBranch}`,
-        sha: newCommit.data.sha,
-      }),
-    },
-  )
-  if (!refCreate.ok) {
-    if (refCreate.status === 422) {
-      effectiveBranch = `${proposal.branchName}-${computeGithubProposalHash(proposal).slice(0, 6)}`
-      const retryRef = await ghJson<{ ref: string }>(
-        fetchFn,
-        token,
-        `/repos/${proposal.repo}/git/refs`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            ref: `refs/heads/${effectiveBranch}`,
-            sha: newCommit.data.sha,
-          }),
-        },
-      )
-      if (!retryRef.ok) throw new Error(retryRef.error)
-    } else {
-      throw new Error(refCreate.error)
-    }
+  // Never adopt an earlier attempt or another author's work, even after branch deletion.
+  const hash = computeGithubProposalHash(proposal)
+  // Older workers could have used a suffixed branch before losing the response.
+  for (const name of [branchName, branchName + "-" + hash.slice(0, 6)]) {
+    const [prior, existing] = await Promise.all([history(name), feature(name)])
+    if (existing.ok || (prior.ok && Array.isArray(prior.data) && prior.data.length)) throw new GithubWriteUnknown()
+    if (existing.status !== 404 || !prior.ok || !Array.isArray(prior.data)) throw new Error("Cannot check GitHub branch history")
   }
 
-  const createdPr = await ghJson<{ number: number; html_url: string }>(
-    fetchFn,
-    token,
-    `/repos/${proposal.repo}/pulls`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        title: proposal.title,
-        body: proposal.body,
-        head: effectiveBranch,
-        base: baseBranch,
-        draft: true,
-      }),
-    },
-  )
-  if (!createdPr.ok) throw new Error(createdPr.error)
+  // Only the current claim can prove which commit came from the reviewed file bytes.
+  // From the first POST onward even a timeout is unsafe to roll back to pending.
+  try {
+    const tree = await post<{ sha: string }>("/git/trees", {
+      base_tree: baseCommit.data.tree.sha,
+      tree: proposal.files.map(({ path, content }) => ({ path, mode: "100644", type: "blob", content })),
+    })
+    if (!tree.ok || tree.status !== 201 || !sha.test(tree.data.sha)) throw new GithubWriteUnknown()
+    const message = title + "\n\nDock-Proposal: " + hash
+    const commit = await post<{ sha: string }>("/git/commits", {
+      message, tree: tree.data.sha, parents: [baseCommitSha],
+    })
+    if (!commit.ok || commit.status !== 201 || !sha.test(commit.data.sha)) throw new GithubWriteUnknown()
+    const fix = commit.data.sha
+    const branch = await post<Ref>("/git/refs", { ref, sha: fix })
+    if (!branch.ok || branch.status !== 201 || branch.data.ref !== ref || branch.data.object.sha !== fix)
+      throw new GithubWriteUnknown()
 
-  return {
-    kind: "pr",
-    repo: proposal.repo,
-    number: createdPr.data.number,
-    url: createdPr.data.html_url,
-    branch: effectiveBranch,
-    base: baseCommitSha,
-    fix: newCommit.data.sha,
-    pinpoint: pinpointScenario(proposal),
+    const ack = await post<{ number: number }>("/pulls", {
+      title, body, head: branchName, base: baseBranch, draft: true,
+    }).catch(() => null)
+
+    // A lost response permits reads only. Check even a 201 against current GitHub state.
+    const [list, live, pin, saved] = await Promise.all([
+      history(branchName), feature(branchName), resolveGithubPrBase(repo, baseBranch, token, fetchFn),
+      get<{ sha: string; tree: { sha: string }; parents: { sha: string }[]; message: string }>(`/git/commits/${fix}`),
+    ])
+    if (!list.ok || !Array.isArray(list.data) || list.data.length !== 1 ||
+        !live.ok || live.data.ref !== ref || live.data.object.sha !== fix ||
+        pin.baseRepoId !== baseRepoId || pin.baseSha !== baseCommitSha ||
+        !saved.ok || saved.data.sha !== fix || saved.data.tree.sha !== tree.data.sha ||
+        saved.data.message !== message || saved.data.parents.length !== 1 || saved.data.parents[0].sha !== baseCommitSha)
+      throw new GithubWriteUnknown()
+    const pr = list.data[0]
+    const matches = (side: PrSide, name: string, expected: string) =>
+      side.ref === name && side.sha === expected && side.repo.id === baseRepoId &&
+      side.repo.full_name.toLowerCase() === repo.toLowerCase()
+    const url = `https://github.com/${repo}/pull/${pr.number}`
+    if (!Number.isSafeInteger(pr.number) || pr.number < 1 || pr.html_url !== url ||
+        (ack && (!ack.ok || ack.status !== 201 || ack.data.number !== pr.number)) ||
+        pr.state !== "open" || pr.merged_at !== null || pr.draft !== true || pr.title !== title ||
+        pr.body !== body || !matches(pr.head, branchName, fix) || !matches(pr.base, baseBranch, baseCommitSha))
+      throw new GithubWriteUnknown()
+    return { kind: "pr", repo, number: pr.number, url, branch: branchName, base: baseCommitSha,
+      fix, pinpoint: pinpointScenario(proposal) }
+  } catch {
+    throw new GithubWriteUnknown()
   }
 }
 

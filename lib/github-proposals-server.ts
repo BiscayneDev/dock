@@ -158,7 +158,7 @@ export function supabaseGithubConnectorAdapter(admin: SupabaseClient): GithubCon
     },
 
     async claimPendingDecision(params) {
-      const { data, error } = await admin
+      const claim = admin
         .from("decisions")
         .update({
           status: params.nextStatus,
@@ -168,6 +168,8 @@ export function supabaseGithubConnectorAdapter(admin: SupabaseClient): GithubCon
         })
         .eq("id", params.decisionId)
         .eq("status", "pending")
+      if (params.expectedHash !== undefined) claim.eq("artifact_hash", params.expectedHash)
+      const { data, error } = await claim
         .select("id")
         .maybeSingle()
       if (error) throw new Error(`decisions claim: ${error.message}`)
@@ -255,6 +257,7 @@ export async function claimPendingDecisionRow(
   admin: SupabaseClient,
   params: {
     decisionId: string
+    expectedHash?: string
     nextStatus: "approved" | "changes_requested" | "expired"
     actorId: string
     decidedAt: string

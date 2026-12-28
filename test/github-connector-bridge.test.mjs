@@ -1,3 +1,4 @@
+import { draftFixture } from "./github-draft-fixture.mjs"
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
@@ -109,45 +110,6 @@ function createMemoryBridgeStore() {
   }
 }
 
-function makeGitHubMockFetch(calls) {
-  return async (url, init = {}) => {
-    const u = String(url).replace("https://api.github.com", "")
-    const method = (init.method ?? "GET").toUpperCase()
-    calls.push(`${method} ${u}`)
-    const jsonResp = (status, body) =>
-      new Response(JSON.stringify(body), {
-        status,
-        headers: { "content-type": "application/json" },
-      })
-
-    if (method === "GET" && u === "/repos/BiscayneDev/dock") {
-      return jsonResp(200, { id: 71, full_name: "BiscayneDev/dock", default_branch: "main" })
-    }
-    if (method === "GET" && u === "/repos/BiscayneDev/dock/git/ref/heads/main") {
-      return jsonResp(200, { object: { sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } })
-    }
-    if (method === "GET" && u === "/repos/BiscayneDev/dock/git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
-      return jsonResp(200, { tree: { sha: "tree-sha" } })
-    }
-    if (method === "POST" && u === "/repos/BiscayneDev/dock/git/trees") {
-      return jsonResp(201, { sha: "new-tree-sha" })
-    }
-    if (method === "POST" && u === "/repos/BiscayneDev/dock/git/commits") {
-      return jsonResp(201, { sha: "new-commit-sha" })
-    }
-    if (method === "POST" && u === "/repos/BiscayneDev/dock/git/refs") {
-      return jsonResp(201, { ref: "refs/heads/dock/pro-seat-20" })
-    }
-    if (method === "POST" && u === "/repos/BiscayneDev/dock/pulls") {
-      return jsonResp(201, {
-        number: 142,
-        html_url: "https://github.com/BiscayneDev/dock/pull/142",
-      })
-    }
-    return jsonResp(404, { message: `unexpected ${method} ${u}` })
-  }
-}
-
 test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, and Y reply opens PR once while blocking double-execution", async () => {
   const store = createMemoryBridgeStore()
   const wsId = "ws-unicorn"
@@ -249,7 +211,7 @@ test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, a
       decision: "approve",
       expectedDetailsHash: "0".repeat(64),
     },
-    { githubToken: "gh-tok", githubFetchImpl: makeGitHubMockFetch(ghCalls) },
+    { githubToken: "gh-tok", githubFetchImpl: draftFixture(checked.value, "lost-pr", ghCalls) },
   )
   assert.equal(tampered.status, 422)
   assert.equal(ghCalls.length, 0, "GitHub API must not be called on hash mismatch")
@@ -270,6 +232,21 @@ test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, a
   assert.equal(store.decisions.get(decisionId).status, "pending")
   assert.equal(store.connectorApprovals.get(relayed.approvalId).status, "pending")
 
+  // Race two taps with the same pending snapshot. A lost ref ACK must keep the claim.
+  const isolated = createMemoryBridgeStore()
+  isolated.decisions.set(decisionId, { ...store.decisions.get(decisionId) })
+  isolated.proposalsByDecision.set(decisionId, checked.value)
+  const writes = []
+  const approve = () => decideGithubConnectorApproval(isolated.adapter, {
+    approval: approvalRow, decision: "approve", expectedDetailsHash: hash,
+  }, { githubToken: "fixture", githubFetchImpl: draftFixture(checked.value, "lost-ref", writes) })
+  const race = await Promise.all([approve(), approve()])
+  assert.ok(race.some(r => r.body.code === "github_outcome_unknown"))
+  assert.equal((await approve()).status, 409)
+  assert.equal(isolated.decisions.get(decisionId).status, "approved")
+  assert.equal(writes.filter(c => c === "POST /git/refs").length, 1)
+  assert.equal(writes.includes("POST /pulls"), false)
+
   // 2. Valid Y approval executes GitHub PR creation and returns live PR URL + summary_text
   const approved = await decideGithubConnectorApproval(
     store.adapter,
@@ -278,7 +255,7 @@ test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, a
       decision: "approve",
       expectedDetailsHash: hash,
     },
-    { githubToken: "gh-tok", githubFetchImpl: makeGitHubMockFetch(ghCalls) },
+    { githubToken: "gh-tok", githubFetchImpl: draftFixture(checked.value, "lost-pr", ghCalls) },
   )
   assert.equal(approved.status, 200)
   assert.equal(approved.body.artifact_url, "https://github.com/BiscayneDev/dock/pull/142")
@@ -300,7 +277,7 @@ test("relayGithubProposalToDinghy signs valid HMAC approval.requested webhook, a
       decision: "approve",
       expectedDetailsHash: hash,
     },
-    { githubToken: "gh-tok", githubFetchImpl: makeGitHubMockFetch(ghCalls) },
+    { githubToken: "gh-tok", githubFetchImpl: draftFixture(checked.value, "lost-pr", ghCalls) },
   )
   assert.equal(replay.status, 409)
   assert.equal(ghCalls.length, callsAfterFirst, "No duplicate PR created")

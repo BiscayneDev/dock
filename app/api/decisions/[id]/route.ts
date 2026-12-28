@@ -15,7 +15,7 @@ import {
   reviewerIsProducer,
   runApprovalArtifact,
 } from "@/lib/decisions"
-import { isGithubProposalArtifactRef } from "@/lib/github-proposals"
+import { GithubWriteUnknown, githubUnknown, isGithubProposalArtifactRef } from "@/lib/github-proposals"
 import { isCommerceProposalArtifactRef } from "@/lib/commerce-rail"
 import {
   executeApprovedCommerceProposal,
@@ -283,6 +283,7 @@ export async function PATCH(request: Request, context: Context) {
       const wonClaim = await claimPendingDecisionRow(adminClient(), {
         decisionId: decision.id,
         nextStatus: claimStatus,
+        expectedHash: decision.artifactHash,
         actorId: ctx.userId,
         decidedAt,
       })
@@ -332,6 +333,9 @@ export async function PATCH(request: Request, context: Context) {
           executed: executedGithub,
         })
       } catch (err) {
+        if (err instanceof GithubWriteUnknown || executedGithub?.kind === "pr") {
+          return NextResponse.json(githubUnknown, { status: 409 })
+        }
         await rollbackDecisionRowToPending(adminClient(), decision.id)
         const message = err instanceof Error ? err.message : "GitHub execution failed"
         return NextResponse.json({ error: message }, { status: 422 })
