@@ -67,7 +67,7 @@ dialog.library::backdrop {background:#000a}
 }
 
 .crumb {display:none}
-@media(min-width:1100px){
+@media(min-width:890px){
  .desk {
   --ink:var(--ws-ink);--ink-2:var(--ws-muted);--ink-3:#62726f;--dock-ink:var(--ws-ink);--dock-ink-2:var(--ws-muted);--dock-ink-3:#62726f;
   --line:#e1e3dd;--line-strong:#d1d7cf;--dock-line:#d1d7cf;--dock-line-2:#c6cec6;
@@ -80,8 +80,17 @@ dialog.library::backdrop {background:#000a}
  .desk button:disabled {cursor:default}
  .desk form [aria-label=Send]{background:#195c50!important;color:white!important}
  .desk form textarea::placeholder {color:#73817f}
+ .desk form {background:var(--surface-2)}
+ .desk form textarea:not([aria-label="Tinker message"]) {max-height:min(248px,34dvh);overflow-y:auto}
+ .desk [data-conversation]>div>div[class~="justify-end"]>div {background:#e8eeea!important;border-radius:16px 16px 4px 16px}
+ .desk .dock-action:enabled:hover, .desk a.dock-action:hover {background:var(--ws-accent);color:white}
+}
+@media(min-width:890px) and (max-width:1099px){
+ .desk [data-conversation] [data-speaker] {display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;color:var(--ws-accent)}
+ .desk [data-conversation] [data-speaker]:before {content:"";width:27px;height:27px;background:var(--ws-accent) var(--ws-mark) center/18px no-repeat;border-radius:8px}
+}
+@media(min-width:1100px){
  .desk [data-conversation]>div {max-width:790px;gap:30px;padding:34px clamp(28px,3vw,68px)}
- .desk [data-conversation]>div>div:has(>[class*=rounded-])>div {background:#e8eeea!important;border-radius:16px 16px 4px 16px}
  .desk [data-answer] h3 {font:var(--type-section);letter-spacing:-.015em;color:#132d28}
  .desk [data-answer]+div button {min-height:25px;padding:4px 7px}
  .desk [data-answer]+div button:hover {background:#eaf1ec;text-decoration:none}

@@ -33,7 +33,7 @@ function formatInline(line: string, research?:ResearchReceipt) {
 
 export function Prose({text,research}: {text:string;research?:ResearchReceipt}) {
   const inline=(line:string)=>formatInline(line,research)
-  return <div data-answer>{text.split(/^```[^\n]*$/gm).map((section, index) =>
+  return <div data-answer className="space-y-3 [&>ul]:list-disc [&>ul]:pl-5 [&>ul>li::marker]:text-[var(--dock-ready)] [&>p]:whitespace-pre-wrap">{text.split(/^```[^\n]*$/gm).map((section, index) =>
     index%2 ? <pre key={index}><code>{section.trimEnd()}</code></pre> :
     section.trim().split(/\n\n+|(?<=^\|[^\n]*\|)\n(?!\|)|(?<!\|)\n(?=\|[^\n]*\|$)/m).map((paragraph,i)=>{
       const lines = paragraph.split("\n")

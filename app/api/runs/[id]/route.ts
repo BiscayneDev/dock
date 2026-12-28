@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server"
-import { assistantContext, isUuid } from "@/lib/assistant-store"
+import { assistantContext, getAssistantConversation, isUuid } from "@/lib/assistant-store"
 import { workRunScope } from "@/lib/work-run-scope"
+import { pendingDecisionId, runReason } from "@/lib/work-run-receipt"
+import { CHIEF_RUNTIME_KEY } from "@/lib/chief-key"
+import type { AssistantContext } from "@/lib/assistant-store"
+import type { TaskRun } from "@/lib/queue"
 import { getRun, listEvents } from "@/lib/queue"
 import { agentTokenAuthorized } from "@/lib/agent-auth"
 import { adminClient, agentTokenWorkspace } from "@/lib/tenancy"
@@ -9,6 +13,31 @@ export const dynamic = "force-dynamic"
 
 interface Context {
   params: Promise<{ id: string }>
+}
+
+// IDs only from this run's existing owner-bound rows. Link resolution failure
+// suppresses the link; it cannot turn an exact run into a different one.
+async function workLinks(session: AssistantContext, run: TaskRun) {
+  const raw = run.payload.conversationId
+  const conversation = typeof raw === "string" && isUuid(raw)
+    ? getAssistantConversation(session, raw).catch(() => null) : Promise.resolve(null)
+  const decisions = async () => {
+    try {
+      const { data, error } = await session.supabase.from("decisions")
+        .select("id,workspace_id,owner_id,requested_by_run,status,expires_at")
+        .eq("workspace_id", session.workspaceId).eq("owner_id", session.userId)
+        .eq("requested_by_run", run.id).eq("status", "pending").limit(2)
+      return error ? null : pendingDecisionId(data, {
+        runId:run.id, workspaceId:session.workspaceId, ownerId:session.userId,
+      }, Date.now())
+    } catch { return null }
+  }
+  const [chat, decisionId] = await Promise.all([conversation, decisions()])
+  return {
+    conversationId: chat && chat.id === raw && chat.owned === true && chat.agent === CHIEF_RUNTIME_KEY &&
+      chat.projectId === run.projectId ? chat.id : null,
+    decisionId,
+  }
 }
 
 /**
@@ -48,14 +77,18 @@ export async function GET(request: Request, context: Context) {
     const run = await getRun(client, id)
     if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 })
     if (work) {
-      if (!session || run.id !== id || run.workspaceId !== session.workspaceId || run.ownerId !== session.userId ||
-          await workRunScope(session, id) !== scope) {
+      if (!session || run.id !== id || run.workspaceId !== session.workspaceId || run.ownerId !== session.userId) {
+        return NextResponse.json({ error: "Run not found" }, { status: 404 })
+      }
+      const links = await workLinks(session, run)
+      if (await workRunScope(session, id) !== scope) {
         return NextResponse.json({ error: "Run not found" }, { status: 404 })
       }
       return NextResponse.json({ scope, run: {
         id: run.id, agentKey: run.agentKey, status: run.status, output: run.output,
         budgetCents: run.budgetCents, spentCents: run.spentCents,
         prompt: typeof run.payload.prompt === "string" ? run.payload.prompt : "",
+        reason: runReason(run), ...links,
       } }, { headers: { "Cache-Control": "private, no-store" } })
     }
     if (tokenWorkspaceId && run.workspaceId !== tokenWorkspaceId) {

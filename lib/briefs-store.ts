@@ -9,6 +9,8 @@ import { SHIPYARD_AUTO_MODEL } from "@/lib/route-preview"
 import {
   canApprove,
   canCancel,
+  BRIEF_STATES,
+  MAX_ASSIGNMENTS,
   checkMonthlyCap,
   composeSwarmSynthesis,
   monthStartIso,
@@ -260,6 +262,46 @@ export async function getBrief(client: SupabaseClient, id: string): Promise<Brie
   const { data, error } = await client.from("project_briefs").select(BRIEF_COLS).eq("id", id).maybeSingle()
   if (error) throw new Error(`briefs: ${error.message}`)
   return data ? toBrief(data as unknown as Row) : null
+}
+
+/** Read a single founder-referenced brief, never a recent/approximate match.
+ * The session client and all four predicates are required. The caller must
+ * separately validate the current owned Chief conversation and founder intent. */
+export async function readReferencedBrief(
+  client: SupabaseClient, scope: Scope,
+  thread: { conversationId: string; projectId: string | null }, id: string,
+) {
+  const query = client.from("project_briefs")
+    .select("id,workspace_id,owner_id,project_id,conversation_id,agent_key,goal,context,deliverables,budget_cents,assignments,risk_flags,state")
+    .eq("id", id).eq("workspace_id", scope.workspaceId).eq("owner_id", scope.ownerId)
+    .eq("conversation_id", thread.conversationId)
+  const { data, error } = await (thread.projectId ? query.eq("project_id", thread.projectId) : query.is("project_id", null)).maybeSingle()
+  if (error) throw Error("Could not load the referenced brief.")
+  if (!data || data.id !== id || data.workspace_id !== scope.workspaceId ||
+      data.owner_id !== scope.ownerId || data.conversation_id !== thread.conversationId ||
+      data.project_id !== thread.projectId) return null
+  // Only the reviewable plan; no run data, receipts, secrets, or opaque
+  // assignment bindings. Preserve actual assignment text as reference data.
+  const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(v => typeof v === "string")
+  if (!Array.isArray(data.assignments) || data.assignments.length > MAX_ASSIGNMENTS ||
+      !strings(data.deliverables) || !strings(data.risk_flags) || !BRIEF_STATES.includes(data.state) ||
+      typeof data.agent_key !== "string" || typeof data.goal !== "string" || typeof data.context !== "string" ||
+      !Number.isSafeInteger(data.budget_cents)) throw Error("Invalid referenced brief.")
+  const assignments = data.assignments.map((a: Assignment) => {
+    if (!a || typeof a.agentKey !== "string" || typeof a.prompt !== "string" || !strings(a.skills) ||
+        (a.id !== undefined && typeof a.id !== "string") ||
+        (a.dependsOn !== undefined && !strings(a.dependsOn)) ||
+        (a.requiresProposal !== undefined && typeof a.requiresProposal !== "boolean")) throw Error("Invalid referenced assignment.")
+    return { agentKey: a.agentKey, prompt: a.prompt, skills: a.skills, id: a.id,
+      dependsOn: a.dependsOn, requiresProposal: a.requiresProposal }
+  })
+  const reference = JSON.stringify({
+    id: data.id, state: data.state, agentKey: data.agent_key, goal: data.goal, context: data.context,
+    deliverables: data.deliverables, budgetCents: data.budget_cents, riskFlags: data.risk_flags, assignments,
+  })
+  // Refuse pathological records rather than silently omitting requirements.
+  if (reference.length > 40000) throw Error("Referenced brief is too large.")
+  return { state: data.state as BriefState, reference }
 }
 
 export async function listBriefsForProject(client: SupabaseClient, projectId: string, limit = 50): Promise<Brief[]> {

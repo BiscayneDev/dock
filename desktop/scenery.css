@@ -14,4 +14,9 @@
     linear-gradient(0deg,#06131fc9,transparent 22%);
   --scene-reading: linear-gradient(90deg,#071622 0%,#081826f5 31%,#091925db 48%,transparent 73%),
     linear-gradient(0deg,#06131fa3,transparent 26%);
+  /* One workstation palette at both desktop widths and in the offline view. */
+  --ws-sea:#10272b; --ws-selected:#24504a; --ws-rail-text:#becbc9; --ws-brand:#f4f5ec;
+  --ws-canvas:#fafaf7; --ws-paper:#fffefa; --ws-side:#efefea; --ws-line:#dcded6;
+  --ws-ink:#192e2c; --ws-muted:#455957; --ws-accent:#126451; --ws-input:#fff;
+  --ws-mark:url("./sail.svg");
 }

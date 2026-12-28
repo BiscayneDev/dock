@@ -18,7 +18,8 @@ node -e 'if (+process.versions.node.split(".")[0] < 26) throw Error("Pinpoint re
 # A deleted/renamed critical suite must not silently shrink the release gate.
 for required in test/{builder-replay,builder-inbox,connector-receipt,connector-replay,run-actor,mcp-ownership,github-proposals,desktop-parity,typography,pinpoint-regression}.test.mjs \
   scripts/builder-adapter/{adapter,rpc,chief-approval,chief-result,chief-browser,chief-home,chief-journey,chief-tinker,mcp-report}.test.mjs \
-  test/{shipyard-connect.test.ts,shipyard-connect-server.test.ts,skill-commands.test.js,pinpoint-citations.mjs}; do
+  test/{shipyard-connect.test.ts,shipyard-connect-server.test.ts,skill-commands.test.js,pinpoint-citations.mjs,work-run-receipt.test.mjs} \
+  scripts/check-work-run.mjs; do
   test -f "$required" || { echo "HOLD: missing required suite $required" >&2; exit 2; }
 done
 lab=$(mktemp -d)
@@ -66,4 +67,8 @@ mapfile -t adapter < <(find scripts/builder-adapter -maxdepth 1 -type f \( \
 run_suite adapter "${adapter[@]}"
 "${clean[@]}" bash scripts/builder-adapter/check-chief-desktop.sh | tee "$lab/desktop.tap"
 verify_tap "$lab/desktop.tap"
+# The standalone exact Work receipt browser fixture is deliberately outside the
+# unit/adapter discovery paths. Execute it once under the same clean environment
+# and TAP gate; a missing fixture or failed Chromium check is a release hold.
+run_suite work-receipt scripts/check-work-run.mjs
 echo 'PASS: offline conformance only. Hosted/native/model-quality delivery remains unverified.'
