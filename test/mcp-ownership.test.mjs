@@ -231,7 +231,20 @@ test("only the signed-in owner can opt into a dedicated report-only token", asyn
   const response = await h.manage("POST", ["report"])
   assert.equal(response.status, 201)
   const { token } = await response.json()
-  assert.ok(token.startsWith("dock-report_") && rules.isAgentTokenFormat(token))
+  // Freeze the pre-digest parser from task-writing preview c0717cbf.
+  const AGENT_TOKEN_PREFIX = "dock_"
+  const REPORT_TOKEN_PREFIX = "dock-report_"
+  const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/
+  function previewAccepts(token) {
+    if (token.startsWith(REPORT_TOKEN_PREFIX)) return TOKEN_BODY.test(token.slice(REPORT_TOKEN_PREFIX.length))
+    if (!token.startsWith(AGENT_TOKEN_PREFIX)) return false
+    return TOKEN_BODY.test(token.slice(AGENT_TOKEN_PREFIX.length))
+  }
+  const obsolete = token.replace("dock-report-v2_", REPORT_TOKEN_PREFIX)
+  assert.equal(previewAccepts(obsolete), true)
+  assert.equal(previewAccepts(token), false)
+  assert.equal(rules.isAgentTokenFormat(obsolete), false)
+  assert.ok(token.startsWith("dock-report-v2_") && rules.isAgentTokenFormat(token))
   assert.ok(!token.startsWith(rules.AGENT_TOKEN_PREFIX))
   assert.deepEqual(Array.from(h.tokenOps[0].insert.scopes), ["report"])
 })

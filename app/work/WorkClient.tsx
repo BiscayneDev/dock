@@ -76,13 +76,13 @@ function getFormattedDate(): string {
   })
 }
 
-function WorkInner({ replay, viewerId }: { replay?: React.ReactNode; viewerId?: string }) {
+function WorkInner({ replay, boardScope }: { replay?: React.ReactNode; boardScope?: string | null }) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const reviewBriefId = readDeepLinkId(searchParams.get("brief"))
   const activeTab = normalizeWorkTab(searchParams.get("tab"))
 
-  const [boardScope, setBoardScope] = useState<string | null>(null)
+  const refreshScope = useCallback(() => router.refresh(), [router])
   const [tasks, setTasks] = useState<Task[]>([])
   const [repos, setRepos] = useState<Repo[]>([])
   const [unavailable, setUnavailable] = useState<string[]>([])
@@ -359,7 +359,7 @@ function WorkInner({ replay, viewerId }: { replay?: React.ReactNode; viewerId?: 
       )
       .then((ws) => {
         if (cancelled || !ws?.workspaceId) return
-        if (viewerId && ws.viewerId === viewerId) setBoardScope(viewerId + ":" + ws.workspaceId)
+        if (boardScope && boardScope !== ws.viewerId + ":" + ws.workspaceId) return
         const next = consumeLaunchArrival(ws.workspaceId, ws.building || ws.mainGoal || "")
         if (next) setArrival(next)
       })
@@ -367,7 +367,7 @@ function WorkInner({ replay, viewerId }: { replay?: React.ReactNode; viewerId?: 
     return () => {
       cancelled = true
     }
-  }, [viewerId])
+  }, [boardScope])
 
   const dismissArrival = useCallback(() => {
     setArrival((current) => {
@@ -691,7 +691,7 @@ function WorkInner({ replay, viewerId }: { replay?: React.ReactNode; viewerId?: 
       {/* Tab 2: Board */}
       {activeTab === "board" && (
         <div className="mt-6">
-          <TasksBoard scope={boardScope} />
+          <TasksBoard scope={boardScope} onScopeChange={refreshScope} />
         </div>
       )}
 
@@ -826,7 +826,7 @@ function WorkInner({ replay, viewerId }: { replay?: React.ReactNode; viewerId?: 
   )
 }
 
-export default function WorkClient({ replay, viewerId }: { replay?: React.ReactNode; viewerId?: string }) {
+export default function WorkClient({ replay, boardScope }: { replay?: React.ReactNode; boardScope?: string | null }) {
   return (
     <Suspense
       fallback={
@@ -838,7 +838,7 @@ export default function WorkClient({ replay, viewerId }: { replay?: React.ReactN
         </div>
       }
     >
-      <WorkInner viewerId={viewerId} replay={replay} />
+      <WorkInner boardScope={boardScope} replay={replay} />
     </Suspense>
   )
 }

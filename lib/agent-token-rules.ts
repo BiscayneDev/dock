@@ -9,7 +9,7 @@
 export const AGENT_TOKEN_PREFIX = "dock_"
 // Older readers default unknown scopes to read. They must reject report
 // credentials by format before they look up a workspace token.
-export const REPORT_TOKEN_PREFIX = "dock-report_"
+export const REPORT_TOKEN_PREFIX = "dock-report-v2_"
 const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/
 
 export const AGENT_SCOPES = ["read", "file_run", "approve", "report"] as const

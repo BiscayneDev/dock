@@ -62,8 +62,8 @@ test("owner report → one read-only Board card, with no worker or activity",asy
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   const state={admin:session("service_role",owner),workspace,viewer:owner,session:session("authenticated",owner),effects:0}
   const api=await routes(state)
-  async function issue(scopes=["report"],creator=owner){
-    const raw=(scopes.includes("report")?"dock-report_":"dock_")+randomBytes(32).toString("base64url")
+  async function issue(scopes=["report"],creator=owner,prefix=scopes.includes("report")?"dock-report-v2_":"dock_"){
+    const raw=prefix+randomBytes(32).toString("base64url")
     const hash=createHash("sha256").update(raw).digest("hex")
     const {rows:[{id}]}=await db.query(`insert into workspace_agent_tokens(workspace_id,created_by,label,scopes,token_hash)
       values($1,$2,'Studio',$3,$4) returning id`,[workspace,creator,scopes,hash])
@@ -84,6 +84,7 @@ test("owner report → one read-only Board card, with no worker or activity",asy
     {headers:{"X-Dock-Board-Scope":scope}}))
   const board=async()=>{const response=await reports();assert.equal(response.status,200);return (await response.json()).reports}
   assert.equal((await api.me(request({}))).status,401)
+  assert.equal(await call(evidence,await issue(["report"],owner,"dock-report_")),"denied")
   assert.equal(await call(evidence,await issue(["report"],peer)),"denied")
   assert.equal(await call(evidence,await issue(["report","read"])),"denied")
   assert.match(await call(evidence,await issue(["read","file_run","approve"])),/scope/)
@@ -144,17 +145,40 @@ test("owner report → one read-only Board card, with no worker or activity",asy
   assert.deepEqual(await board(),[])
   assert.match(await call(evidence,await issue()),/conflict/)
   assert.equal((await db.query("select frontmatter#>>'{extensions,external_pr_v1,prUrl}' as url from knowledge_documents")).rows[0].url,"https://other.invalid")
+  const longName="𠮷".repeat(81)
+  await db.query("update projects set name=$1 where id=$2",[longName,projects[0]])
+  await call({...evidence,prUrl:"https://github.com/example/other/pull/12"},await issue())
+  assert.equal((await board())[0].project,"𠮷".repeat(80))
   if(process.env.CHROME_PATH)await renderBoard(cards)
 })
 
 async function renderBoard(cards) {
+  const mocks={
+    "next/navigation":`const params=new URLSearchParams(location.search), router={refresh:()=>window.renderWork()}
+      export const useSearchParams=()=>params,useRouter=()=>router,redirect=()=>{throw Error("redirect")}`,
+    "next/link":"export default function Link({children}){return children}",
+    "@/lib/tenancy":`export const sessionClient=async()=>({}),currentUser=async()=>({id:window.viewer}),
+      loadWorkspaceId=async()=>{if(window.failLookup)throw Error("offline");return window.workspace}`,
+    "@/lib/assistant-store":"export const assistantContext=async()=>null",
+    "@/components/onboarding/LaunchCard":"export const consumeLaunchArrival=()=>null,clearLaunchArrival=()=>{},LaunchCard=()=>null",
+    "@/components/work/BuilderReplay":"export default ()=>null",
+  }
+  for(const name of ["RunReceipt","WeeklyReview","SwarmPanel","VenturePnlStrip","VentureSwitcher","VenturePlaybook","IdeaWorkshopDrawer"])
+    mocks["@/components/work/"+name]="export const "+name+"=()=>null"
   const {default: puppeteer}=await import("puppeteer-core")
   const bundle=await build({
     bundle:true,write:false,jsx:"automatic",define:{"process.env":"{}","process.env.NODE_ENV":'"production"'},
+    plugins:[{name:"offline",setup(b){
+      b.onResolve({filter:/.*/},({path})=>Object.hasOwn(mocks,path)?{path,namespace:"lab"}:undefined)
+      b.onLoad({filter:/.*/,namespace:"lab"},({path})=>({contents:mocks[path]}))
+    }}],
     stdin:{loader:"tsx",resolveDir:process.cwd(),contents:`
       import {createRoot} from "react-dom/client"
-      import Board from "./app/tasks/TasksBoard"
-      createRoot(document.querySelector("main")).render(<Board scope="viewer:workspace"/>)`},
+      import WorkPage from "./app/work/page"
+      const root=createRoot(document.querySelector("main"))
+      window.viewer="viewer";window.workspace="workspace"
+      window.renderWork=async()=>root.render(await WorkPage({searchParams:Promise.resolve({tab:"board"})}))
+      window.renderWork()`},
   })
   const dir=".next/static/chunks"
   const css=readdirSync(dir).filter(file=>file.endsWith(".css")).map(file=>readFileSync(dir+"/"+file,"utf8")).join("\n")
@@ -169,11 +193,13 @@ async function renderBoard(cards) {
       if(r.url()==="http://127.0.0.1/work?tab=board")return r.respond({contentType:"text/html",body:"<main></main>"})
       if(r.method()!=="GET")errors.push(r.method())
       if(r.url()==="http://127.0.0.1/api/tasks?view=reports"){
-        if(r.headers()["x-dock-board-scope"]!=="viewer:workspace")errors.push("scope")
-        return r.respond({contentType:"application/json",body:JSON.stringify({scope:stale?"other:workspace":"viewer:workspace",reports:cards})})
+        const scope=r.headers()["x-dock-board-scope"]
+        if(!["viewer:workspace","viewer:B","other:B"].includes(scope))errors.push("scope")
+        const reports=scope==="viewer:workspace"?cards:cards.map(card=>({...card,project:scope}))
+        return r.respond({contentType:"application/json",body:JSON.stringify({scope:stale?"other:workspace":scope,reports})})
       }
       if(r.url()==="http://127.0.0.1/api/tasks")return r.respond({contentType:"application/json",body:"[]"})
-      if(["/api/company/goals","/api/setup/status"].includes(new URL(r.url()).pathname))
+      if(["/api/company/goals","/api/setup/status","/api/workspace","/api/ventures","/api/projects","/api/connect/readiness","/api/pnl"].includes(new URL(r.url()).pathname))
         return r.respond({contentType:"application/json",body:"[]"})
       return r.abort()
     })
@@ -193,6 +219,18 @@ async function renderBoard(cards) {
       await page.waitForFunction(()=>{const a=document.querySelector("article a"),r=a.getBoundingClientRect()
         return a===document.activeElement && r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight && r.top>=0
       },{timeout:2000})
+      const expectProject=async value=>{
+        await page.waitForFunction(v=>document.querySelector("article")?.innerText.includes(v),{timeout:2500},value)
+        assert.equal(await page.$$eval("article",els=>els.length),1)
+      }
+      await page.evaluate(()=>{window.workspace="B";return window.renderWork()})
+      await expectProject("viewer:B")
+      await page.evaluate(()=>{window.viewer="other";return window.renderWork()})
+      await expectProject("other:B")
+      await page.evaluate(()=>{window.failLookup=true;return window.renderWork()})
+      await page.waitForFunction(()=>!document.querySelector("article") && document.body.innerText.includes("External reports unavailable"),{timeout:2000})
+      await page.evaluate(()=>{window.failLookup=false;window.viewer="viewer";window.workspace="workspace";return window.renderWork()})
+      await expectProject("Partnerships")
       // Simulate an old response that ignores cancellation and arrives
       // after the next owner check. It must not repopulate the Board.
       await page.evaluate(()=>{
@@ -204,13 +242,28 @@ async function renderBoard(cards) {
         }
         window.dispatchEvent(new Event("focus"))
       })
-      stale=true
-      await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
-      await page.waitForFunction(()=>!document.querySelector("article") && document.body.innerText.includes("External reports unavailable"),{timeout:2000})
+      await page.evaluate(()=>{window.workspace="B";return window.renderWork()})
+      await expectProject("viewer:B")
       await page.evaluate(async rows=>{
         window.releaseOld(Response.json({scope:"viewer:workspace",reports:rows}))
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
       },cards)
+      await expectProject("viewer:B")
+      // A membership denial must request fresh server props without a navigation.
+      await page.evaluate(()=>{
+        window.workspace="workspace"
+        const real=window.fetch
+        window.fetch=(url,opts)=>{
+          if(url!=="/api/tasks?view=reports")return real(url,opts)
+          window.fetch=real
+          return Promise.resolve(new Response(null,{status:403}))
+        }
+        window.dispatchEvent(new Event("focus"))
+      })
+      await expectProject("Partnerships")
+      stale=true
+      await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
+      await page.waitForFunction(()=>!document.querySelector("article") && document.body.innerText.includes("External reports unavailable"),{timeout:2000})
       assert.equal(await page.$("article"),null)
     }
     assert.deepEqual(errors,[])

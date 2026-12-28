@@ -108,6 +108,7 @@ function ReportCard({ report }: { report: ReportCardData }) {
         <bdi>{report.project}</bdi> · Reported by <bdi>{report.client}</bdi>
       </p>
       <a className="block underline underline-offset-4 focus-visible:outline-2" href={evidence.prUrl}
+        onFocus={event => event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" })}
         target="_blank" rel="noopener noreferrer">
         {evidence.prUrl.slice("https://github.com/".length).replace("/pull/", " #")} ↗
       </a>
@@ -454,7 +455,7 @@ function TaskCard({
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
-function useBoardReports(scope: string | null) {
+function useBoardReports(scope: string | null, onScopeChange?: () => void) {
   const [state, setState] = useState<{ scope: string; rows: ReportCardData[] | null } | null>(null)
   useEffect(() => {
     if (!scope) return
@@ -472,6 +473,12 @@ function useBoardReports(scope: string | null) {
         const response = await fetch("/api/tasks?view=reports", {
           cache: "no-store", signal: controller.signal, headers: { "X-Dock-Board-Scope": scope },
         })
+        if (controller.signal.aborted) return
+        if (response.status === 401 || response.status === 403) {
+          setState({ scope, rows: null })
+          onScopeChange?.()
+          return
+        }
         if (!response.ok) throw Error()
         const data = await response.json()
         if (data?.scope !== scope || !Array.isArray(data.reports)) throw Error()
@@ -495,12 +502,13 @@ function useBoardReports(scope: string | null) {
       window.removeEventListener("pagehide", hide)
       document.removeEventListener("visibilitychange", resume)
     }
-  }, [scope])
+  }, [scope, onScopeChange])
+  if (!scope) return null
   return state && state.scope === scope ? state.rows : []
 }
 
-export default function TasksPage({ scope = null }: { scope?: string | null }) {
-  const reports = useBoardReports(scope)
+export default function TasksPage({ scope = null, onScopeChange }: { scope?: string | null; onScopeChange?: () => void }) {
+  const reports = useBoardReports(scope, onScopeChange)
   const [tasks, setTasks] = useState<Task[]>([])
   const [goals, setGoals] = useState<GoalOption[]>([])
   const [loading, setLoading] = useState(true)

@@ -1,6 +1,6 @@
 import BuilderReplay from "@/components/work/BuilderReplay"
 import { redirect } from "next/navigation"
-import { currentUser, sessionClient } from "@/lib/tenancy"
+import { currentUser, loadWorkspaceId, sessionClient } from "@/lib/tenancy"
 import { readDeepLinkId } from "@/lib/dock-deep-links"
 import { RunReceipt } from "@/components/work/RunReceipt"
 import { assistantContext } from "@/lib/assistant-store"
@@ -15,7 +15,8 @@ import WorkClient from "./WorkClient"
 export default async function WorkPage({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
-  const user = await sessionClient().then((c) => currentUser(c)).catch(() => null)
+  const session = await sessionClient().catch(() => null)
+  const user = session && await currentUser(session).catch(() => null)
   if (!user) redirect("/login")
 
   const { run } = await searchParams
@@ -25,5 +26,9 @@ export default async function WorkPage({ searchParams }: {
     const scope = id && ctx?.userId === user.id ? await workRunScope(ctx, id) : null
     return <RunReceipt key={scope} id={scope ? id : null} scope={scope} />
   }
-  return <WorkClient key={user.id} viewerId={user.id} replay={process.env.DOCK_BUILDER_REPLAY === "1" ? <BuilderReplay /> : null} />
+  // Bind the whole Work subtree to the server's current membership. A scope
+  // change discards pending reads and local state before showing the next Board.
+  const workspaceId = await loadWorkspaceId(session, user.id).catch(() => null)
+  const boardScope = workspaceId ? user.id + ":" + workspaceId : null
+  return <WorkClient key={boardScope ?? user.id} boardScope={boardScope} replay={process.env.DOCK_BUILDER_REPLAY === "1" ? <BuilderReplay /> : null} />
 }

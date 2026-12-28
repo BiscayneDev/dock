@@ -29,7 +29,7 @@ function documentFor(card: ReportCardData, reporter: string) {
 function readCard(row: { doc_id: string; frontmatter: unknown }): ReportCardData | null {
   const raw = (row.frontmatter as { extensions?: { external_pr_v1?: Record<string, unknown> } })?.extensions?.external_pr_v1
   if (!raw || typeof raw.client !== "string" || typeof raw.project !== "string" ||
-      raw.client.length > 80 || raw.project.length > 80) return null
+      raw.client.length > 80 || Array.from(raw.project).length > 80) return null
   const evidence = parseReport({ title: raw.title, projectId: raw.projectId, prUrl: raw.prUrl, commit: raw.commit })
   if (!evidence || row.doc_id !== reportId(evidence)) return null
   return { evidence, client: raw.client, project: raw.project }
@@ -44,10 +44,10 @@ export async function reportExternalPr(db: SupabaseClient, token: AuthenticatedA
   if (!createdBy || !id || token.scopes.length !== 1 || token.scopes[0] !== "report") throw Error("Report-only token required")
   const project = await db.from("projects").select("name")
     .eq("workspace_id", workspaceId).eq("id", evidence.projectId).maybeSingle()
-  if (project.error || !project.data) throw Error("Project unavailable")
+  if (project.error || typeof project.data?.name !== "string") throw Error("Project unavailable")
   const client = token.label.slice(0, 80)
   const reporter = sha(JSON.stringify([workspaceId, createdBy, id]))
-  const doc = documentFor({ evidence, client, project: project.data.name }, reporter)
+  const doc = documentFor({ evidence, client, project: Array.from(project.data.name as string).slice(0, 80).join("") }, reporter)
   const row = { ...doc, workspace_id: workspaceId, owner_id: createdBy }
   const { error } = await db.from("knowledge_documents").insert(row)
   if (error) {

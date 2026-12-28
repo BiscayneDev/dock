@@ -9,7 +9,7 @@ const mocks = {
   "next/server": "export const NextResponse = Response",
   "next/navigation": "export function redirect(){throw Error('redirect')}",
   "@/lib/tenancy": `export const sessionClient=async()=>({}), currentUser=async()=>({id:window.session?.userId}),
-    adminClient=()=>{throw Error('admin')}, agentTokenWorkspace=adminClient`,
+    loadWorkspaceId=async()=>window.session?.workspaceId, adminClient=()=>{throw Error('admin')}, agentTokenWorkspace=adminClient`,
   "@/lib/agent-auth": "export const agentTokenAuthorized=()=>{throw Error('bearer fallback')}",
   "@/lib/assistant-store": `export const assistantContext=async()=>window.session,
     isUuid=id=>id==='${id}'`,

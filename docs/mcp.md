@@ -107,7 +107,7 @@ With the [queued execution path](tinker.md) enabled, use `dock_tinker_build` wit
 
 ## Report a pull request completed outside Dock
 
-As the workspace owner, select **Settings → Connections → Agent access → Report PRs only**. Give the client a recognizable label. Confirm the token starts with `dock-report_` so older readers reject it. Use this dedicated token at the existing `/api/mcp` endpoint. It exposes only `dock_report_pr`. Existing tokens and autonomous signup do not gain this permission. The owner supplies the project UUID from the selected Work project’s `venture` query parameter.
+As the workspace owner, select **Settings → Connections → Agent access → Report PRs only**. Give the client a recognizable label. Confirm the token starts with `dock-report-v2_` so older readers reject it. Use this dedicated token at the existing `/api/mcp` endpoint. It exposes only `dock_report_pr`. Existing tokens and autonomous signup do not gain this permission. The owner supplies the project UUID from the selected Work project’s `venture` query parameter.
 
 Only share evidence appropriate for everyone in the workspace. For example, pass these arguments to `dock_report_pr`, replacing the example project ID.
 
@@ -127,3 +127,5 @@ No task row is created. Older Board readers have nothing to drag, quote, complet
 Each workspace has one card per canonical PR URL, including across projects. On response loss, retry identical input with the same token. Changed evidence, another project or another token conflicts. Never refile as a run. The existing (workspace_id, doc_id) unique constraint prevents concurrent duplicates while the row exists. A direct database deletion permits recreation. Owner, token and project checks run before insertion and cannot atomically fence a concurrent transfer or revocation.
 
 For local regression, run `node --experimental-strip-types --test test/mcp-ownership.test.mjs`. After building, with the existing agency and builder-adapter dependencies installed, set `POSTGREST_BIN` to a local PostgREST executable and `CHROME_PATH` to Chromium. Run `node --test scripts/builder-adapter/mcp-report.test.mjs` from the repo root. Without Chromium the test covers the handler and disposable database only.
+
+Use report credentials only with trusted, low-volume clients. There is no per-token quota or immutable audit retention. Restrict or retire superseded previews before rollout, especially the obsolete task-writing preview. Never issue tokens there. That preview rejects the Knowledge-only prefix before digest lookup, even with a shared database. Current builds reject its obsolete report credentials. Revoke any test credentials separately.
