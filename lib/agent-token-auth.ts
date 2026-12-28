@@ -2,7 +2,7 @@ import type { TaskRun } from "@/lib/queue"
 import { createHash } from "crypto"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { adminClient } from "@/lib/tenancy"
-import { isAgentTokenFormat, normalizeScopes, type AgentScope } from "@/lib/agent-token-rules"
+import { isAgentTokenFormat, normalizeScopes, REPORT_TOKEN_PREFIX, type AgentScope } from "@/lib/agent-token-rules"
 
 export interface AuthenticatedAgentIdentity {
   id: string
@@ -64,6 +64,11 @@ export async function authenticateWorkspaceAgentToken(
     created_at?: string | null
   }
 
+  const scopes = normalizeScopes(row.scopes)
+  if (rawToken.startsWith(REPORT_TOKEN_PREFIX)) {
+    if (!Array.isArray(row.scopes) || row.scopes.length !== 1 || row.scopes[0] !== "report") return null
+  } else if (scopes.includes("report")) return null
+
   // Autonomous signup stores its own synthetic principal as owner too.
   if (!row.created_by) return null
   const { data: workspace, error } = await admin.from("workspaces")
@@ -117,7 +122,7 @@ export async function authenticateWorkspaceAgentToken(
     id: row.id,
     workspaceId: row.workspace_id,
     label: row.label ?? "agent",
-    scopes: normalizeScopes(row.scopes),
+    scopes,
     createdBy: row.created_by,
     createdAt: row.created_at ?? null,
     agent,

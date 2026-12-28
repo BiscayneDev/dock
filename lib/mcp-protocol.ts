@@ -91,12 +91,26 @@ export interface ToolDefinition {
   description: string
   inputSchema: Record<string, unknown>
   /** Scope a token must hold to call this tool. */
-  scope: "read" | "file_run" | "approve"
+  scope: "read" | "file_run" | "approve" | "report"
 }
 
 const STRING = { type: "string" } as const
 
 export const MCP_TOOLS: ToolDefinition[] = [
+  {
+    name: "dock_report_pr",
+    description: "Report an existing GitHub pull request in Work → Board → In Review. Unverified, shared with this workspace. Never starts a run. Retry only identical input with the same token.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["title", "projectId", "prUrl", "commit"],
+      properties: {
+        title: { type: "string", minLength: 1, maxLength: 120 },
+        projectId: { type: "string", description: "Lowercase Dock project UUID supplied by the owner." },
+        prUrl: { type: "string", description: "https://github.com/OWNER/REPO/pull/NUMBER" },
+        commit: { type: "string", description: "Full lowercase 40-character Git commit SHA." },
+      },
+    },
+    scope: "report",
+  },
   {
     name: "dock_today",
     description:

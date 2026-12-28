@@ -48,7 +48,7 @@ function buildBrief(taskId: string, title: string, description: string | undefin
 export async function POST(request: Request) {
   try {
     const { taskId, title, description, assignee, priority } = await request.json()
-    if (!taskId || !title) {
+    if (typeof taskId !== "string" || !taskId || taskId.trim().startsWith("domain/external-pr-v1/") || !title) {
       return NextResponse.json({ error: "taskId and title required" }, { status: 400 })
     }
 
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
       title,
       description,
       priority: priority || "medium",
-      assignee: (assignee || "unassigned") as any,
+      assignee: assignee || "unassigned",
       tags: [],
     })
 
