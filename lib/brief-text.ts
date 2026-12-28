@@ -24,5 +24,7 @@ export function referencedBrief(prompt: string) {
   const label = revision ? "Requested changes —" : "My question —"
   if (lines[0] !== lead || !id || !/^Specialist budget cap · \$[\d,.]+$/.test(lines[2] ?? "") ||
       lines[3] !== "" || !change.startsWith(label) || !change.slice(label.length).trim()) return null
-  return { id: id.toLowerCase(), revision, withdrawn: /^(?:never mind|nevermind|withdraw (?:this|the) request|cancel (?:this|the) request)(?:[.!\s]|$)/i.test(change.slice(label.length).trim()) }
+  const request = change.slice(label.length).trim()
+  const readOnly = /^(?:actually[,]?\s+)?(?:please\s+)?(?:explain only|just explain)(?:[.!\s]|$)/i.test(request)
+  return { id: id.toLowerCase(), revision, readOnly, withdrawn: /^(?:actually[,]?\s+)?(?:please\s+)?(?:never mind|nevermind|withdraw (?:this|the) request|cancel (?:this|the) request)(?:[,]?\s+please)?[.!]*$/i.test(request) }
 }

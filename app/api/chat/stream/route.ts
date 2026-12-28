@@ -109,10 +109,11 @@ export async function POST(request: Request) {
     return new Response("Message is required", { status: 400 })
   }
 
+  const withdrawnDraft = referencedBrief(prompt)?.withdrawn === true
   const capture = createShipyardCapture()
 
   let override: ResolvedModel | null = null
-  if (body.model !== undefined && body.model !== null) {
+  if (!withdrawnDraft && body.model !== undefined && body.model !== null) {
     const ref = typeof body.model === "string" ? body.model.trim() : ""
     const parsed = ref ? parseModelRef(ref) : null
     const providerOk =
@@ -133,7 +134,7 @@ export async function POST(request: Request) {
   if (!agent) agent = chiefAgent
 
   // Never write single-owner file shadows on Vercel or for non-owner beta workspaces.
-  const allowFileShadow = body.expectedChiefScope === undefined && (!ctx || ctx.isOwner) && !process.env.VERCEL && !process.env.VERCEL_ENV
+  const allowFileShadow = !withdrawnDraft && body.expectedChiefScope === undefined && (!ctx || ctx.isOwner) && !process.env.VERCEL && !process.env.VERCEL_ENV
   if (allowFileShadow) {
     await ensureConversation(conversationId, {
       title: conversationId === "main-chat" ? "Main chat" : "Untitled conversation",
@@ -202,7 +203,33 @@ export async function POST(request: Request) {
     return new Response("This brief is unavailable in this conversation.", { status: 404 })
   }
   if (reference && makeTask) return new Response("Send the brief reference as a regular Chief message.", { status: 400 })
-  const delegation = reference && (!reference.revision || reference.withdrawn) ? false : requestsDelegation(modelPrompt, makeTask)
+  // Withdrawing an unsent proposed change needs neither the original brief nor a
+  // model. Keep the ordinary keyed transcript acknowledgement/recovery path so
+  // Chief's existing composer can confirm delivery rather than lose the draft.
+  if (reference?.withdrawn && ctx && turn) {
+    if (turn.response) return replay(turn.response.content)
+    const content = "Request withdrawn. No new brief was staged, and existing work was not changed."
+    try {
+      const current = await getAssistantConversation(ctx, conversationId)
+      if (!current?.owned || current.projectId !== projectId || current.agent !== agent) {
+        return new Response("Conversation changed. Reload before sending.", { status: 409 })
+      }
+      if (!turn.previous) {
+        await appendAssistantMessage(ctx, conversationId, {
+          id: turn.requestId, role: "user", content: prompt, agent,
+          meta: { projectId, turnOwner: ctx.userId, makeTask: false, mayPropose: false },
+        })
+      }
+      await appendAssistantMessage(ctx, conversationId, {
+        id: turn.responseId, role: "assistant", content, agent,
+        meta: { projectId },
+      })
+      return replay(content)
+    } catch {
+      return new Response("Could not confirm withdrawal. Retry the same message.", { status: 503 })
+    }
+  }
+  const delegation = reference && (!reference.revision || reference.readOnly) ? false : requestsDelegation(modelPrompt, makeTask)
   const mutation = ctx?.role === "owner" && turn && !turn.previous && !regenerate && !delegation
     ? requestedMutation(modelPrompt) : null
   const turnBriefId = ctx?.role === "owner" && delegation && turn?.mayPropose && !turn.response ? turn.briefId : null

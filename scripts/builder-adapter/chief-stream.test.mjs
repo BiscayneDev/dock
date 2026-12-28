@@ -306,6 +306,7 @@ test("Exact proposal reference loads only saved same-thread plan, even absent fr
   assert.equal(await send(prompt(),{makeTask:true}),400)
   assert.equal(calls,0)
   assert.equal(await send(prompt(id,"Do not stage a proposal. Explain only.")),200)
+  assert.equal(await send(prompt(id,"Explain only.")),200)
   assert.equal(await send(prompt(id,"Never mind.")),200)
   assert.equal(await send("Help me plan a follow-up in chat. Leave the current work unchanged.\nOriginal brief #"+nonpending+"\nSpecialist budget cap · $0.40\n\nMy question — What changed?"),200)
   assert.equal(await send(prompt()),200)
@@ -314,4 +315,54 @@ test("Exact proposal reference loads only saved same-thread plan, even absent fr
   assert.equal((await db.query("select * from project_briefs")).rowCount,7)
   assert.equal((await db.query("select * from task_runs")).rowCount,0)
   assert.ok((await db.query("select content from messages")).rows.every(r=>!r.content.includes(assignment)))
+})
+
+
+test("Withdraw an edited reference with a durable keyed acknowledgement, no original brief read or model", async t => {
+  const { fixture, store, POST, db, ctx } = await startChief(t)
+  const thread = await store.createAssistantConversation(ctx, {projectId:projects[0]})
+  const {rows:[{id}]} = await db.query(
+    "insert into project_briefs(workspace_id,owner_id,project_id,conversation_id,goal) values($1,$2,$3,$4,'Leave this proposal alone') returning id",
+    [workspace,ctx.userId,projects[0],thread.id])
+  const prompt = (change,ref=id) => "Stage one new brief for review. Leave the original proposal pending.\nOriginal brief #"+ref+
+    "\nSpecialist budget cap · $0.40\n\nRequested changes — "+change
+  let calls=0
+  fixture.infer=async()=>{calls++;throw Error("Withdrawal must not invoke inference")}
+  // Denying all brief reads demonstrates that withdrawal neither hydrates the
+  // actual assignment nor tests whether the referenced original exists.
+  await db.query("revoke select on project_briefs from authenticated")
+  const request = async (change, key=randomUUID(), ref=id, extra={})=>{
+    const response=await POST(new Request("http://localhost/api/chat/stream", {
+      method:"POST",body:JSON.stringify({conversationId:thread.id,messages:[{id:key,role:"user",content:prompt(change,ref)}],
+        model:"intentionally-unconfigured",...extra}),
+    }))
+    return {status:response.status,body:await response.text()}
+  }
+  const ack="Request withdrawn. No new brief was staged, and existing work was not changed."
+  for (const wording of ["Never mind.","Actually, never mind","Cancel this request","Please withdraw this request."]) {
+    const key=randomUUID()
+    assert.match((await request(wording,key)).body,new RegExp(ack.replaceAll(".","\\.")))
+    assert.match((await request(wording,key)).body,/Request withdrawn/)
+  }
+  assert.match((await request("Cancel this request",randomUUID(),randomUUID())).body,/Request withdrawn/)
+  // Interrupt after the original request was saved but before the reply, then
+  // replay the same id without a second request or any model work.
+  await db.query(`create function fail_withdrawal_answer() returns trigger language plpgsql as $$
+    begin if new.role='assistant' then raise exception 'interrupt acknowledgement'; end if; return new; end; $$;
+    create trigger fail_withdrawal_answer before insert on messages for each row execute function fail_withdrawal_answer();`)
+  const lost=randomUUID()
+  assert.equal((await request("Actually, never mind.",lost)).status,503)
+  await db.query("drop trigger fail_withdrawal_answer on messages")
+  assert.match((await request("Actually, never mind.",lost)).body,/Request withdrawn/)
+  const result=await db.query("select id,role,content,meta from messages order by created_at")
+  assert.equal(result.rows.length,12)
+  assert.equal(result.rows.filter(m=>m.role==="assistant" && m.content===ack).length,6)
+  assert.ok(result.rows.every(m=>!m.meta.runId && !m.meta.briefIds))
+  const lastRequest=result.rows.at(-2)
+  assert.match((await request("Actually, never mind.",lastRequest.id,id,{trigger:"regenerate-message"})).body,/Request withdrawn/)
+  assert.equal((await db.query("select * from messages")).rowCount,12)
+  assert.equal((await db.query("select state from project_briefs where id=$1",[id])).rows[0].state,"proposed")
+  assert.equal((await db.query("select * from task_runs")).rowCount,0)
+  assert.equal((await db.query("select * from ledger_entries")).rowCount,0)
+  assert.equal(calls,0)
 })
