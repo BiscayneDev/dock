@@ -13,7 +13,7 @@ EDITED = "Compare two recycled paper samples on Friday."
 OTHER = dict(name="Plover Studio", goal="Review packaging", receipts=[], missions=[],
              messages=[dict(role="Chief of Staff", text="Check the box dimensions.")])
 PROJECT = dict(name="Kestrel Paper", thesis="Test paper samples", goal="Check stock",
-               notes="", pitch="", missions=[], running=True,
+               notes="", pitch="", input="Review the paper sample plan.", missions=[], running=True,
                messages=[dict(role="Chief of Staff", text="**Compare two recycled paper samples.**")],
                receipts=[dict(goal="Prior paper sample", summary="Use recycled paper", runs=[])])
 SEED = dict(index=0, ventures=[OTHER, PROJECT], night=False)
@@ -64,14 +64,14 @@ def instrument(source):
                 return reply(body["tool"] as? String == "codex" ? "account" : "signin",nil)
             }
             if action == "armFixture" {
-                guard !armed, terminalVisits == 0, saves == 3 else { exit(14) }
+                guard !armed, terminalVisits < 2, saves == 3 else { exit(14) }
                 armed = true
                 return reply(true,nil)
             }
             if action == "launchTool" {
+                let expected = terminalVisits == 0 ? "Project: Kestrel Paper\\nCompare two recycled paper samples on Friday." : "Review the paper sample plan."
                 guard armed, window.contentView === web, window.attachedSheet == nil,
-                      body["tool"] as? String == "codex",
-                      body["goal"] as? String == "Project: Kestrel Paper\\nCompare two recycled paper samples on Friday."
+                      body["tool"] as? String == "codex", body["goal"] as? String == expected
                       else { exit(15) }
                 armed = false
                 terminalVisits += 1
@@ -83,7 +83,7 @@ def instrument(source):
                 DispatchQueue.main.asyncAfter(deadline:.now() + 0.2) {
                     fake.close()
                     self.showWindow()
-                    reply(true,nil)
+                    reply(["kind":"terminalOpened","tool":"codex"],nil)
                 }
                 return
             }

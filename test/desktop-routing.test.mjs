@@ -1,7 +1,7 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
 import "../desktop/routing.js"
-const {route,rank,grade}=globalThis.DockRouting
+const {route,rank,grade,handoffMessage}=globalThis.DockRouting
 const connected={codex:"account",claude:"account"}
 const auto=(goal,accounts=connected)=>route(goal,"auto",accounts,true).id
 test("Automatic routing selects an engine without authorizing a tool",()=>{
@@ -22,4 +22,13 @@ test("recommendation prioritizes fit, then response quality, then latency",()=>{
   assert.equal(grade("B. Restore login access first."),3)
   assert.equal(grade("A. Fix footer before login."),0)
   assert.equal(grade("malformed"),0)
+})
+
+test("native handoff acknowledgments are not completion receipts",()=>{
+  assert.match(handoffMessage("codex",{kind:"terminalOpened",tool:"codex"}),/No result has been received/)
+  assert.match(handoffMessage("claude",{kind:"setupOpened",tool:"claude"}),/No task was sent/)
+  assert.match(handoffMessage("codex",{kind:"cancelled",tool:"codex"}),/No task was sent/)
+  for(const invalid of [null,true,{}, {kind:"terminalOpened",tool:"claude"}, {kind:"succeeded",tool:"codex"}]){
+    assert.match(handoffMessage("codex",invalid),/Couldn’t confirm/)
+  }
 })

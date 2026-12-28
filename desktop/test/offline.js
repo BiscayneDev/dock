@@ -93,5 +93,21 @@ if (project.goal === "Check stock") {
   requireText(".cover", "Kestrel Paper")
   if (goal() !== edited || document.querySelector("#power").open || stored !== await read())
     throw Error("Lost project or brief during session")
+  click("chat")
+  requireText(".chatHead", "Kestrel Paper")
+  if (document.querySelector("#chiefExecution").value !== "local" ||
+      document.querySelector("#question").value !== project.input) throw Error("Draft or explicit default lost")
+  const execution = document.querySelector("#chiefExecution")
+  execution.value = "codex"
+  execution.dispatchEvent(new Event("change",{bubbles:true}))
+  requireText(".executionDetail","read-only")
+  await bridge("armFixture")
+  click("send")
+  while (await bridge("visits") < 2 && Date.now() < until) await pause()
+  while (!document.querySelector(".handoffNotice")?.innerText.includes("No result has been received") && Date.now() < until) await pause()
+  requireText(".handoffNotice","No result has been received")
+  if (document.querySelector("#question").value !== project.input || stored !== await read())
+    throw Error("Chief handoff changed the draft or invented a reply")
+  click("brief")
 }
 return "recovered"

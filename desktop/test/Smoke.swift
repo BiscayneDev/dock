@@ -97,7 +97,7 @@ func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
                 let restored = try await web.evaluateJavaScript(
                     "document.querySelector('.recovery')?.innerText.includes('Interrupted')")
                 guard restored as? Bool == true, !showingWorkspace, window.contentView === web,
-                      !armed, terminalVisits == (saves == 3 ? 1 : 0), modelChecks == 1, saves == Int(CommandLine.arguments[4]) else { exit(8) }
+                      !armed, terminalVisits == (saves == 3 ? 2 : 0), modelChecks == 1, saves == Int(CommandLine.arguments[4]) else { exit(8) }
                 let resumed = try await web.callAsyncJavaScript(
                     "return await window.webkit.messageHandlers.dock.postMessage({action:'resumeWorkspace'})",
                     arguments: [:], in: nil, contentWorld: .page)
