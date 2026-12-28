@@ -1,3 +1,4 @@
+import { draftFixture } from "./github-draft-fixture.mjs"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
@@ -57,16 +58,9 @@ async function record(executed, agent_key="builder") {
 }
 
 test("the approved branch uses the exact parent and commit recorded for Builder verification", async () => {
-  const responses = [
-    { id:71, full_name:"team/app", default_branch:"main" }, { object:{sha:base} }, {tree:{sha:"parent-tree"}},
-    { sha:"new-tree" }, {sha:fix}, {ref:"refs/heads/dock/reply"}, {number:25,html_url:"https://github.com/team/app/pull/25"},
-  ]
   const sent = []
   const executed = await github.executeApprovedGithubProposal(proposal,{
-    token:"fixture",fetchImpl:async (_,init)=>{
-      if (init.body) sent.push(JSON.parse(init.body))
-      return Response.json(responses.shift())
-    },
+    token:"fixture",fetchImpl:draftFixture(proposal, "", [], sent),
   })
   assert.equal(sent[0].tree.find(f=>f.path===scenario).content,script)
   assert.deepEqual(sent[1].parents,[base])
@@ -98,4 +92,45 @@ test("source-only test drafts resolve TypeScript without rewriting ambiguous imp
   assert.ok(github.pinpointDraft(draft.replace("lib/b.ts","lib/a.js")).includes("../lib/a.js"))
   const other = draft.replace("@pinpoint","other")
   assert.equal(github.pinpointDraft(other),other)
+})
+
+// Exercise the real web handler and proposal executor with an isolated pending decision.
+test("Inbox PATCH never reopens a claim on uncertain GitHub or artifact persistence", async () => {
+  const decisions = await import("../lib/decisions.ts")
+  const source = readFileSync(new URL("../app/api/decisions/[id]/route.ts",import.meta.url),"utf8")
+  const { outputText } = ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}})
+  const artifactHash = github.computeGithubProposalHash(proposal)
+  for (const fault of ["lost-ref", "missing", "persist"]) {
+    const calls = []
+    const row = { id:"decision", ownerId:"owner", workspaceId:"workspace", requestedByRun:"run",
+      artifactRef:github.formatGithubArtifactRef(proposal), artifactHash, status:"pending", kind:"approval" }
+    const deps = {
+      ...decisions, ...github, NextResponse:Response, isUuid:()=>true,
+      assistantContext:()=>({ userId:"owner", workspaceId:"workspace", role:"owner" }),
+      getDecision:()=>({...row}), adminClient:()=>({}), decideCriticGate:()=>({kind:"allow"}),
+      loadRunCritiqueForApproval:()=>({}), isCommerceProposalArtifactRef:()=>false,
+      findGithubProposalForDecision:()=>({proposal,currentHash:artifactHash}),
+      claimPendingDecisionRow:(_,claim)=>{
+        assert.equal(claim.expectedHash, artifactHash)
+        row.status = claim.nextStatus
+        return true
+      },
+      rollbackDecisionRowToPending:()=>{row.status="pending"},
+      resolveWorkspaceGithubRuntimeConfig:()=>({token:"fixture"}),
+      executeApprovedGithubProposal:(p,opts)=>github.executeApprovedGithubProposal(p,{
+        ...opts,fetchImpl:draftFixture(p,fault==="persist"?"":fault,calls),
+      }),
+      recordExecutedGithubArtifact:()=>{throw Error("artifact store unavailable")},
+    }
+    const exports = {}
+    runInNewContext(outputText,{exports,require:()=>deps,process:{env:{}}})
+    const approve = () => exports.PATCH({json:()=>({verdict:"approve",artifactHash})},{params:{id:row.id}})
+    const response = await approve()
+    assert.equal(response.status,409)
+    assert.equal((await response.json()).code,"github_outcome_unknown")
+    assert.equal(row.status,"approved")
+    assert.equal((await approve()).status,409)
+    assert.equal(calls.filter(c=>c==="POST /git/refs").length,1)
+    assert.equal(calls.filter(c=>c==="POST /pulls").length,fault==="lost-ref"?0:1)
+  }
 })

@@ -8,6 +8,8 @@ import { decisionRefusal } from "./connector-rules.ts"
 import { sendConnectorEvent } from "./connector-webhook.ts"
 import { dockDecisionDeepLink } from "./dock-deep-links.ts"
 import {
+  GithubWriteUnknown,
+  githubUnknown,
   computeGithubProposalHash,
   executeApprovedGithubProposal,
   formatExecutedGithubSummaryText,
@@ -68,6 +70,7 @@ export interface GithubConnectorBridgeAdapter {
    */
   claimPendingDecision(params: {
     decisionId: string
+    expectedHash?: string
     nextStatus: "approved" | "changes_requested" | "expired"
     actorId: string
     decidedAt: string
@@ -198,6 +201,9 @@ export async function decideGithubConnectorApproval(
     return { status: 404, body: { error: "Linked decision not found" } }
   }
 
+  if (decisionRow.ownerId !== params.approval.ownerId || decisionRow.workspaceId !== params.approval.workspaceId ||
+      decisionRow.requestedByRun !== params.approval.runId || decisionRow.artifactHash !== params.approval.detailsHash)
+    return { status: 422, body: { error: "Approval details changed; review again" } }
   const found = await adapter.loadProposalForDecision(decisionRow)
   const currentHash = found ? computeGithubProposalHash(found.proposal) : null
   const combinedStatus =
@@ -207,7 +213,8 @@ export async function decideGithubConnectorApproval(
 
   const refusal = decisionRefusal({
     status: combinedStatus,
-    expiresAt: params.approval.expiresAt,
+    expiresAt: new Date(Math.min(Date.parse(params.approval.expiresAt),
+      decisionRow.expiresAt ? Date.parse(decisionRow.expiresAt) : Infinity)),
     now: nowMs,
     storedHash: params.approval.detailsHash,
     expectedHash: params.expectedDetailsHash,
@@ -239,6 +246,7 @@ export async function decideGithubConnectorApproval(
   const claimed = await adapter.claimPendingDecision({
     decisionId: decisionRow.id,
     nextStatus: nextDecisionStatus,
+    expectedHash: decisionRow.artifactHash,
     actorId: params.approval.ownerId,
     decidedAt: nowIso,
   })
@@ -289,27 +297,33 @@ export async function decideGithubConnectorApproval(
       fetchImpl: cfg.githubFetchImpl,
     })
   } catch (err) {
+    if (err instanceof GithubWriteUnknown) return { status: 409, body: githubUnknown }
     await adapter.rollbackDecisionToPending(decisionRow.id)
     const msg = err instanceof Error ? err.message : "GitHub execution failed"
     return { status: 422, body: { error: msg } }
   }
 
   const summaryText = formatExecutedGithubSummaryText(executed)
-  await adapter.updateConnectorApprovalStatus({
-    approvalId: params.approval.id,
-    status: "approved",
-    decidedAt: nowIso,
-  })
-  await adapter.recordVerdictAndArtifact({
-    decision: decisionRow,
-    actorId: params.approval.ownerId,
-    verdict: "approve",
-    status: "approved",
-    artifactHash: params.expectedDetailsHash,
-    reason: null,
-    note: `Approved via Dinghy iMessage — ${summaryText}`,
-    executed,
-  })
+  try {
+    await adapter.updateConnectorApprovalStatus({
+      approvalId: params.approval.id,
+      status: "approved",
+      decidedAt: nowIso,
+    })
+    await adapter.recordVerdictAndArtifact({
+      decision: decisionRow,
+      actorId: params.approval.ownerId,
+      verdict: "approve",
+      status: "approved",
+      artifactHash: params.expectedDetailsHash,
+      reason: null,
+      note: `Approved via Dinghy iMessage — ${summaryText}`,
+      executed,
+    })
+  } catch (err) {
+    if (executed.kind === "pr") return { status: 409, body: githubUnknown }
+    throw err
+  }
 
   return {
     status: 200,

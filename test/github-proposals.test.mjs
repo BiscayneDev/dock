@@ -1,3 +1,4 @@
+import { draftFixture } from "./github-draft-fixture.mjs"
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
@@ -85,7 +86,7 @@ test("validateGithubPrProposal enforces non-default branches, safe relative path
   assert.ok(summary.includes("+++ b/docs/a.md"))
 })
 
-test("executeApprovedGithubProposal executes Git Data tree/commit/branch/draft-PR sequence with 422 branch collision fallback", async () => {
+test("executeApprovedGithubProposal reconciles only the exact reviewed draft without a second write", async () => {
   const checked = validateGithubPrProposal({
     repo: "BiscayneDev/dock",
     baseBranch: "main", baseRepoId: 71, baseSha: "a".repeat(40),
@@ -97,61 +98,28 @@ test("executeApprovedGithubProposal executes Git Data tree/commit/branch/draft-P
   assert.equal(checked.ok, true)
   if (!checked.ok) return
 
-  const calls = []
-  let refAttempts = 0
-  const mockFetch = async (url, init = {}) => {
-    const u = String(url).replace("https://api.github.com", "")
-    const method = (init.method ?? "GET").toUpperCase()
-    calls.push(`${method} ${u}`)
-
-    const jsonResp = (status, body) =>
-      new Response(JSON.stringify(body), {
-        status,
-        headers: { "Content-Type": "application/json" },
-      })
-
-    if (method === "GET" && u === "/repos/BiscayneDev/dock") {
-      return jsonResp(200, { id: 71, full_name: "BiscayneDev/dock", default_branch: "main" })
+  for (const fault of ["", "lost-pr", "lost-ref", "existing", "prior", "legacy", "collision", "duplicate",
+      "foreign", "moved", "head", "published", "edited", "artifact", "tree", "missing", "bad-ack"]) {
+    const calls = []
+    const sent = []
+    const result = executeApprovedGithubProposal(checked.value, {
+      token: "fixture", fetchImpl: draftFixture(checked.value, fault, calls, sent),
+    })
+    if (!fault || fault === "lost-pr") {
+      const out = await result
+      assert.equal(out.url, "https://github.com/BiscayneDev/dock/pull/142")
+      assert.equal(out.branch, checked.value.branchName)
+      assert.equal(sent[3].draft, true)
+    } else {
+      await assert.rejects(result, /outcome unknown/, fault)
     }
-    if (method === "GET" && u === "/repos/BiscayneDev/dock/git/ref/heads/main") {
-      return jsonResp(200, { object: { sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } })
-    }
-    if (method === "GET" && u === "/repos/BiscayneDev/dock/git/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
-      return jsonResp(200, { tree: { sha: "base-tree-sha" } })
-    }
-    if (method === "POST" && u === "/repos/BiscayneDev/dock/git/trees") {
-      return jsonResp(201, { sha: "new-tree-sha" })
-    }
-    if (method === "POST" && u === "/repos/BiscayneDev/dock/git/commits") {
-      return jsonResp(201, { sha: "new-commit-sha" })
-    }
-    if (method === "POST" && u === "/repos/BiscayneDev/dock/git/refs") {
-      refAttempts += 1
-      // First ref attempt simulates existing branch (422), second succeeds with hash suffix!
-      if (refAttempts === 1) {
-        return jsonResp(422, { message: "Reference already exists" })
-      }
-      return jsonResp(201, { ref: "refs/heads/dock/x402-guide-abc123" })
-    }
-    if (method === "POST" && u === "/repos/BiscayneDev/dock/pulls") {
-      const payload = JSON.parse(String(init.body))
-      assert.equal(payload.draft, true)
-      assert.match(payload.head, /^dock\/x402-guide-[0-9a-f]{6}$/)
-      return jsonResp(201, { number: 88, html_url: "https://github.com/BiscayneDev/dock/pull/88" })
-    }
-    return jsonResp(404, { message: "unexpected route" })
+    const prior = ["existing", "prior", "legacy"].includes(fault)
+    if (prior) assert.equal(sent.length, 0)
+    assert.equal(calls.filter(c => c === "POST /git/refs").length, prior ? 0 : 1, fault)
+    assert.equal(calls.filter(c => c === "POST /pulls").length,
+      prior || ["collision", "lost-ref"].includes(fault) ? 0 : 1, fault)
   }
-
-  const out = await executeApprovedGithubProposal(checked.value, {
-    token: "test-token",
-    fetchImpl: mockFetch,
-  })
-  assert.equal(out.kind, "pr")
-  assert.equal(out.number, 88)
-  assert.equal(out.url, "https://github.com/BiscayneDev/dock/pull/88")
-  assert.equal(calls.length, 8)
 })
-
 
 test("approved PR must still target the reviewed repository and commit before any write", async () => {
   const pin = { baseBranch: "main", baseSha: "a".repeat(40), baseRepoId: 71 }
