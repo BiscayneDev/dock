@@ -82,7 +82,7 @@ dialog.library::backdrop {background:#000a}
  .desk form textarea::placeholder {color:#73817f}
  .desk form {background:var(--surface-2)}
  .desk form textarea:not([aria-label="Tinker message"]) {max-height:min(248px,34dvh);overflow-y:auto}
- .desk [data-conversation]>div>div:has(>[class*=rounded-])>div {background:#e8eeea!important;border-radius:16px 16px 4px 16px}
+ .desk [data-conversation]>div>div[class~="justify-end"]>div {background:#e8eeea!important;border-radius:16px 16px 4px 16px}
  .desk .dock-action:enabled:hover, .desk a.dock-action:hover {background:var(--ws-accent);color:white}
 }
 @media(min-width:890px) and (max-width:1099px){
