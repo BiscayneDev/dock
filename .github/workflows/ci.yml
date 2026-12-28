@@ -6,11 +6,16 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7.2.0
         with:
@@ -30,5 +35,34 @@ jobs:
       # The tracer uses Node's network permission controls.
       - uses: actions/setup-node@v7.2.0
         with:
-          node-version: 26
+          node-version: 26.15.1
       - run: node --test test/github-pinpoint.test.mjs test/github-proposals.test.mjs test/github-connector-bridge.test.mjs test/github-repo-tools.test.mjs test/artifact-routes.test.mjs test/pinpoint*.mjs test/mcp-verification.test.mjs test/mcp-ownership.test.mjs test/beacon-verification.test.mjs
+
+      # Exact audited fixture tooling; no account credentials or real database URL.
+      - name: Install locked isolated fixture dependencies
+        run: npm ci --prefix scripts/builder-adapter --no-audit --no-fund
+      - name: Prepare pinned fixture binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/dock-conformance"
+          mkdir -p "$lab"
+          curl -fLsS https://github.com/PostgREST/postgrest/releases/download/v16.8/postgrest-v16.8-linux-static-x86-64.tar.xz -o "$lab/postgrest.tar.xz"
+          echo "b71a3d14938c9539d04080d14ecfb21bf2ee010feb8f20261abd38eabcaf2fac  $lab/postgrest.tar.xz" | sha256sum -c -
+          tar -xJf "$lab/postgrest.tar.xz" -C "$lab" postgrest
+          curl -fLsS https://github.com/nanocodexyz/nanocode-ts/releases/download/build-405c3b6/nanocode-ts-405c3b6.tgz -o "$lab/nanocode.tgz"
+          echo "63badf4c1d0eeb1df377727c837fa989a24e2cfefe76925925b4f5a61d094e7b  $lab/nanocode.tgz" | sha256sum -c -
+          # Full migration fixture only: the existing embedded PG 17 gets a pinned pgvector extension.
+          native=scripts/builder-adapter/node_modules/@embedded-postgres/linux-x64/native
+          curl -fLsS https://deb.debian.org/debian/pool/main/p/pgvector/postgresql-17-pgvector_0.8.0-1_amd64.deb -o "$lab/vector.deb"
+          echo "6e8a457eb252617b66cf7b2908c736127eae43703fffec94492ac131ca921515  $lab/vector.deb" | sha256sum -c -
+          dpkg-deb -x "$lab/vector.deb" "$lab/vector"
+          cp "$lab"/vector/usr/share/postgresql/17/extension/vector* "$native/share/postgresql/extension/"
+          cp "$lab/vector/usr/lib/postgresql/17/lib/vector.so" "$native/lib/postgresql/"
+          chrome=$(command -v google-chrome || command -v chromium)
+          test -x "$chrome"
+          printf '#!/bin/bash\nexec "%s" --no-sandbox --disable-dev-shm-usage "$@"\n' "$chrome" > "$lab/chrome"
+          chmod +x "$lab/chrome"
+          printf 'CHROME_PATH=%s\nCHROME_BIN=%s\nPOSTGREST_BIN=%s\nNANOCODE_ARCHIVE=%s\n' "$chrome" "$lab/chrome" "$lab/postgrest" "$lab/nanocode.tgz" >> "$GITHUB_ENV"
+      - name: All non-live unit, database and desktop browser conformance
+        run: bash scripts/builder-adapter/check-conformance.sh
