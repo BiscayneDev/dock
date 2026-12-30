@@ -47,7 +47,7 @@ private enum ProjectPreview {
 }
 
 @MainActor
-final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply, NSMenuItemValidation {
     private let entry = Bundle.main.resourceURL!.appendingPathComponent("index.html")
     private let storage = URL.applicationSupportDirectory.appendingPathComponent("Dock Desktop", isDirectory: true)
     private var workspace: URL { storage.appendingPathComponent("workspace.json") }
@@ -68,6 +68,8 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     }
     private var mouseMonitor: Any?
     private var mouseDown: NSEvent?
+    private var updateMenuItem: NSMenuItem?
+    private var checkingUpdates = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makeMenus()
@@ -585,6 +587,47 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         } catch { reply(nil, error.localizedDescription) }
     }
 
+    @objc private func showAboutDock() {
+        let identity = DockBuildIdentity()
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: NSAttributedString(string: identity.provenanceDescription)
+        ])
+    }
+
+    @objc private func checkForUpdates() {
+        guard !checkingUpdates else { return }
+        checkingUpdates = true
+        updateMenuItem?.title = "Checking for Updates…"
+        updateMenuItem?.isEnabled = false
+        let identity = DockBuildIdentity()
+        Task { @MainActor in
+            let notice = await DockUpdateCheck.fetch(installedVersion: identity.version)
+            presentUpdateNotice(notice, identity: identity)
+            checkingUpdates = false
+            updateMenuItem?.title = "Check for Updates…"
+            updateMenuItem?.isEnabled = true
+        }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem === updateMenuItem { return !checkingUpdates }
+        return true
+    }
+
+    private func presentUpdateNotice(_ notice: DockUpdateNotice, identity: DockBuildIdentity) {
+        let alert = NSAlert()
+        alert.messageText = notice.title
+        alert.informativeText = "\(identity.releaseDescription) is running. \(notice.explanation)\n\nIn-app installation is not yet available. Dock will not download, install or restart itself."
+        alert.addButton(withTitle: "OK")
+        if notice.notes != nil {
+            alert.addButton(withTitle: "Release Notes")
+        }
+        let result = alert.runModal()
+        if result == .alertSecondButtonReturn, let notes = notice.notes {
+            NSWorkspace.shared.open(notes)
+        }
+    }
+
     private func makeMenus() {
         let bar = NSMenu()
         func menu(_ title: String) -> NSMenu {
@@ -593,7 +636,10 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
             return menu
         }
         let app = menu("Dock")
-        app.addItem(withTitle: "About Dock", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "About Dock", action: #selector(showAboutDock), keyEquivalent: "").target = self
+        let updates = app.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updates.target = self
+        updateMenuItem = updates
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Dock", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]

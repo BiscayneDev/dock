@@ -95,6 +95,15 @@ def instrument(source):
                 exit(12)
             }
             switch action {""")
+    # Drive the actual Dock menu action while replacing only its external I/O:
+    # deterministic release metadata and dismissal of the real native alert.
+    change("await DockUpdateCheck.fetch(installedVersion: identity.version)",
+           "await fixtureUpdateCheck()")
+    change("let result = alert.runModal()", """guard alert.messageText == "Dock 1.2.3 release available",
+              alert.informativeText.contains("In-app installation is not yet available"),
+              alert.buttons.map({ $0.title }) == ["OK", "Release Notes"] else { exit(23) }
+        updateNotices += 1
+        let result = NSApplication.ModalResponse.alertFirstButtonReturn""")
     change("    private func loadPage() {", (HERE / "Smoke.swift").read_text() + """
     private func loadPage() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { exit(13) }""")
@@ -128,7 +137,7 @@ def main():
         host.write_text(source)
         exe = work / "host"
         subprocess.run(["xcrun", "swiftc", "-target", "arm64-apple-macosx14.0",
-                        host, HERE.parent / "OllamaBridge.swift", HERE.parent / "Power.swift", "-o", exe], check=True, timeout=180)
+                        host, HERE.parent / "OllamaBridge.swift", HERE.parent / "Power.swift", HERE.parent / "Updates.swift", "-o", exe], check=True, timeout=180)
         store = work / "store"
         store.mkdir()
         state = store / "workspace.json"

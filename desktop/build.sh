@@ -32,8 +32,8 @@ cat > "$contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Dock</string>
   <key>CFBundleExecutable</key><string>DockDesktop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>5</string>
-  <key>CFBundleShortVersionString</key><string>1.2.1</string>
+  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleShortVersionString</key><string>1.2.2</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -44,6 +44,21 @@ cat > "$contents/Info.plist" <<'PLIST'
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
+# A copied source archive may not include Git metadata. Never label it clean.
+revision=Unavailable
+tree=unverified
+if root="$(git -C "$src" rev-parse --show-toplevel 2>/dev/null)" &&
+   [[ "$root" == "$(cd "$src/.." && pwd -P)" ]] &&
+   candidate="$(git -C "$src" rev-parse --verify HEAD 2>/dev/null)" &&
+   [[ "$candidate" =~ ^[0-9a-f]{40}$ ]]; then
+  revision="$candidate"
+  if state="$(git -C "$src" status --porcelain --untracked-files=normal 2>/dev/null)"; then
+    if [[ -z "$state" ]]; then tree=clean; else tree=modified; fi
+  fi
+fi
+plutil -insert DockSourceRevision -string "$revision" "$contents/Info.plist"
+plutil -insert DockSourceTree -string "$tree" "$contents/Info.plist"
+plutil -insert DockBuiltAt -string "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 swift build --disable-automatic-resolution -c release -j 3
 cp .build/release/DockDesktop "$contents/MacOS/"

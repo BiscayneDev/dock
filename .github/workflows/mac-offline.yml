@@ -1,0 +1,92 @@
+name: Dock Mac offline acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'test/desktop-*.test.mjs'
+      - 'public/desktop/**'
+      - 'components/WorkspaceChrome.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/mac-offline.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'test/desktop-*.test.mjs'
+      - 'public/desktop/**'
+      - 'components/WorkspaceChrome.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/mac-offline.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package-smoke:
+    if: github.repository == 'BiscayneDev/dock'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify checked-out source and prerequisites
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          git rev-parse HEAD
+          git rev-parse HEAD^{tree}
+          node --version
+          xcrun swiftc --version
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run desktop checks and compiled release fixtures
+        run: |
+          set -euo pipefail
+          npm run desktop:test
+          xcrun swiftc -target arm64-apple-macosx14.0 desktop/Updates.swift desktop/test/UpdateTests.swift -o "$RUNNER_TEMP/dock-update-tests"
+          "$RUNNER_TEMP/dock-update-tests"
+      - name: Build exact checked-out Dock source with local ad-hoc signing
+        run: npm run desktop:build
+      - name: Verify app provenance, architecture, resources and local signature
+        run: |
+          set -euo pipefail
+          bundle=build/Dock.app
+          plist="$bundle/Contents/Info.plist"
+          resources="$bundle/Contents/Resources"
+          test -x "$bundle/Contents/MacOS/DockDesktop"
+          lipo "$bundle/Contents/MacOS/DockDesktop" -verify_arch arm64
+          plutil -lint "$plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = so.shipyard.dock.desktop
+          test "$(plutil -extract DockSourceRevision raw "$plist")" = "$(git rev-parse HEAD)"
+          test "$(plutil -extract DockSourceTree raw "$plist")" = clean
+          plutil -extract DockBuiltAt raw "$plist"
+          plutil -extract CFBundleShortVersionString raw "$plist"
+          plutil -extract CFBundleVersion raw "$plist"
+          for item in index.html core.js dock.js power.js routing.js style.css workstation.css GeistVF.woff GeistMonoVF.woff AppIcon.icns SwiftTerm-LICENSE; do
+            test -s "$resources/$item"
+          done
+          test -d "$resources/SwiftTerm_SwiftTerm.bundle"
+          codesign --verify --strict --verbose=2 "$bundle"
+          codesign --display --verbose=2 "$bundle" 2>&1 | grep 'Signature=adhoc'
+      - name: Native offline source-instrumented smoke and recovery
+        run: python3 -B desktop/test/offline.py
+      - name: Verify temporary local-only archive, never upload
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/Dock-local-candidate.zip"
+          ditto -c -k --keepParent build/Dock.app "$zip"
+          unzip -t "$zip" > /dev/null
+          git rev-parse HEAD
+          shasum -a 256 "$zip"
+          stat -f 'Local zip bytes: %z' "$zip"
+          rm -f "$zip"
+          echo 'Temporary ad-hoc test package verified; no artifact uploaded or public release made.'

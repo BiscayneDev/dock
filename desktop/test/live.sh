@@ -50,5 +50,5 @@ replace('    private func loadPage() {', r'''
 
 pathlib.Path(sys.argv[2]).write_text(s)
 PY
-swiftc -target arm64-apple-macos14.0 "$tmp/main.swift" "$src/OllamaBridge.swift" "$src/Power.swift" -o "$tmp/smoke"
+swiftc -target arm64-apple-macos14.0 "$tmp/main.swift" "$src/OllamaBridge.swift" "$src/Power.swift" "$src/Updates.swift" -o "$tmp/smoke"
 "$tmp/smoke" "$resources" "$script" "$snapshot" "$tmp/storage"
