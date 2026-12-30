@@ -34,6 +34,14 @@ Sign in and choose **Work → Projects**. Choose two to four workspace projects 
 
 Local notes, summaries, project paths, imported excerpts, messages and run receipts are stored as plain JSON in ~/Library/Application Support/Dock Desktop/workspace.json. Back up this file before changing computers. Local workspace data is separate from the signed-in account. Signing out does not remove local snapshots. Removing a local project does not delete the folder or remote project. Previously generated weekly reviews retain their snapshots.
 
+## Updates and build identity
+
+Choose **Dock → Check for Updates…** in the macOS menu bar. It makes one explicit, unauthenticated request to this repository's public GitHub latest-release API. No account, project, prompt, token, or installed revision is sent. Latest-release metadata is not proof of code authenticity: only exact stable tags named `dock-macos-vMAJOR.MINOR.PATCH` and matching canonical release-notes URLs are recognized. The result distinguishes a newer published Mac release, no newer published Mac release, no recognized release, and a failed check. The app never downloads an archive, installs, restarts or disables macOS security. Signing and update distribution are not configured yet.
+
+**Dock → About Dock** displays the bundled version/build, source revision, clean/modified/unverified source state and UTC build time. Increment both version and build on every official Mac release; development builds are additionally distinguished by source revision and build time. A dirty or unverified checkout is not an exact source build. A regular build remains ad-hoc signed for local testing, never a public installer.
+
+Before enabling seamless updates, establish a Developer ID identity, hardened runtime, notarization/stapling and verification on a clean Mac. Use the maintained Sparkle 2 updater with its signed update archive and a controlled HTTPS appcast after the signing lane is authorized and tested. Sign update archives with Sparkle's EdDSA key, keep signing keys outside the repo, and test tampered archives, rollback prevention, interruption, old-to-new migration and preservation of Dock's existing user data and hosted session. See [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and [Sparkle documentation](https://sparkle-project.org/documentation/). Until that lane exists, the button is a release-notes checker, not a self-updater.
+
 ## Development
 
 Use an Apple Silicon Mac with macOS 14+, Xcode Command Line Tools with Swift 6, network access for the first pinned SwiftTerm build and Node 24+. From the existing Dock checkout with dependencies installed, run:
