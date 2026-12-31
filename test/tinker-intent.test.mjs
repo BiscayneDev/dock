@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { tinkerIntent, isNewArtifact, offerTinkerBuild, fieldRevisionTargets, revisionTargets, revisionCards } from "../components/assistant/tinker-intent.ts"
+import { tinkerIntent, isNewArtifact, offerTinkerBuild, fieldRevisionTargets, revisionTargets, revisionCards, designAdvisory, selectedDesignAdvisory } from "../components/assistant/tinker-intent.ts"
 
 const original = "Make me a Pipeline tracker of different Accelerator programs for Culper to tap into."
 const experiment = "95a235ab-f308-4cb0-a89f-715a15378b4b"
@@ -181,4 +181,35 @@ test("receipt edits exclude unrelated chat, attachments, opt-outs and external o
     assert.deepEqual(fieldRevisionTargets(prompt,[page,tracker],tracker.id,opened),[],prompt)
     assert.deepEqual(fieldRevisionTargets(prompt,[page,tracker],tracker.id,undefined,true),[],prompt)
   }
+})
+
+
+test("design notes use fixed copy and only known advisory codes", () => {
+  for (const value of [undefined, null, {}, "placeholder", ["fake", "a private URL"]]) assert.equal(designAdvisory(value),undefined)
+  assert.deepEqual(designAdvisory(["placeholder", "anything else", "placeholder"]), {
+    text:"The headline looks like placeholder text.",
+    prompt:"Replace placeholder headline copy with specific, truthful product copy. Preserve the design direction, existing interactions, and saved data."
+  })
+  assert.deepEqual(designAdvisory(["contrast"]), {
+    text:"Some text may be hard to read.",
+    prompt:"Improve text contrast for readability. Preserve the design direction, existing interactions, and saved data."
+  })
+  const both=designAdvisory(["contrast","placeholder"])
+  assert.equal(both.text,"The headline looks like placeholder text and some text may be hard to read.")
+  assert.match(both.prompt,/Replace placeholder headline copy.*Improve text contrast/)
+})
+
+test("an advisory requires the same owner scope, unique saved run, displayed card and selected run", () => {
+  const a={id:"a",runId:experiment}, b={id:"b",runId:another}
+  const note={scope:"scope",runId:experiment,codes:["placeholder","unknown"]}
+  const selected=(scope="scope",current=a,selectedRun=experiment,items=[a,b]) =>
+    selectedDesignAdvisory(note,scope,current,selectedRun,items)
+  assert.equal(selected().runId,experiment)
+  assert.equal(selected("other"),undefined)
+  assert.equal(selected("",a),undefined)
+  assert.equal(selected("scope",b,experiment),undefined)
+  assert.equal(selected("scope",a,another),undefined)
+  assert.equal(selected("scope",a,experiment,[b]),undefined)
+  assert.equal(selected("scope",a,experiment,[a,b,{id:"duplicate",runId:experiment}]),undefined)
+  assert.equal(selectedDesignAdvisory({...note,runId:"malformed"},"scope",{id:"a",runId:"malformed"},"malformed",[{id:"a",runId:"malformed"}]),undefined)
 })

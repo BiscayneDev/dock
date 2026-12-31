@@ -120,3 +120,31 @@ export function revisionCards<T extends {runId?: string}>(targets: string[], ite
     return matches.length === 1 ? matches : []
   })
 }
+
+
+// Disposable browser checks supply only these two local advisory codes.
+// Never interpolate artifact text or accept a prompt from a preview.
+export function designAdvisory(codes: unknown) {
+  if (!Array.isArray(codes)) return undefined
+  const placeholder = codes.includes("placeholder")
+  const contrast = codes.includes("contrast")
+  if (!placeholder && !contrast) return undefined
+  const text = placeholder && contrast
+    ? "The headline looks like placeholder text and some text may be hard to read."
+    : placeholder ? "The headline looks like placeholder text." : "Some text may be hard to read."
+  const prompt = (placeholder ? "Replace placeholder headline copy with specific, truthful product copy. " : "")
+    + (contrast ? "Improve text contrast for readability. " : "")
+    + "Preserve the design direction, existing interactions, and saved data."
+  return {text, prompt}
+}
+
+export function selectedDesignAdvisory<T extends {id:string;runId?:string}>(
+  note: {scope:string;runId:string;codes:unknown} | undefined,
+  scope: string | undefined, current: T | undefined, selectedRunId: string | undefined, items: T[],
+) {
+  if (!scope || note?.scope !== scope || !runId.test(note.runId) ||
+    current?.runId !== note.runId || selectedRunId !== note.runId ||
+    revisionCards([note.runId],items)[0]?.id !== current.id) return undefined
+  const advisory = designAdvisory(note.codes)
+  return advisory && {...advisory, runId:note.runId}
+}

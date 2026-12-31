@@ -4,12 +4,12 @@ import {TrackerCheck} from "./TrackerCheck"
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { Ellipsis, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle } from "lucide-react"
+import { Ellipsis, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
 import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
 import { getText, type AgentDef } from "./shared"
-import { isNewArtifact, revisionCards, type ReceiptJump } from "./tinker-intent"
+import { designAdvisory, isNewArtifact, revisionCards, selectedDesignAdvisory, type ReceiptJump } from "./tinker-intent"
 import s from "./Tinker.module.css"
 
 export {useTinkerEnabled} from "./useTinkerEnabled"
@@ -27,14 +27,15 @@ type Props = {
   busy:boolean; messages:UIMessage[]; refresh:()=>Promise<void>; scroll:()=>void
   children:ReactNode; jump?:{id:string;receipt?:ReceiptJump}
   onFocusedReceipt:(receipt?:ReceiptJump)=>void
-  canvasTarget?:"new"|string[]; setCanvasTarget:(target:"new"|undefined)=>void
+  canvasTarget?:"new"|string[]; setCanvasTarget:(target:"new"|string[]|undefined)=>void
+  canDraftFix:boolean
   requested?:string; catalogReady:boolean; onConsume:()=>void
 }
 function ComposerSlot({render,controls}:{render:Props["composer"];controls?:CanvasControls}) {
   return render(controls)
 }
 type Turn = {id:string; prompt:string; agent:string; name:string}
-export function Tinker({identity,model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,onFocusedReceipt,canvasTarget,setCanvasTarget,requested,catalogReady,onConsume}:Props) {
+export function Tinker({identity,model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,onFocusedReceipt,canvasTarget,setCanvasTarget,requested,catalogReady,onConsume,canDraftFix}:Props) {
   const binding=identity && JSON.stringify(["tinker:v1",identity.workspaceId,identity.userId,conversationId,identity.projectId])
   const [verified,setVerified]=useState<{binding:string;scope:string}>()
   const scope=binding && binding===verified?.binding ? verified.scope : undefined
@@ -55,6 +56,9 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   const [expanded,setExpanded]=useState(!!build)
   const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;selectedRunId?:string;items:{id:string;name:string;version:number;compare:boolean;runId?:string}[]}>({current:"",tracker:false,reader:true,items:[]})
   const [revision,setRevision]=useState(0)
+  const [designNote,setDesignNote]=useState<{scope:string;runId:string;codes:unknown}>()
+  const [selectionPending,setSelectionPending]=useState(false)
+  const fixTarget=useRef<string[]|undefined>(undefined)
   const current=artifact.items.find(a=>a.id===artifact.current)
   const [choice,setChoice]=useState<{targets:string[];id:string}>()
   const revising=Array.isArray(canvasTarget)?canvasTarget:undefined
@@ -79,10 +83,14 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     }).catch(()=>{if(active)setError("Could not verify this canvas.")})
     return ()=>{active=false}
   },[mounted,binding])
-  if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setArtifact({current:"",tracker:false,reader:true,items:[]});setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
+  if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setSelectionPending(false);setArtifact({current:"",tracker:false,reader:true,items:[]});setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
   const post=useCallback((action:string, data:Record<string,unknown>={})=>{
     frame.current?.contentWindow?.postMessage({action,...data,scope},location.origin)
   },[scope])
+  function selectArtifact(id:string){
+    setSelectionPending(true)
+    post("focus",{experiment:id})
+  }
   // Leaving the canvas cancels an unanswered review, not a submitted build.
   // The iframe may still be preparing the preview when Chat is selected.
   useEffect(()=>{
@@ -118,11 +126,14 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         router.push("/inbox"+(typeof data.decision==="string"&&/^[a-f0-9-]{36}$/i.test(data.decision)?"?d="+data.decision:""))
         return
       }
-      if(data.event==="artifacts"){setArtifact(data);return}
+      if(data.event==="artifacts"){setArtifact(data);setSelectionPending(false);return}
       if(data.event==="sync"){
         setRevision(data.revision)
         setSync({text:data.text,warning:!!data.warning})
         if(data.revoked){
+          setDesignNote(undefined)
+          if(fixTarget.current && canvasTarget===fixTarget.current){setInput("");setCanvasTarget(undefined)}
+          fixTarget.current=undefined
           setReady(false)
           setSelection("")
           setArtifact({current:"",tracker:false,reader:true,items:[]})
@@ -153,6 +164,8 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
       if(data.event!=="done")return
       completed.current=turn.id
       setShowDinghyNotice(false)
+      setDesignNote(typeof data.experiment==="string" && designAdvisory(data.designNotes)
+        ? {scope,runId:data.experiment,codes:data.designNotes} : undefined)
       setCanvasTarget(undefined)
       setProgress("Saving conversation…")
       fetch("/tinker/turn",{method:"POST",headers:{"Content-Type":"application/json","x-tinker":"1"},
@@ -164,7 +177,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     window.addEventListener("message",receive)
     if(!ready)post("hello")
     return ()=>{window.clearTimeout(timer);window.removeEventListener("message",receive)}
-  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router,setCanvasTarget,open])
+  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router,setCanvasTarget,open,canvasTarget])
   useEffect(()=>{
     if(open&&!full){requestAnimationFrame(scroll);focus()}
   },[open,messages,scroll,full])
@@ -201,11 +214,24 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
       post("focus",{experiment:target.id})
     }
   },[open,revising,synced,target,post])
+  const selectedNote=selectedDesignAdvisory(designNote,scope,current,artifact.selectedRunId,artifact.items)
+  const advisory=open && synced && artifact.reader && !turn && !error && !canvasTarget && !selectionPending && selectedNote
+  const mayDraft=canDraftFix && !input && !busy && !requested
+  function draftFix(){
+    if(!advisory || !mayDraft || submitted.current)return
+    const exact=[advisory.runId]
+    fixTarget.current=exact
+    selectedOnce.current=exact
+    setExpanded(false)
+    setCanvasTarget(exact)
+    setInput(advisory.prompt)
+    requestAnimationFrame(focus)
+  }
   function send(){
     if(turn){post("stop");return}
     const prompt=input.trim()
     if(prompt.length<5 || prompt.length>1400){setError("Use 5 to 1,400 characters for a build.");return}
-    if(!synced || busy || submitted.current || (revising && !matched))return
+    if(!synced || busy || submitted.current || (revising && (!matched || selectionPending)))return
     submitted.current=true
     const next={prompt,id:crypto.randomUUID(),agent:agent.id,name:agent.name}
     setTurn(next);setProgress("Reading your idea…");setError("");setInput("")
@@ -271,21 +297,21 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
                   if(!card?.runId)return
                   selectedOnce.current=revising
                   setChoice({targets:revising,id:card.runId})
-                  post("focus",{experiment:card.id})
+                  selectArtifact(card.id)
                 }}>
                 <option value="" disabled>Choose a version</option>
                 {targets.map(a=><option key={a.id} value={a.id}>{a.name} · v{a.version}</option>)}
               </select>
             </label>
             : matched ? <span role="status">Send to create a new version of {target.name} · v{target.version}.</span>
-            : <button type="button" className="underline" onClick={()=>post("focus",{experiment:targets[0].id})}>Return to {targets[0].name} · v{targets[0].version}</button>}
+            : <button type="button" className="underline" onClick={()=>selectArtifact(targets[0].id)}>Return to {targets[0].name} · v{targets[0].version}</button>}
           <button type="button" className="ml-auto underline" onClick={()=>{setShowDinghyNotice(false);setCanvasTarget(undefined);setInput("")}}>Discard draft</button>
         </div>}
         <ComposerSlot render={composer} controls={open ? {
           send,selection:canvasTarget==="new" || (revising&&!matched)?"":selection,
-          clear:()=>{if(revising)setCanvasTarget("new");post("clear")},
+          clear:()=>{if(revising)setCanvasTarget("new");setSelectionPending(true);post("clear")},
           tools:()=>post("tools"),fit:artifact.reader?undefined:()=>post("fit"),recent:()=>post("recent"),
-          busy:!synced||!!turn||!!requested||!!(revising&&!matched),stop:turn?()=>post("stop"):undefined
+          busy:!synced||!!turn||!!requested||!!(revising&&(!matched||selectionPending)),stop:turn?()=>post("stop"):undefined
         } : undefined}/>
         {open && <div className={s.sync}>
           <button type="button" onClick={()=>post("sync")} data-warning={sync.warning} aria-live="polite">
@@ -304,7 +330,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         <Link href="/artifacts" title="All saved artifacts">Tinker</Link>
         {current && <>
           <span aria-hidden="true">/</span>
-          <select aria-label="Artifact and version" value={current.id} disabled={!!turn} onChange={e=>post("focus",{experiment:e.target.value})}>
+          <select aria-label="Artifact and version" value={current.id} disabled={!!turn} onChange={e=>selectArtifact(e.target.value)}>
             {artifact.items.map(a=><option key={a.id} value={a.id}>{a.name} · v{a.version}</option>)}
           </select>
         </>}
@@ -314,6 +340,11 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         {full && <button title={sync.text} aria-label={sync.text} onClick={()=>post("sync")}>{sync.text==="Synced"?<CloudCheck size={16}/>:<LoaderCircle size={16}/>}</button>}
         {current && <button aria-label="Artifact options" title="Artifact options" onClick={()=>post("options")}><Ellipsis size={18}/></button>}
       </div>
+      {advisory && <div className={s.designNote} data-tinker-design-note role="status">
+        <span>{advisory.text}</span>
+        <button type="button" disabled={!mayDraft} title={mayDraft?undefined:"Finish your current draft first"} onClick={draftFix}>Draft a fix</button>
+        <button type="button" aria-label="Dismiss design note" title="Dismiss design note" onClick={()=>setDesignNote(undefined)}><X size={14}/></button>
+      </div>}
       {!binding ? <p role="alert">Open your own conversation to use Tinker.</p> : scope && <iframe ref={frame} className={s.canvas} title="Tinker artifact"
         onLoad={()=>post("hello")} src={"/tinker?thread="+encodeURIComponent(conversationId)+"&expectedScope="+scope+(fromDinghy?"&draft=dinghy":"")}/>}
     </section>}

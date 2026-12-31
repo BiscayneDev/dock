@@ -121,12 +121,27 @@ test("real sandbox smoke probe separates working and inert buttons", {skip:!proc
     section("function isTracker(", "function card("),
     section("async function htmlDigest(", "async function submitChief("),
   ].join("\n")})
-  const check=(source,labels=[])=>page.evaluate(async (doc,labels)=>{
-    try {await window.checkHTML({html:doc},new AbortController().signal,labels); return true}
+  const check=(source,labels=[],advisory=false)=>page.evaluate(async (doc,labels,advisory)=>{
+    try {const notes=await window.checkHTML({html:doc},new AbortController().signal,labels); return advisory?notes:true}
     catch(e){return e.message}
-  },source,labels)
+  },source,labels,advisory)
   assert.equal(await check(html),true)
   assert.match(await check(html.replace("this.textContent=2","void 0")),/no visible feedback/)
+  const advisory=source=>check(source,[],true)
+  const head=heading=>html.replace("<body>","<body>"+heading)
+  assert.deepEqual(await advisory(html),[])
+  assert.deepEqual(await advisory(head('<h1>[Your headline here]</h1>')),["placeholder"])
+  assert.deepEqual(await advisory(head('<h2>Lorem ipsum dolor sit amet, example</h2>')),["placeholder"])
+  assert.deepEqual(await advisory(head('<h1 style="display:none">[Your headline here]</h1>')),[])
+  assert.deepEqual(await advisory(head('<p>[Your headline here]</p><h1>Real project title</h1>')),[])
+  assert.deepEqual(await advisory(head('<h1 style="background:white;color:#eee">Secret draft title</h1>')),["contrast"])
+  assert.deepEqual(await advisory(head('<h1 style="background:linear-gradient(black,white);color:#eee">Draft title</h1>')),[])
+  assert.deepEqual(await advisory(head('<h1 style="background:white;color:#123">Draft title</h1>')),[])
+  assert.deepEqual(await advisory(head('<h1 style="color:#eee">Unknown backing</h1>')),[])
+  assert.deepEqual(await advisory(head('<h1 style="background:white;color:#eee">[Your headline here]</h1>')),["placeholder","contrast"])
+  assert.deepEqual(await advisory(html.replace('data-smoke','data-smoke style="color:white;background:#eee"')),["contrast"])
+  const untrusted=html.replace("let x=0","Set.prototype[Symbol.iterator]=function*(){yield 'private text';yield {raw:'not a code'};yield 'placeholder';yield 'placeholder'}")
+  assert.deepEqual(await advisory(untrusted),["placeholder"])
   // Each of these buttons would still react to a programmatic click.
   const css=style=>html.replace("data-smoke",'data-smoke style="'+style+'"')
   for(const source of [

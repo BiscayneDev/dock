@@ -10,7 +10,7 @@ const repair='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb'
 const prior='cccccccc-cccc-4ccc-cccc-cccccccccccc'
 const revision={runId:first,html:'<!doctype html><title>My tool</title><script>broken</script>',parentRunId:prior,requiredLabels:['Reset']}
 const repaired={runId:repair,html:'<!doctype html><title>My repaired tool</title><script>fixed</script>',parentRunId:first,requiredLabels:['Reset']}
-function fixture({approve=true, secondFails=false, stale=false, direct=false, stop=false, lost=false, issue='untrusted iframe text'}={}){
+function fixture({approve=true, secondFails=false, stale=false, direct=false, stop=false, lost=false, notes=[], issue='untrusted iframe text'}={}){
  const calls=[],reports=[],confirms=[],notices=[],checks=[]
  const original={id:'original',runId:prior,html:'original',appState:{secret:'private state'}}
  const board={items:[original]}
@@ -29,6 +29,7 @@ function fixture({approve=true, secondFails=false, stale=false, direct=false, st
    checkHTML:async (draft,_,labels)=>{
      checks.push([draft.runId,[...labels]])
      if(draft.runId===first||secondFails)throw Error(issue)
+     return notes
    },
    reportPreview:async (r,passed)=>reports.push([r.runId,passed]),
    runRequest:async(action,options)=>{
@@ -82,6 +83,8 @@ test('Chief retries the exact failed preview only with explicit approval and sav
  assert.equal(f.board.items[1].requiredLabels,undefined)
  assert.deepEqual(f.checks.map(([id,v])=>[id,[...v]]),[[first,['Reset']],[repair,['Reset']]])
  assert.equal(f.notices.at(-1)[1].experiment,repair)
+ assert.match(f.notices.at(-1)[1].text,/is ready. Try it here and tell me what to change./)
+ assert.equal(f.notices.at(-1)[1].designNotes,undefined)
 })
 
 test('cancel, changed parent, stopping and failed repair leave original intact, with no automatic second repair',async()=>{
@@ -121,4 +124,18 @@ test('repair directions use fixed categories rather than browser text',async()=>
    assert.ok(!input.includes('injected text'))
    assert.ok(!input.includes('arbitrary script error'))
  }
+})
+
+test('successful repair receives optional advisory for its exact run without storing notes or triggering another review',async()=>{
+ const f=fixture({notes:['placeholder','contrast']})
+ await f.run()
+ assert.equal(builds(f).length,2)
+ assert.equal(f.confirms.length,2)
+ assert.equal(f.notices.at(-1)[0],'done')
+ assert.equal(f.notices.at(-1)[1].experiment,repair)
+ assert.match(f.notices.at(-1)[1].text,/is a draft. Review it in Tinker./)
+ assert.doesNotMatch(f.notices.at(-1)[1].text,/placeholder|contrast|is ready/)
+ assert.deepEqual([...f.notices.at(-1)[1].designNotes],['placeholder','contrast'])
+ assert.equal(f.board.items[1].designNotes,undefined)
+ assert.deepEqual(f.reports,[[first,false],[repair,true]])
 })

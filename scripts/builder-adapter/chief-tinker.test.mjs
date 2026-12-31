@@ -716,3 +716,99 @@ test("Chat edits the reopened landing page, not the newer tracker or an older co
     throw error
   }
 })
+
+// The visual advisory is not a reviewer verdict or approval. Exercise the real
+// sandbox, then the same explicit revision path used for founder-written briefs.
+test("Chief offers an optional craft revision for visible placeholder copy",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
+},async t=>{
+  const prompt="Build me a landing page for folding lanterns."
+  const placeholder="[Your headline here]"
+  const fix="Replace placeholder headline copy with specific, truthful product copy. Preserve the design direction, existing interactions, and saved data."
+  let confirmations=0
+  const lab=await buildLab(t,"Portside",revision=>revision?concept(true):concept(true).replace("Pack light. Stay late.",placeholder),()=>++confirmations===2)
+  const {page,ask,current,proof,runs,saved,checks,messages,approvals,errors}=lab
+  const send='button[aria-label="Send to Tinker"]:enabled',sketch='textarea[aria-label="Tinker message"]'
+  const note="[data-tinker-design-note]"
+  const headline=frame=>frame.$eval("h1",el=>el.innerText)
+  const button=(frame,label)=>frame.waitForFunction(text=>[...document.querySelectorAll("button")].find(b=>b.innerText.trim()===text&&!b.disabled&&b.getClientRects().length),{},label)
+  try{
+    await page.goto(origin+"/assistant?id="+id)
+    await ask(prompt)
+    await (await draftReview(page,prompt)).click("#buildDraft")
+    await saved(0)
+    const original=structuredClone(lab.snapshot.items[0])
+    const artifact=await current()
+    assert.equal(await headline(artifact),placeholder)
+    const frame=await (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
+    // Advisory and a genuinely usable original coexist.
+    const advisory=await page.waitForSelector(note,{visible:true})
+    assert.match(await advisory.evaluate(el=>el.innerText),/placeholder/i)
+    await artifact.click("button")
+    assert.match(await artifact.$eval("#result",el=>el.innerText),/Coral/)
+    assert.deepEqual(checks,[[runs[0].runId,true]])
+    assert.equal(runs.length,1)
+    assert.equal(approvals.length,0)
+    await proof("craft-advisory")
+    await (await button(page,"Draft a fix")).asElement().click()
+    await page.waitForFunction((s,v)=>document.querySelector(s)?.value===v,{},sketch,fix)
+    await page.waitForSelector(send)
+    assert.equal(confirmations,0)
+    assert.equal(runs.length,1)
+    assert.equal(await headline(await current()),placeholder)
+    assert.equal(await page.$eval('select[aria-label="Artifact and version"]',el=>el.value),original.id)
+    // The brief is editable before sending, and the job is not staged or dispatched
+    // by merely opening the advisory's action.
+    await page.focus(sketch)
+    await page.keyboard.down("Control")
+    await page.keyboard.press("End")
+    await page.keyboard.up("Control")
+    await page.keyboard.sendCharacter(" Keep the product name.")
+    const edited=fix+" Keep the product name."
+    assert.equal(await page.$eval(sketch,el=>el.value),edited)
+    await proof("craft-draft")
+    await page.click(send)
+    await page.waitForFunction(()=>document.body.innerText.includes("No run submitted."))
+    assert.equal(confirmations,1)
+    assert.equal(runs.length,1)
+    assert.equal(messages.length,2)
+    assert.equal(approvals.length,0)
+    assert.deepEqual(lab.snapshot.items,[original])
+    assert.equal(await page.$eval(sketch,el=>el.value),edited)
+    const before=lab.revision
+    await page.waitForSelector(send)
+    await page.click(send)
+    await saved(before)
+    assert.equal(confirmations,2)
+    assert.equal(approvals.length,1)
+    assert.equal(runs.length,2)
+    assert.equal(runs[1].parentRunId,runs[0].runId)
+    assert.equal(runs[1].prompt,edited)
+    assert.equal(runs[1].budgetCents,100)
+    assert.deepEqual(lab.snapshot.items[0],original)
+    assert.equal(lab.snapshot.items[1].version,2)
+    assert.equal(lab.snapshot.items[1].family,original.family)
+    const revised=await current()
+    assert.equal(await headline(revised),"Pack light. Stay late.")
+    await revised.click("button")
+    assert.match(await revised.$eval("#result",el=>el.innerText),/Coral/)
+    await page.waitForSelector(note,{hidden:true})
+    await proof("craft-resolved")
+    await (await button(page,"Compare")).asElement().click()
+    await frame.waitForSelector("#pairView",{visible:true})
+    // Comparing versions still shows both independent revisions.
+    const previews=await frame.$$("#pairView iframe")
+    assert.equal(previews.length,2)
+    assert.deepEqual(await Promise.all(previews.map(async el=>{
+      const child=await el.contentFrame()
+      await child.waitForSelector("h1")
+      return headline(child)
+    })),[placeholder,"Pack light. Stay late."])
+    await proof("craft-compare")
+    assert.deepEqual(checks,runs.map(r=>[r.runId,true]))
+    assert.deepEqual(errors,[])
+  }catch(error){
+    t.diagnostic(JSON.stringify({errors,checks,confirmations,runs:runs.map(r=>r.prompt),page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
+    throw error
+  }
+})
