@@ -32,8 +32,8 @@ cat > "$contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Dock</string>
   <key>CFBundleExecutable</key><string>DockDesktop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>6</string>
-  <key>CFBundleShortVersionString</key><string>1.2.2</string>
+  <key>CFBundleVersion</key><string>7</string>
+  <key>CFBundleShortVersionString</key><string>1.2.3</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -59,15 +59,60 @@ fi
 plutil -insert DockSourceRevision -string "$revision" "$contents/Info.plist"
 plutil -insert DockSourceTree -string "$tree" "$contents/Info.plist"
 plutil -insert DockBuiltAt -string "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$contents/Info.plist"
+# Local builds do not load Sparkle. A release/compile-fixture build must
+# provide a canonical EdDSA public key AND a verified official distribution.
+# Verify and unpack the archive ourselves: never link arbitrary extracted files.
+sparkle="${DOCK_SPARKLE_DISTRIBUTION:-}"
+updateKey="${DOCK_UPDATE_PUBLIC_KEY:-}"
+swiftArgs=()
+if [[ -n "$sparkle" || -n "$updateKey" ]]; then
+  [[ -n "$sparkle" && -n "$updateKey" ]] || { echo "Both DOCK_SPARKLE_DISTRIBUTION and DOCK_UPDATE_PUBLIC_KEY are required" >&2; exit 1; }
+  node -e 'const k=process.argv[1]; const b=Buffer.from(k,"base64"); if(b.length!==32||b.toString("base64")!==k){ console.error("Invalid Sparkle public EdDSA key");process.exit(1) }' "$updateKey"
+  archive="$tmp/Sparkle-2.11.2.tar.xz"
+  cp "$sparkle/Sparkle-2.11.2.tar.xz" "$archive"
+  expected=5bf1bedbee125ed4de7fa2499969976ba5bd8e2a5bd0c2e3a6ad8757178ac528
+  [[ "$(shasum -a 256 "$archive" | cut -d ' ' -f 1)" == "$expected" ]] || { echo "Sparkle archive checksum mismatch" >&2; exit 1; }
+  pinned="$tmp/sparkle"
+  mkdir "$pinned"
+  tar -xJf "$archive" -C "$pinned"
+  test -d "$pinned/Sparkle.framework"
+  mkdir "$contents/Frameworks"
+  ditto "$pinned/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
+  cp "$pinned/LICENSE" "$contents/Resources/Sparkle-LICENSE"
+  # Use an embedded dynamic framework with a bundle-relative runpath.
+  swiftArgs=(-Xswiftc "-F$pinned" -Xlinker "-F$pinned" -Xlinker -framework -Xlinker Sparkle -Xlinker -rpath -Xlinker "@executable_path/../Frameworks")
+  plist="$contents/Info.plist"
+  plutil -insert SUFeedURL -string 'https://dock-harness.vercel.app/updates/macos/appcast.xml' "$plist"
+  plutil -insert SUPublicEDKey -string "$updateKey" "$plist"
+  for key in SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
+    plutil -insert "$key" -bool YES "$plist"
+  done
+  for key in SUAllowsKeyRotationBeforeExtraction SUAllowsPackageUpdates SUEnableAutomaticChecks SUAutomaticallyUpdate SUAllowsAutomaticUpdates SUEnableSystemProfiling SUEnableJavaScript; do
+    plutil -insert "$key" -bool NO "$plist"
+  done
+  plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
+fi
 plutil -lint "$contents/Info.plist"
-swift build --disable-automatic-resolution -c release -j 3
-cp .build/release/DockDesktop "$contents/MacOS/"
-cp .build/checkouts/SwiftTerm/LICENSE "$contents/Resources/SwiftTerm-LICENSE"
-cp -R .build/release/SwiftTerm_SwiftTerm.bundle "$contents/Resources/"
+# Use a separate scratch directory for updater builds so an ordinary local
+# build cannot accidentally reuse an executable linked to Sparkle.
+if [[ -n "$sparkle" ]]; then
+  swift build --disable-automatic-resolution -c release -j 3 --scratch-path .build/signed-updater "${swiftArgs[@]}"
+  compiled=.build/signed-updater
+else
+  swift build --disable-automatic-resolution -c release -j 3
+  compiled=.build
+fi
+cp "$compiled/release/DockDesktop" "$contents/MacOS/"
+cp "$compiled/checkouts/SwiftTerm/LICENSE" "$contents/Resources/SwiftTerm-LICENSE"
+cp -R "$compiled/release/SwiftTerm_SwiftTerm.bundle" "$contents/Resources/"
 chmod -R u+w "$contents/Resources"
 xattr -cr "$bundle"
+# Preserve Sparkle's upstream nested code signatures and entitlements during
+# the ad-hoc fixture build. A separately authorized release lane signs every
+# embedded component using the Developer ID identity before notarization.
+# The native updater refuses to start with this ad-hoc outer signature.
 codesign --force --sign - --timestamp=none "$bundle"
-codesign --verify --strict --verbose=2 "$bundle"
+codesign --verify --strict --deep --verbose=2 "$bundle"
 
 if [[ -e "$dest" ]]; then
   mv "$dest" "$tmp/previous.app"

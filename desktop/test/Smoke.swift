@@ -4,31 +4,18 @@ private var modelChecks = 0
 private var armed = false
 private var terminalVisits = 0
 private var saves = 0
-private var updateRequests = 0
 private var updateNotices = 0
-
-private func fixtureUpdateCheck() async -> DockUpdateNotice {
-    updateRequests += 1
-    try? await Task.sleep(for: .milliseconds(200))
-    return .newer(version: "1.2.3", notes: DockUpdateCheck.releasesPage.appendingPathComponent("tag/dock-macos-v1.2.3"))
-}
 
 private func verifyUpdateMenu() async throws {
     let page = window.contentView
     guard let menu = NSApp.mainMenu?.item(withTitle: "Dock")?.submenu,
           let item = menu.item(withTitle: "Check for Updates…"),
           item.target === self,
-          menu.item(withTitle: "About Dock")?.target === self else { exit(20) }
+          menu.item(withTitle: "About Dock")?.target === self,
+          validateMenuItem(item) else { exit(20) }
     menu.performActionForItem(at: menu.index(of: item))
-    guard checkingUpdates, item.title == "Checking for Updates…", !validateMenuItem(item) else { exit(21) }
-    // Repeated invocation must not produce a second request or notice.
-    checkForUpdates()
-    for _ in 0..<30 where checkingUpdates {
-        try await Task.sleep(for: .milliseconds(100))
-    }
-    guard !checkingUpdates, item.title == "Check for Updates…", validateMenuItem(item),
-          updateRequests == 1, updateNotices == 1, window.contentView === page else { exit(22) }
-    print("Native Dock update menu, single request, release notice, and unchanged workspace passed")
+    guard updateNotices == 1, window.contentView === page else { exit(22) }
+    print("Native Dock update menu rejects unsigned build without changing workspace")
 }
 
 private var fixture: URL { storage.appendingPathComponent("home.html") }

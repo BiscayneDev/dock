@@ -95,15 +95,13 @@ def instrument(source):
                 exit(12)
             }
             switch action {""")
-    # Drive the actual Dock menu action while replacing only its external I/O:
-    # deterministic release metadata and dismissal of the real native alert.
-    change("await DockUpdateCheck.fetch(installedVersion: identity.version)",
-           "await fixtureUpdateCheck()")
-    change("let result = alert.runModal()", """guard alert.messageText == "Dock 1.2.3 release available",
-              alert.informativeText.contains("In-app installation is not yet available"),
-              alert.buttons.map({ $0.title }) == ["OK", "Release Notes"] else { exit(23) }
+    # A local build must never make a network check or claim an installer.
+    # The only intercepted side effect is dismissal of the native alert.
+    change("        alert.runModal()\n", """        guard alert.messageText == "This build cannot install updates",
+              alert.informativeText.contains("Install an official Developer ID signed Dock release once"),
+              alert.buttons.map({ $0.title }) == ["OK"] else { exit(23) }
         updateNotices += 1
-        let result = NSApplication.ModalResponse.alertFirstButtonReturn""")
+""")
     change("    private func loadPage() {", (HERE / "Smoke.swift").read_text() + """
     private func loadPage() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { exit(13) }""")

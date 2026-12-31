@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { createServerClient } from "@supabase/ssr"
 import { isBetaPathAllowed, isInstanceOwnerEmail } from "@/lib/owner-gate"
+import { isDockMacUpdateAsset } from "@/lib/desktop-update-assets"
 
 // Routes that stay open without a browser session:
 // - sign-in itself
@@ -82,6 +83,9 @@ function matches(pathname: string, list: string[]): boolean {
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl
   const response = NextResponse.next({ request })
+  // Only immutable release ZIPs and the signed macOS appcast are public.
+  // Return before session lookup: the native updater never sends account credentials.
+  if (isDockMacUpdateAsset(pathname)) return response
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
