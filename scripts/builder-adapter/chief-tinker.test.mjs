@@ -1,6 +1,7 @@
 // Use the partial Next /assistant lab on loopback. No auth, database or model services.
 import test from "node:test"
 import assert from "node:assert/strict"
+import {trackerDocument} from "../../lib/tinker/tracker.ts"
 import {validBoard} from "../../lib/tinker/board.ts"
 import {checkedDocument} from "../../lib/tinker/validate.ts"
 import {createHash} from "node:crypto"
@@ -244,17 +245,25 @@ document.querySelector("button").onclick=()=>{
 render(Object.keys(scores).sort((a,b)=>scores[b]-scores[a])[0]);
 </script></body></html>`
 
-test("Chief reopens and revises a scored game without leaking play data or replacing the original",{
-  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
-},async t=>{
+const crew="Gullwing",other="Windward"
+
+async function draftReview(page,prompt){
+  const frame=await (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
+  await frame.waitForSelector("#buildDraft:enabled",{visible:true})
+  assert.equal(await frame.$eval("#draftBrief",el=>el.textContent.trim()),prompt)
+  assert.match(await frame.$eval("#draftBudget",el=>el.textContent),/\$1(?:\.00)?\b/)
+  return frame
+}
+
+async function buildLab(t,title,render){
   const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]})
   t.after(()=>browser.close())
   const page=await browser.newPage()
   page.setDefaultTimeout(11000)
   await page.setViewport({width:1440,height:900})
   await page.setRequestInterception(true)
-  const crew="Gullwing",other="Windward",errors=[],runs=[],messages=[],checks=[],approvals=[]
-  const thread={...summary,title:"Friday team game"}
+  const errors=[],runs=[],messages=[],checks=[],approvals=[]
+  const thread={...summary,title}
   let snapshot,revision=0
   async function handle(q){
     const url=new URL(q.url()),path=url.pathname
@@ -263,6 +272,12 @@ test("Chief reopens and revises a scored game without leaking play data or repla
     const body=JSON.parse(q.postData())
     const json=(data,status=200)=>q.respond({status,contentType:"application/json",body:JSON.stringify(data)})
     assert.equal(body.scope,scope)
+    if(path==="/tinker/records"){
+      assert.equal(body.canvasId,id)
+      assert.equal(body.action,"read")
+      assert.ok(snapshot?.items.some(a=>a.id===body.toolId))
+      return json({})
+    }
     assert.equal(body.conversationId,id)
     if(path==="/tinker/board"){
       if(body.action==="read")return json({scope,revision,snapshot:body.revision===revision?undefined:snapshot})
@@ -285,10 +300,21 @@ test("Chief reopens and revises a scored game without leaking play data or repla
       return q.respond({status:204})
     }
     assert.equal(path,"/tinker/runs")
-    if(body.action==="prepare")return json({available:false})
+    if(body.action==="prepare"||body.action==="commit"){
+      const source=trackerDocument(body.prompt)
+      if(!source){assert.equal(body.action,"prepare");return json({available:false})}
+      const html=checkedDocument(source)
+      assert.ok(html)
+      if(body.action==="prepare")return json({available:true,html})
+      const saved={runId:crypto.randomUUID(),html,coder:"builder",parentRunId:null}
+      runs.push({...saved,prompt:body.prompt,instant:true})
+      return json({available:true,...saved})
+    }
     if(body.action==="build"){
       const runId=crypto.randomUUID()
-      runs.push({runId,...body.input,html:checkedDocument(game(!!body.input.parentRunId))})
+      const html=checkedDocument(render(!!body.input.parentRunId))
+      assert.ok(html)
+      runs.push({runId,...body.input,html})
       return json({runId,agentKey:"builder",status:"queued"},202)
     }
     if(body.action==="list")return json({runs:runs.map(r=>({id:r.runId,status:"succeeded"}))})
@@ -316,18 +342,11 @@ test("Chief reopens and revises a scored game without leaking play data or repla
       return entry?.revision>r&&!entry.dirty&&document.body.innerText.includes("Synced")
     },{},cacheKey,since)
   }
-  async function current(){
+  async function current(selector="#result"){
     const frame=await (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
     const child=await (await frame.waitForSelector("article.current iframe")).contentFrame()
-    await child.waitForSelector("#result")
+    await child.waitForSelector(selector)
     return child
-  }
-  async function score(frame,n,team=crew){
-    await frame.$eval("input",field=>field.select())
-    await frame.type("input",team)
-    const prior=revision
-    for(let i=0;i<n;i++)await frame.click("button")
-    await saved(prior)
   }
   async function reopen(){
     // Opening with no browser cache proves the scoped remote board is sufficient.
@@ -335,13 +354,31 @@ test("Chief reopens and revises a scored game without leaking play data or repla
     await page.goto(origin+"/assistant?id="+id)
     await page.waitForSelector(chat)
   }
-  const result=frame=>frame.$eval("#result",el=>el.textContent)
   async function proof(name){
     if(process.env.TINKER_PROOF)await page.screenshot({path:process.env.TINKER_PROOF+"/tinker-"+name+".png"})
   }
+  return {page,ask,saved,current,reopen,proof,errors,runs,messages,checks,approvals,
+    get revision(){return revision},get snapshot(){return snapshot}}
+}
+
+test("Chief reopens and revises a scored game without leaking play data or replacing the original",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
+},async t=>{
+  const lab=await buildLab(t,"Friday team game",game)
+  const {page,ask,saved,current,reopen,proof,errors,runs,messages,checks,approvals}=lab
+  async function score(frame,n,team=crew){
+    await frame.$eval("input",field=>field.select())
+    await frame.type("input",team)
+    const prior=lab.revision
+    for(let i=0;i<n;i++)await frame.click("button")
+    await saved(prior)
+  }
+  const result=frame=>frame.$eval("#result",el=>el.textContent)
   try{
     await page.goto(origin+"/assistant?id="+id)
-    await ask("Make me a little game for Friday’s team call.")
+    const firstPrompt="Make me a little game for Friday’s team call."
+    await ask(firstPrompt)
+    await (await draftReview(page,firstPrompt)).click("#buildDraft")
     await saved(0)
     const original=await current()
     assert.equal(await result(original),"No scores yet")
@@ -349,7 +386,7 @@ test("Chief reopens and revises a scored game without leaking play data or repla
     await score(original,2)
     assert.equal(await result(original),crew+" · 2")
     await proof("regatta")
-    const first=snapshot.items[0]
+    const first=lab.snapshot.items[0]
     await reopen()
     const open=await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.textContent.includes("Open artifact")))
     await open.asElement().click()
@@ -360,12 +397,12 @@ test("Chief reopens and revises a scored game without leaking play data or repla
     const send='button[aria-label="Send to Tinker"]:enabled'
     await page.waitForSelector(send)
     assert.equal(await page.$eval('textarea[aria-label="Tinker message"]',el=>el.value),request)
-    assert.equal(approvals.length,1)
-    const prior=revision
+    assert.equal(approvals.length,0)
+    const prior=lab.revision
     await page.click(send)
     await saved(prior)
     assert.equal(runs[1].parentRunId,runs[0].runId)
-    const second=snapshot.items[1]
+    const second=lab.snapshot.items[1]
     assert.equal(second.family,first.family)
     assert.equal(second.version,2)
     const revised=await current()
@@ -373,7 +410,7 @@ test("Chief reopens and revises a scored game without leaking play data or repla
     await proof("leaderboard")
     await score(revised,1)
     assert.equal(await revised.$eval("li",el=>el.textContent),crew+" · 3")
-    assert.deepEqual(snapshot.items[0],first)
+    assert.deepEqual(lab.snapshot.items[0],first)
 
     // Similar titles must not silently select a different version or start a job.
     await reopen()
@@ -383,7 +420,7 @@ test("Chief reopens and revises a scored game without leaking play data or repla
     await page.waitForSelector(pick)
     assert.equal(await page.$eval(pick,el=>el.value),"")
     assert.equal(await page.$(send),null)
-    assert.equal(approvals.length,2)
+    assert.equal(approvals.length,1)
     await page.select(pick,first.id)
     await page.waitForFunction((s,v)=>document.querySelector(s)?.value===v,{},pick,first.id)
     await page.waitForSelector(send)
@@ -398,21 +435,23 @@ test("Chief reopens and revises a scored game without leaking play data or repla
     await discard.asElement().click()
     await page.waitForSelector(pick,{hidden:true})
     assert.equal(runs.length,2)
-    assert.equal(approvals.length,2)
-    const before=revision
+    assert.equal(approvals.length,1)
+    const before=lab.revision
     await page.focus('textarea[aria-label="Tinker message"]')
-    await page.keyboard.sendCharacter("Make a new game for a different team.")
+    const fresh="Make a new game for a different team."
+    await page.keyboard.sendCharacter(fresh)
     await page.waitForSelector(send)
     await page.click(send)
+    await (await draftReview(page,fresh)).click("#buildDraft")
     await saved(before)
     assert.equal(runs[2].parentRunId,undefined)
     assert.equal(await result(await current()),"No scores yet")
-    assert.equal(approvals.length,3)
+    assert.equal(approvals.length,1)
     assert.deepEqual(checks,runs.map(r=>[r.runId,true]))
     assert.equal(messages.length,6)
     assert.deepEqual(errors,[])
   }catch(error){
-    t.diagnostic(JSON.stringify({revision,runs:runs.length,errors,page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
+    t.diagnostic(JSON.stringify({revision:lab.revision,runs:runs.length,errors,page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
     throw error
   }
 })
@@ -470,9 +509,115 @@ test("Home offers a blank-slate Tinker build without guessing the idea or billin
   const button=await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.textContent.includes("Build in Tinker")))
   assert.deepEqual(writes,[])
   await button.asElement().click()
-  await page.waitForFunction(()=>document.body.innerText.includes("No run submitted"))
+  const frame=await draftReview(page,prompt)
+  assert.equal(writes.some(([,action])=>action==="build"),false)
+  await frame.click("#editDraft")
+  await page.waitForFunction(value=>document.activeElement?.getAttribute("aria-label")==="Tinker message"&&document.activeElement.value===value,{},prompt)
   assert.equal(await page.$eval('textarea[aria-label="Tinker message"]',el=>el.value),prompt)
-  assert.equal(approvals,1)
+  assert.equal(approvals,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(writes,[["/api/conversations",undefined],["/tinker/board","read"],["/tinker/runs","prepare"]])
+})
+
+// Synthetic Builder responses only. Neither the product example nor its artwork
+// ships with Dock. The tracker below uses the production, no-model renderer.
+const concept=landing=>`<!doctype html><html><head><title>Folding Lanterns · ${landing?"Landing page":"Concept"}</title>
+<style>
+body{margin:0;background:#f6f1e4;color:#19364d;font:16px/1.45 system-ui;padding:6vw}
+header,footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid;padding-top:16px}
+header{font-size:11px;letter-spacing:.16em;text-transform:uppercase}
+h1{font:normal 8vw/1 Georgia;letter-spacing:-.05em;margin:6vw 0 0}p{max-width:32em}
+button{border:0;background:#19364d;color:white;padding:12px 18px;border-radius:24px;font:inherit}
+svg{display:block;margin:1vw auto 5vw;color:#194c64;width:95%}
+</style></head><body><header>Portside &nbsp; / &nbsp; 01<span>Sample · ${landing?"Landing page":"Concept"}</span></header>
+<h1>${landing?"Pack light. Stay late.":"Folding Lanterns"}</h1>
+<p>${landing?"A folding lantern for nights at camp.":"A lantern that packs flat for the trail. Open the pleated shade to light the whole table."}</p>
+<svg viewBox="0 0 560 235" role="img" aria-label="Foldable camp lantern">
+<ellipse cx="280" cy="208" rx="122" ry="7" fill="#ded7c7"/>
+<path d="M241 56a39 39 0 0 1 78 0" fill="none" stroke="currentColor" stroke-width="8"/>
+<rect x="207" y="46" width="146" height="162" rx="18" fill="currentColor"/>
+<path d="M207 72h146l8 14-8 14 8 14-8 14 8 14-8 14 8 14-8 10H207l-8-10 8-14-8-14 8-14-8-14 8-14-8-14Z" fill="#f9d99b" stroke="currentColor" stroke-width="3"/>
+<path d="M208 100h144M208 128h144M208 156h144" stroke="#c48e3d" stroke-width="2"/>
+</svg><footer><span id="result">01 &nbsp; Atlantic blue</span><button data-smoke>Try another color</button></footer>
+<script>let coral=false;document.querySelector("button").onclick=()=>{
+coral=!coral;document.querySelector("svg").style.color=coral?"#b64031":"#194c64";
+document.querySelector("#result").textContent=coral?"02 · Coral":"01 · Atlantic blue"
+}</script></body></html>`
+
+test("Chief takes a rough concept to a landing page and starts an independent instant GTM tracker",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
+},async t=>{
+  const lab=await buildLab(t,"Folding Lanterns",concept)
+  const {page,ask,saved,current,reopen,proof,runs,checks,approvals,messages,errors}=lab
+  const idea="Spin up an idea for folding lanterns."
+  const change="Turn that into a landing page."
+  const tracker="Spin up an internal GTM tracker."
+  try{
+    await page.goto(origin+"/assistant?id="+id)
+    await ask(idea)
+    const frame=await draftReview(page,idea)
+    await proof("brief")
+    assert.equal(runs.length,0)
+    await frame.click("#buildDraft")
+    await saved(0)
+    assert.equal(runs[0].prompt,idea)
+    assert.equal(runs[0].budgetCents,100)
+    const original=lab.snapshot.items[0]
+    const preview=await current()
+    await proof("concept-fixture")
+    await preview.click("button")
+    assert.match(await preview.$eval("#result",el=>el.innerText),/Coral/)
+
+    await reopen()
+    await ask(change)
+    const send='button[aria-label="Send to Tinker"]:enabled'
+    await page.waitForSelector(send)
+    assert.equal(await page.$eval('textarea[aria-label="Tinker message"]',el=>el.value),change)
+    assert.equal(runs.length,1)
+    const beforeChange=lab.revision
+    await page.click(send)
+    await saved(beforeChange)
+    assert.equal(runs[1].parentRunId,runs[0].runId)
+    assert.equal(lab.snapshot.items[1].family,original.family)
+    assert.deepEqual(lab.snapshot.items[0],original)
+    assert.equal(await (await current()).$eval("h1",el=>el.innerText),"Pack light. Stay late.")
+    await proof("landing-fixture")
+
+    await reopen()
+    const beforeTracker=lab.revision
+    await ask(tracker)
+    await saved(beforeTracker)
+    assert.equal(runs.length,3)
+    assert.equal(runs[2].instant,true)
+    assert.equal(runs[2].parentRunId,null)
+    assert.equal(runs[2].html,trackerDocument(tracker))
+    assert.equal(approvals.length,1) // Only the explicit landing-page revision is a native confirm.
+    assert.deepEqual(checks,runs.map(r=>[r.runId,true]))
+    assert.deepEqual(messages.filter(m=>m.role==="assistant").map(m=>m.meta.experiment),runs.map(r=>r.runId))
+    const tool=await current("#add")
+    await proof("gtm")
+    const beforeEdit=lab.revision
+    await tool.click("#add")
+    await tool.type("#name","Marina pilot")
+    await tool.type("#owner","Alex")
+    await tool.type("#goal","12 field tests")
+    await tool.click("#save")
+    await saved(beforeEdit)
+    const records=JSON.parse(lab.snapshot.items[2].trackerState)
+    assert.ok(records.some(r=>r.name==="Marina pilot"&&r.owner==="Alex"&&r.goal==="12 field tests"))
+    await reopen()
+    const open=await page.waitForFunction(()=>{
+      const cards=[...document.querySelectorAll("button")].filter(b=>b.textContent.includes("Open artifact"))
+      return cards.length===3 && cards.at(-1)
+    })
+    await open.asElement().click()
+    const restored=await current('[aria-label="Edit Marina pilot"]')
+    assert.match(await restored.$eval("#list",el=>el.innerText),/12 field tests/)
+    await proof("gtm-restored")
+    assert.equal(runs.length,3)
+    assert.deepEqual(errors,[])
+  }catch(error){
+    t.diagnostic(JSON.stringify({errors,checks,runs:runs.map(r=>r.prompt),page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
+    throw error
+  }
 })

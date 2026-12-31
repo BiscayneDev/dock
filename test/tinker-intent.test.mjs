@@ -91,3 +91,49 @@ test("clear revisions never silently create new artifacts; terse edits offer a r
   assert.deepEqual(revisionTargets(brief,[saved(experiment),user("other")],true),[])
   assert.deepEqual(revisionTargets("Add a task",[saved(experiment)],true),[])
 })
+
+test("a founder can request a first concept, page or internal tool from the same composer", () => {
+  for (const prompt of [
+    "spin up an idea for folding lanterns", "Chief, can you spin up an idea for a night market?",
+    "Sketch out a product concept for a sand-resistant notebook", "Mock up a landing page design",
+    "Spin up a landing page design", "Spin up an internal GTM tracker", "Design an idea for a café",
+  ]) {
+    assert.deepEqual(tinkerIntent(prompt), {action:"create", prompt}, prompt)
+    assert.equal(offerTinkerBuild(prompt), false, prompt)
+    assert.deepEqual(revisionTargets(prompt, [saved(experiment)]), [], prompt)
+  }
+  for (const prompt of ["a landing page design", "an internal GTM tracker"]) {
+    assert.equal(tinkerIntent(prompt), null, prompt)
+    assert.equal(offerTinkerBuild(prompt), true, prompt)
+  }
+})
+
+test("brainstorming, incomplete ideas, opt-outs and operational work stay in chat", () => {
+  for (const prompt of [
+    "Give me an idea for a landing page", "Spin up some ideas for a tracker", "Spin up an idea for ...",
+    "Spin up an idea for an email", "Spin up an idea for the production rollout",
+    "Should we spin up an idea for a landing page?", "Spin up an idea for shoes, text only",
+    "Spin up an idea for a tracker but don’t build it", "Spin up a tracker without using Tinker",
+    "Spin up a tracker, don't use Tinker", "Design a website, not in Tinker", "Spin up an idea for shoes and launch it",
+    "Spin up an idea for a tracker and send it to Jess", "Spin up an idea for an app in GitHub",
+    "Spin up an idea for a boat\n--- Attached: sales.csv ---", "Spin up an idea for " + "a".repeat(1400),
+  ]) {
+    assert.equal(tinkerIntent(prompt), null, prompt)
+    assert.equal(offerTinkerBuild(prompt), false, prompt)
+    assert.deepEqual(revisionTargets(prompt, [saved(experiment)]), [], prompt)
+  }
+})
+
+test("turn that into a page drafts a revision only for a recent, saved Tinker result", () => {
+  for (const prompt of ["Turn that into a landing page", "Turn this idea into a website", "Turn that concept into an internal GTM tracker"]) {
+    assert.equal(tinkerIntent(prompt), null, prompt)
+    assert.deepEqual(revisionTargets(prompt, [saved(experiment)]), [experiment], prompt)
+    assert.deepEqual(revisionTargets(prompt, [saved(experiment), saved(another)]), [another, experiment], prompt)
+    assert.deepEqual(revisionTargets(prompt, [saved(experiment), user("something else")]), [], prompt)
+    assert.deepEqual(revisionTargets(prompt, [saved(experiment), reply]), [], prompt)
+    assert.deepEqual(revisionTargets(prompt, []), [], prompt)
+  }
+  for (const prompt of ["Turn that into a landing page and deploy it", "Turn that into a landing page brief", "Turn this into an email", "Turn this into a landing page, no build"]) {
+    assert.deepEqual(revisionTargets(prompt, [saved(experiment)]), [], prompt)
+  }
+})

@@ -487,9 +487,9 @@ function ThreadView({
   const router = useRouter()
   const searchParams = useSearchParams()
   const tinkerEnabled = useTinkerEnabled()
-  const [tinker, setTinker] = useState(!!sketch || searchParams.has("build"))
+  const [tinker, setTinker] = useState(!!sketch || searchParams.has("build") || searchParams.get("draft")==="dinghy")
   const [seed, setSeed] = useState(sketch)
-  const pendingQuery = searchParams.get("q")
+  const pendingQuery = searchParams.get("draft")==="dinghy" ? null : searchParams.get("q")
   const [pending, setPending] = useState<string | null>(pendingQuery)
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
@@ -678,6 +678,11 @@ function ThreadView({
             </button>
           </div>
         </div>
+        {!tinker && tinkerEnabled && draftScope && detail?.title==="Dinghy draft" && currentProjectId===null && !initialMessages.length &&
+          <div className="px-6 py-2 text-sm"><button type="button" className="underline" onClick={()=>{
+            setTinker(true)
+            router.push("/assistant?id="+encodeURIComponent(conversationId)+"&draft=dinghy")
+          }}>Open draft from Dinghy</button></div>}
         {notice && (
           <p className="px-6 pb-2 text-[12px]" style={{ color: "#f59e0b" }}>
             {notice}

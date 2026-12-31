@@ -3,6 +3,7 @@ import { loadRoster } from "../briefs-store"
 import { codingAgent } from "./delegate"
 import { trackerDocument } from "./tracker"
 import { checkedDocument } from "./validate"
+import { requiredButtons } from "./contract"
 
 // Builder can render standard business tools without inference. Recompute
 // server-side on commit so no client-supplied HTML becomes a trusted revision.
@@ -13,7 +14,8 @@ export async function instantBuild(db: SupabaseClient, actor: {workspaceId:strin
   if (!source) return { available: false }
   const html = checkedDocument(source)
   if (!html) throw Error("Invalid tracker")
-  if (!commit) return { available: true, html }
+  const requiredLabels = requiredButtons(prompt)
+  if (!commit) return { available: true, html, requiredLabels }
 
   const roster = await loadRoster(db, actor.workspaceId)
   const lead = roster.find(agent => agent.isChief)
@@ -27,5 +29,5 @@ export async function instantBuild(db: SupabaseClient, actor: {workspaceId:strin
     started_at: now, finished_at: now, model:"dock/tracker-v1", spent_cents:0, budget_cents:0, output:html,
   }).select("id").single()
   if (error || !data) throw Error("Could not record tracker")
-  return {available:true, runId:data.id, html, coder:coder.key, parentRunId:null}
+  return {available:true, runId:data.id, html, coder:coder.key, parentRunId:null, requiredLabels}
 }

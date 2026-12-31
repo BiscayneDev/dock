@@ -4,7 +4,7 @@ type HistoryEntry = { role: string; text: string; experiment?: string }
 export type TinkerIntent = { action: "create"; prompt: string } | { action: "open"; experiment?: string }
 
 const ask = /^(?:hey[ ,]+)?(?:chief[ ,]+)?(?:ok(?:ay)?[ ,]+)?(?:please\s+)?(?:(?:can|could|would|will) you\s+|let['’]?s\s+|i (?:want|need) you to\s+)?(?:please\s+)?/i
-const build = /^(?:make|build|create|design|generate|prototype|put together|spin up|give|code)\s+(?:(?:me|us)\s+)?/i
+const build = /^(?:make|build|create|design|generate|prototype|put together|spin up|mock up|sketch(?: out)?|give|code)\s+(?:(?:me|us)\s+)?/i
 const artifact = /\b(?:trackers?|pipelines?|dashboards?|crm|calculators?|estimators?|generators?|planners?|visuali[sz]ers?|simulators?|prototypes?|mockups?|apps?|websites?|landing pages?|games?|quizzes|quiz|timers?|scorecards?|kanban boards?|interactive (?:charts?|maps?|tables?|tools?)|widgets?|forms?|converters?|playgrounds?)\b/i
 const operational = /\b(?:github|gitlab|repo(?:s|sitory|sitories)?|commits?|pull requests?|pr|branches|branch|merge|push|deploy(?:ment)?|production|ci|cd|continuous integration|workflow|npm|docker|vercel|build pipeline|pipeline build|deployment pipeline|data pipeline|etl|devops|release pipeline|unit tests?|database migration|source code|codebase|in chat|no tinker)\b/i
 const discussion = /\b(?:advice|recommendations?|ideas?|strategy|plan|roadmap|proposal|list|tutorial|instructions?|guide|steps|explanation|outline|specification|spec|prompt|brief|email|copy|summary|report|comparison|research|task|ticket|story|logo|image|description|code snippet|changes?|updates?|edits?|improvements?|fixes?)\b/i
@@ -14,10 +14,25 @@ function command(text: string) {
   return text.trim().replace(/\s+/g, " ").replace(ask, "")
 }
 
+// A concept is a first visual draft only with an explicit making verb and
+// a subject. "Give me ideas for ..." is still a conversation with Chief.
+const concept = /^(?:spin up|mock up|sketch(?: out)?|prototype|design|build) (?:me |us )?(?:an? |one )(?:product |visual |business )?(?:idea|concept) for (.+)$/i
+const optOut = /\b(?:don['’]t|do not|never|without|not) (?:actually |yet |in |use |using )?(?:build(?:ing)?|mak(?:e|ing)|creat(?:e|ing)|generat(?:e|ing)|design(?:ing)?|spin(?:ning)?|spend(?:ing)?|tinker)\b/i
+const chatOnly = /\b(?:no (?:build|spend)|(?:chat|text|advice|ideas?|brainstorming) only|(?:just|only) (?:discuss|talk|brainstorm|explain))\b/i
+const outbound = /\b(?:publish|send|email|launch) (?:it|this|that|to)\b/i
+
+function excluded(text: string) {
+  if (text.length > 1400 || /--- Attached:/.test(text)) return true
+  const message = text.replace(/\s+/g, " ")
+  return operational.test(message) || optOut.test(message) || chatOnly.test(message) || outbound.test(message)
+}
+
 export function isNewArtifact(text: string): boolean {
-  if (text.length > 1400 || /--- Attached:/.test(text) || operational.test(text)) return false
+  if (excluded(text)) return false
   const request = command(text)
   if (!build.test(request)) return false
+  const subject = request.match(concept)?.[1]
+  if (subject) return /[\p{L}\p{N}]/u.test(subject) && !discussion.test(subject)
   const object = request.replace(build, "").split(/\s+(?:for|with|to|that|of|using|based on|which|where|like|from)\s+|[.,!?:;]/i, 1)[0]
   if (discussion.test(object) || /^(?:it|this|that|my|our|the)\b/i.test(object)) return false
   return artifact.test(object) || /\bin tinker\b/i.test(request)
@@ -44,9 +59,10 @@ export function tinkerIntent(text: string, history: HistoryEntry[] = []): Tinker
 // auto-build vocabulary (or silently turning an ordinary chat into a build).
 export function offerTinkerBuild(text: string) {
   const request = command(text)
-  return text.length <= 1400 && !/--- Attached:/.test(text) && !operational.test(text)
-    && /^(?:build|make|create|prototype|code|spin up)\s+(?:(?:me|us)\s+)?(?:a|an|some|something)\s+\S/i.test(request)
-    && !discussion.test(request) && !isNewArtifact(text)
+  if (excluded(text) || discussion.test(request) || isNewArtifact(text)) return false
+  // A noun phrase can offer the same shortcut but never dispatch on Send.
+  return /^(?:build|make|create|prototype|code|spin up|mock up|sketch(?: out)?)\s+(?:(?:me|us)\s+)?(?:a|an|some|something)\s+\S/i.test(request)
+    || (/^an? /i.test(request) && artifact.test(request) && !request.includes("?"))
 }
 
 const runId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
@@ -56,15 +72,16 @@ type SavedTurn = {role: string; metadata?: unknown}
 // This is a draft handoff, never a submission. A later board check binds it to
 // one unique card; old receipts alone cannot restore a deleted card's data.
 export function revisionTargets(text: string, history: readonly SavedTurn[], offerOnly = false) {
-  if (text.length > 1400 || /--- Attached:/.test(text) || operational.test(text)) return []
+  if (excluded(text)) return []
   const request = command(text)
   if (!/^(?:add|remove|replace|update|revise|change|improve|tweak|redesign|turn|give|make)\s/i.test(request)) return []
-  if (discussion.test(request.slice(request.indexOf(" ")+1))) return []
+  const into = request.match(/^turn (?:this|that)(?: idea| concept)? into (.+)$/i)?.[1]
+  if (discussion.test(into ?? request.slice(request.indexOf(" ")+1))) return []
   // Match a direct target, not e.g. "make a game for the website".
   const name = request.replace(/^(?:add|remove|replace) .+ (?:to|from|on|in) /i, "")
     .replace(/^(?:update|revise|change|improve|tweak|redesign|turn|give|make) /i, "")
   const reference = name.match(/^(?:that|this|the) (.+?)(?= (?:to|with|so|into|and|for|in|a|an) |[,.!?]|$)/i)
-  const explicit = reference && (artifact.test(reference[1]) || /^(?:artifact|tinker build|tool)$/i.test(reference[1]))
+  const explicit = !into && reference && (artifact.test(reference[1]) || /^(?:artifact|tinker build|tool)$/i.test(reference[1]))
   const runs = history.map(turn => {
     const meta = turn.metadata as {kind?: unknown; experiment?: unknown} | undefined
     return turn.role === "assistant" && meta?.kind === "tinker" && typeof meta.experiment === "string" && runId.test(meta.experiment)
@@ -72,7 +89,8 @@ export function revisionTargets(text: string, history: readonly SavedTurn[], off
   })
   // Terse "add a leaderboard" requests can also opt in, but Send stays Chat.
   if (offerOnly && !(runs.at(-1) && /^(?:add|remove|replace) (?:a|an|the) \S/i.test(request))) return []
-  if (!offerOnly && !explicit && !(runs.at(-1) && /^(?:(?:give|make|turn|change|improve|tweak|redesign|update|revise) it\b|(?:add|remove|replace) .+ (?:to|from|in) it[.!?]*$)/i.test(request))) return []
+  const follows = into ? artifact.test(into) : /^(?:(?:give|make|turn|change|improve|tweak|redesign|update|revise) it\b|(?:add|remove|replace) .+ (?:to|from|in) it[.!?]*$)/i.test(request)
+  if (!offerOnly && !explicit && !(runs.at(-1) && follows)) return []
   return [...new Set(runs.filter((id): id is string => !!id))].reverse()
 }
 

@@ -4,7 +4,7 @@ import { resolveModelRef } from '../inference'
 import { SHIPYARD_AUTO_MODEL } from '../route-preview'
 import { loadRoster } from '../briefs-store'
 import { codingAgent } from './delegate'
-import { documentFrom, parseBuild, readRef } from './contract'
+import { documentFrom, parseBuild, readRef, requiredButtons } from './contract'
 
 type Actor = { workspaceId:string; ownerId:string; tokenId?:string }
 
@@ -17,7 +17,7 @@ export async function readRevision(db:SupabaseClient, actor:Actor, id:string) {
   if(error||!ref||data.status!=='succeeded'||typeof data.output!=='string')throw Error('Revision unavailable')
   const html=documentFrom(data.output)
   if(!html)throw Error('Invalid parent output')
-  return {runId:id,html,parentRunId:ref.parentRunId,coder:data.agent_key}
+  return {runId:id,html,parentRunId:ref.parentRunId,coder:data.agent_key,requiredLabels:requiredButtons(data.payload.prompt)}
 }
 
 export async function fileExperiment(db:SupabaseClient, actor:Actor, args:Record<string,unknown>){

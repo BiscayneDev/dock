@@ -46,7 +46,7 @@ const DEVICE_BEARER_PATTERNS = [
 // Dinghy connector routes authenticate per-route: pair with the one-time code, the rest with the connector bearer token.
 // Exact paths only. /api/connector/setup (the owner's Settings card) stays behind the session gate.
 const CONNECTOR_BEARER_PATTERNS = [
-  /^\/api\/connector\/(pair|unlink|runs)$/,
+  /^\/api\/connector\/(pair|unlink|runs|tinker-drafts)$/,
   /^\/api\/connector\/approvals\/[^/]+\/decision$/,
 ]
 

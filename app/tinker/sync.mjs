@@ -5,18 +5,25 @@ export function syncCanvas(scope,start,weekly){
  const cacheKey='tinker-05/'+scope+'/sync'
  let revision=0,dirty=false,last=JSON.stringify(board)
  let working=false,conflict=null,debounce,applying=false,loaded=false,started=false,status
- let suspended=false,checkAgain=false
+ let suspended=false,checkAgain=false,stagedDraft
  function state(text,warning=false){
    if(suspended && !warning)text='Checking workspace…'
    canvasSynced=text==='Synced'
    if(canvasSynced)weekly?.(true)
-   status={text,warning,revision}
+   // The explicit Dinghy link opens a private, staged brief from the
+   // authoritative empty board. Never send cached or conflicted draft data.
+   const prompt=stagedDraft
+   const dinghyDraft=conversationId && new URLSearchParams(location.search).get('draft')==='dinghy' &&
+     canvasSynced && !dirty && !conflict && revision===1 && !board.items.length && !board.lines.length &&
+     typeof prompt==='string' && prompt.trim().length>=5 && prompt.length<=1400 ? prompt : undefined
+   status={text,warning,revision,...(dinghyDraft!==undefined?{dinghyDraft}:{})}
    notifyDock('sync',status)
  }
  function revoke(){
    canvasSynced=false
    notifyDock('sync',{text:'Access changed · Reload',warning:true,revision,revoked:true})
    revoked=true
+   stagedDraft=undefined
    weekly?.(false)
    clearTimeout(debounce)
    document.body.inert=true
@@ -30,6 +37,8 @@ export function syncCanvas(scope,start,weekly){
    if(cached?.dirty===true && Number.isSafeInteger(cached.revision) && cached.revision>=0 &&
       Array.isArray(cached.board?.items) && Array.isArray(cached.board.lines)){
      board=cached.board
+     delete board.dinghyDraft
+     stagedDraft=undefined
      revision=cached.revision
      dirty=canonical(board)!==canonical(remote.snapshot)
      if(dirty && revision!==remote.revision)conflict=remote
@@ -104,6 +113,17 @@ export function syncCanvas(scope,start,weekly){
    if(!Number.isSafeInteger(data.revision)||data.revision<0)throw Error('Revision')
    if(action==='save' && data.revision!==revision+1)throw Error('Save')
    if(action==='read' && data.revision!==revision && data.revision!==0 && !data.snapshot)throw Error('Snapshot')
+   // Only the authenticated server response may seed a staged brief. Strip
+   // the transient metadata before comparison, caching, editing or export.
+   if(action==='read' && data.snapshot){
+     const prompt=data.snapshot.dinghyDraft?.prompt
+     stagedDraft=undefined
+     if(conversationId && new URLSearchParams(location.search).get('draft')==='dinghy' &&
+       data.revision===1 && !dirty && !data.snapshot.items?.length && !data.snapshot.lines?.length &&
+       typeof prompt==='string' && prompt.trim().length>=5 && prompt.length<=1400)
+       stagedDraft=prompt
+     delete data.snapshot.dinghyDraft
+   }else if(data.revision!==1)stagedDraft=undefined
    return data
  }
  function resolve(){
