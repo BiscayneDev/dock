@@ -17,7 +17,7 @@ if ! compgen -G '.next/static/chunks/*.css' > /dev/null; then echo 'Production C
 node -e 'if (+process.versions.node.split(".")[0] < 26) throw Error("Pinpoint requires Node 26 network permission controls")'
 # A deleted/renamed critical suite must not silently shrink the release gate.
 for required in test/{builder-replay,builder-inbox,connector-receipt,connector-replay,run-actor,mcp-ownership,github-proposals,desktop-parity,typography,pinpoint-regression}.test.mjs \
-  scripts/builder-adapter/{adapter,rpc,chief-approval,chief-result,chief-browser,chief-home,chief-journey,chief-tinker,mcp-report}.test.mjs \
+  scripts/builder-adapter/{adapter,rpc,chief-approval,chief-result,chief-browser,chief-home,chief-journey,chief-tinker,dinghy-draft-browser,mcp-report}.test.mjs \
   test/{shipyard-connect.test.ts,shipyard-connect-server.test.ts,skill-commands.test.js,pinpoint-citations.mjs,work-run-receipt.test.mjs} \
   scripts/check-work-run.mjs; do
   test -f "$required" || { echo "HOLD: missing required suite $required" >&2; exit 2; }
@@ -62,7 +62,7 @@ run_suite unit "${unit[@]}"
 mapfile -t adapter < <(find scripts/builder-adapter -maxdepth 1 -type f \( \
   -name '*.test.mjs' -o -name '*.test.js' -o -name '*.test.ts' -o -name '*.test.cjs' -o -name '*.test.mts' -o -name '*.test.cts' \) \
   ! -name '*.live.test.*' ! -name chief-browser.test.mjs ! -name chief-home.test.mjs \
-  ! -name chief-journey.test.mjs ! -name chief-tinker.test.mjs -print | sort)
+  ! -name chief-journey.test.mjs ! -name chief-tinker.test.mjs ! -name dinghy-draft-browser.test.mjs -print | sort)
 ((${#adapter[@]} > 0))
 run_suite adapter "${adapter[@]}"
 "${clean[@]}" bash scripts/builder-adapter/check-chief-desktop.sh | tee "$lab/desktop.tap"

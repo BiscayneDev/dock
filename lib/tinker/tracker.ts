@@ -1,24 +1,38 @@
 // Deliberately narrow. A revision, research request or unrelated pipeline needs the regular builder.
 export function trackerDocument(prompt: string): string | null {
-  const request = prompt.trim()
-  const verb = /^(?:(?:can|could|would) you |please )?(?:make|build|design|create|generate|set up|give me|i (?:want|need))\b/i
-  if (!verb.test(request)) return null
+  const request = prompt.trim().replace(/\s+/g," ").replace(/^(?:hey[ ,]+)?chief[ ,]+/i, "")
+  const verb = /^(?:(?:can|could|would) you |please )?(?:make|build|design|create|generate|spin up|put together|set up|give me|i (?:want|need))\b/i
+  const nounShortcut = /^(?:(?:a|an|my|our|the|internal|new|simple|basic) )*(?:gtm|go[- ]to[- ]market) (?:initiative |campaign |launch )?(?:tracker|pipeline)\b/i
+  if (!verb.test(request) && !nounShortcut.test(request)) return null
   const organization = /\b[Ff]or\s+([A-Z][A-Za-z0-9'-]*(?: (?:& )?[A-Z][A-Za-z0-9'-]*){0,3})(?=\s+to\b|[.!?,]?$)/.exec(request)
   const org = organization?.[1].slice(0, 50).replaceAll("&", "&amp;") ?? "Workspace"
   const brief = request.replace(verb,"").replace(organization?.[0] ?? "", "")
   const accelerator = /\baccelerators?\b/i.test(brief)
   const crm = /\bcrm\b/i.test(brief)
-  if (!crm && !/\bpipelines?\b/i.test(brief) && !(accelerator && /\btrack(?:er|ing)?\b/i.test(brief))) return null
-
-  // Only serve features this template actually implements. Unknown requirements go to Builder.
+  // Keep this path deterministic. A bespoke dashboard, external integration,
+  // existing data request or extra field must still reach the regular Builder.
+  const gtm = /\b(?:gtm|go[- ]to[- ]market)\b/i.test(brief)
   const supported = /^(?:a|an|the|me|my|our|us|for|and|with|of|to|tap|into|different|various|simple|basic|new|interactive|responsive|business|startup|sales|outreach|deals?|leads?|customers?|prospects?|partnerships?|investors?|accelerators?|programs?|crm|pipelines?|track(?:er|ing)?|manage|contacts?|companies|notes|stages?|dates?|due|next|steps?|search|filters?|please)$/i
-  if (brief.split(/[\s,.!?]+/).some(word => word && !supported.test(word))) return null
-  const subject = accelerator ? "program" : "company"
-  const title = accelerator ? "Accelerator pipeline" : /\binvestors?\b/i.test(request) ? "Investor pipeline"
+  if (gtm) {
+    const normalized = brief.replace(/\bgo[- ]to[- ]market\b/i, "gtm")
+    if (!/\bgtm (?:initiative |launch |campaign )?(?:tracker|pipeline)\b/i.test(normalized)) return null
+    const allowed = /^(?:a|an|me|us|my|our|the|new|internal|simple|basic|gtm|tracker|pipeline|with|and|next|steps?|due|dates?|notes|owners?|channels?|goals?|stages?|search|initiatives?|launch|campaign|please)$/i
+    if (normalized.split(/[\s,.!?]+/).some(word => word && !allowed.test(word))) return null
+  } else {
+    if (!crm && !/\bpipelines?\b/i.test(brief) && !(accelerator && /\btrack(?:er|ing)?\b/i.test(brief))) return null
+    if (brief.split(/[\s,.!?]+/).some(word => word && !supported.test(word))) return null
+  }
+  const subject = gtm ? "initiative" : accelerator ? "program" : "company"
+  const title = gtm ? "GTM tracker" : accelerator ? "Accelerator pipeline" : /\binvestors?\b/i.test(request) ? "Investor pipeline"
     : /\bpartnerships?\b/i.test(request) ? "Partnership pipeline" : crm ? "Contact pipeline" : "Sales pipeline"
-  const stages = accelerator ? ["Research", "Shortlist", "Applying", "Submitted", "Interview", "Accepted", "Passed"]
+  const stages = gtm ? ["Planned", "In progress", "Live", "Done", "Paused"]
+    : accelerator ? ["Research", "Shortlist", "Applying", "Submitted", "Interview", "Accepted", "Passed"]
     : ["Prospect", "Contacted", "Meeting", "Proposal", "Won", "Lost"]
-  const samples = accelerator ? [
+  const samples = gtm ? [
+    ["Design partners", 1, "Maya", "Invite five founders", 0, "", "Outreach", "3 pilots"],
+    ["Launch demo", 0, "Eli", "Record the walkthrough", 3, "", "Social", "20 signups"],
+    ["Referral pilot", 2, "Sam", "Review first cohort", 8, "", "Partners", "5 introductions"],
+  ] : accelerator ? [
     ["Y Combinator", 0, "", "Check batch dates and application requirements", null, "https://www.ycombinator.com/apply"],
     ["Techstars", 0, "", "Shortlist programs by industry and location", null, "https://www.techstars.com/accelerators"],
     ["Alchemist Accelerator", 0, "", "Review enterprise focus and founder fit", null, "https://www.alchemist.vc/"],
@@ -58,11 +72,26 @@ label{display:grid;gap:4px;font-size:12px;font-weight:600;min-width:0}label>*{wi
 [hidden]{display:none!important}.empty{text-align:center;padding:24px}.empty p{margin-top:0}#warning{margin:6px 0}
 @media(max-width:650px){.head{display:none}.row:not(.head){grid-template-columns:minmax(0,1fr) 120px;gap:9px;padding:12px}.row button{justify-self:end}.row strong{font-size:14px}nav{margin-top:14px}}
 @media(max-width:420px){.fields{grid-template-columns:1fr}dialog{padding:14px}.row:not(.head){grid-template-columns:minmax(0,1fr) 104px}.tools{gap:5px}input,select,button{padding:8px}.tools input{flex-basis:100%}}
+${gtm ? `
+body{background:#f9f9f5;color:#173b35;font-family:Geist,system-ui,sans-serif}
+header>div,.brand{overflow-wrap:anywhere;min-width:0}
+h1{font-size:clamp(26px,4vw,34px)}
+nav{border-bottom:1px solid var(--line);gap:clamp(10px,3vw,28px);justify-content:flex-start}
+nav button,nav button[aria-pressed=true]{flex:none;padding:4px 0;gap:6px;background:transparent;border:none;border-bottom:2px solid transparent;border-radius:0;color:var(--muted)}
+nav button[aria-pressed=true],nav button:hover{color:#075746;border-color:#14654c}
+nav b{font-weight:550;font-size:12px;color:inherit}
+.row{padding:15px 14px}
+.row select{border-radius:6px;font-size:12px}
+.row .sub{line-height:1.45}
+.head{padding-block:10px}
+.tools select{flex:0 1 auto}
+@media(min-width:590px){.row.head,.row:not(.head){display:grid;grid-template-columns:minmax(0,1fr) 117px minmax(0,1.08fr) 48px;gap:12px}.row button{padding-inline:8px}}
+` : ""}
 </style></head><body>
-<main><header><div><div class="brand"><span class="mark"></span>${org}</div><h1>${title}</h1></div>
+<main><header><div><div class="brand"><span class="mark"></span>${org}</div><h1>${gtm ? "Go-to-market" : title}</h1></div>
 <button class="primary" id="add" data-smoke>+ Add ${subject}</button></header>
 <nav aria-label="Pipeline summary"></nav>
-<div class="tools"><input type="search" id="search" aria-label="Search" placeholder="Search names, contacts or notes">
+<div class="tools"><input type="search" id="search" aria-label="Search" placeholder="${gtm ? "Search initiatives, owners or channels" : "Search names, contacts or notes"}">
 <select id="filter" aria-label="Filter by stage"><option value="">All stages</option></select>
 <select id="sort" aria-label="Sort by"><option value="due">Next due</option><option value="name">Name A–Z</option><option value="stage">Stage</option></select></div>
 <div id="list"></div>
@@ -71,19 +100,21 @@ label{display:grid;gap:4px;font-size:12px;font-weight:600;min-width:0}label>*{wi
 </main>
 <dialog id="editor" aria-labelledby="heading"><h2 id="heading"></h2>
 <div class="fields">
-<label class="full">${accelerator ? "Program" : "Company"} name<input id="name" maxlength="100" required></label>
+<label class="full">${gtm ? "Initiative" : accelerator ? "Program" : "Company"} name<input id="name" maxlength="100" required></label>
 <label>Stage<select id="stage"></select></label><label>Next due<input id="date" type="date" min="1000-01-01" max="9999-12-31"></label>
-<label class="full">Contact or email<input id="contact" maxlength="160"></label>
+${gtm ? '<label>Owner<input id="owner" maxlength="80"></label><label>Channel<input id="channel" maxlength="80"></label><label class="full">Goal<input id="goal" maxlength="140" placeholder="e.g. Book 10 demos"></label>' : '<label class="full">Contact or email<input id="contact" maxlength="160"></label>'}
 <label class="full">Next step<input id="step" maxlength="180"></label>
 <label class="full">Notes<textarea id="notes" maxlength="1200" rows="2"></textarea></label>
 </div><div class="flex"><button id="remove" class="danger">Delete</button><div class="flex"><button id="cancel">Cancel</button><button class="primary" id="save">Save ${subject}</button></div></div></dialog>
 <dialog id="confirm" aria-labelledby="question"><h2 id="question"></h2><p id="detail"></p><div class="flex"><button id="back">Cancel</button><button class="primary" id="yes">Confirm</button></div></dialog>
 <script>
 const $=id=>document.getElementById(id), stages=${JSON.stringify(stages)}, samples=${JSON.stringify(samples)}
-const colors=['#e9efef','#e4eafa','#fff0cd','#eee6fe','#d7f2eb','#def2d9','#f2e5e4']
+const gtm=${gtm}
+const colors=gtm?['#eff0ec','#f8edcc','#dcece5','#dfebe8','#efe4df']:['#e9efef','#e4eafa','#fff0cd','#eee6fe','#d7f2eb','#def2d9','#f2e5e4']
 const day=n=>{const d=new Date();d.setDate(d.getDate()+n);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
-const fields=['name','stage','date','contact','step','notes']
-let rows=samples.map(([name,stage,contact,step,n,url])=>({name,stage,contact,step,date:n==null?'':day(n),notes:url||'',example:!url}))
+const textFields=['name',...(gtm?['owner','channel','goal']:['contact']),'step','notes']
+const fields=[...textFields,'stage','date']
+let rows=samples.map(([name,stage,contact,step,n,url,channel,goal])=>({name,stage,...(gtm?{owner:contact,channel,goal}:{contact}),step,date:n==null?'':day(n),notes:url||'',example:!url}))
 let editing=null, scope=0
 const optionList=el=>stages.forEach((s,i)=>el.add(new Option(s,i)))
 optionList($('stage'));optionList($('filter'))
@@ -95,21 +126,24 @@ function render(){
  const nav=document.querySelector('nav');nav.replaceChildren()
  groups.forEach(([label,match],i)=>{const b=element('button',label);b.append(element('b',rows.filter(match).length));b.setAttribute('aria-pressed',String(scope===i));b.onclick=()=>{scope=i;$('filter').value='';render()};nav.append(b)})
  const term=$('search').value.trim().toLowerCase(), filter=$('filter').value
- const visible=rows.filter(r=>groups[scope][1](r)&&(filter===''||r.stage===Number(filter))&&[r.name,r.contact,r.notes,r.step].some(v=>v.toLowerCase().includes(term)))
+ const visible=rows.filter(r=>groups[scope][1](r)&&(filter===''||r.stage===Number(filter))&&textFields.some(k=>r[k].toLowerCase().includes(term)))
  const sort=$('sort').value
  visible.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):sort==='stage'?a.stage-b.stage:(active(a)&&a.date||'z').localeCompare(active(b)&&b.date||'z'))
  const list=$('list');list.replaceChildren()
  $('count').textContent=visible.length+' of '+rows.length+' shown'
  $('clear').hidden=!rows.some(r=>r.example)
- if(!visible.length){const empty=element('div',undefined,'empty');empty.append(element('p',rows.length?'No matching records.':'Add a ${subject} to start your pipeline.'));if(rows.length){const b=element('button','Clear filters');b.onclick=reset;empty.append(b)}list.append(empty);return}
+ if(!visible.length){const empty=element('div',undefined,'empty');empty.append(element('p',rows.length?'No matching records.':'${gtm ? 'Add an initiative to start tracking your launch.' : 'Add a '+subject+' to start your pipeline.'}'));if(rows.length){const b=element('button','Clear filters');b.onclick=reset;empty.append(b)}list.append(empty);return}
  const head=element('div',undefined,'row head')
- for(const label of ['${accelerator ? "Program" : "Company"} / contact','Stage','Next step',''])head.append(element('span',label))
+ for(const label of ['${gtm ? "Initiative / owner" : accelerator ? "Program / contact" : "Company / contact"}','Stage','Next step',''])head.append(element('span',label))
  list.append(head)
  visible.forEach(r=>{
    const row=element('div',undefined,'row'), name=element('div'), next=element('div',r.step||'No next step')
    name.append(element('strong',r.name))
    if(r.example)name.append(element('span','Example','example'))
-   name.append(element('span',r.contact||(r.notes.startsWith('https://')?'Source in notes':'No contact'),'sub'))
+   if(gtm){
+     name.append(element('span',[r.owner||'Unassigned',r.channel].filter(Boolean).join(' · '),'sub'))
+     if(r.goal)name.append(element('span','Goal: '+r.goal,'sub'))
+   }else name.append(element('span',r.contact||(r.notes.startsWith('https://')?'Source in notes':'No contact'),'sub'))
    const stage=element('select');stage.setAttribute('aria-label','Stage for '+r.name);optionList(stage);stage.value=r.stage;stage.style.background=colors[r.stage]
    stage.onchange=()=>{r.stage=Number(stage.value);persist();render()}
    const overdue=active(r)&&r.date&&r.date<day(0)
@@ -121,6 +155,7 @@ function render(){
 }
 function openEditor(row){
  editing=row;$('heading').textContent=(row?'Edit':'Add')+' ${subject}'+(row?.example?' · Example':'')
+ if(gtm)$('save').textContent=row?.example?'Save as my initiative':'Save initiative'
  fields.forEach(k=>$(k).value=row?.[k]??(k==='stage'?0:''))
  $('name').setCustomValidity('');$('remove').hidden=!row;$('editor').showModal();$('name').focus()
 }
@@ -134,7 +169,7 @@ $('save').onclick=()=>{
  if(!$('name').value.trim())$('name').setCustomValidity('Enter a name.')
  if(!$('name').reportValidity()||!$('date').reportValidity())return
  const record=Object.fromEntries(fields.map(k=>[k,$(k).value.trim()]));record.stage=Number(record.stage)
- if(editing)Object.assign(editing,record)
+ if(editing)Object.assign(editing,record,gtm?{example:false}:{})
  else rows.unshift({...record,example:false})
  $('editor').close();persist();reset()
 }
@@ -145,7 +180,7 @@ function ask(question,detail,accept){
 }
 $('back').onclick=()=>$('confirm').close()
 $('remove').onclick=()=>ask('Delete this ${subject}?',editing.name,()=>{rows=rows.filter(r=>r!==editing);$('editor').close()})
-$('clear').onclick=()=>ask('Remove all examples?','This includes edited examples. Records you added will stay.',()=>{rows=rows.filter(r=>!r.example)})
+$('clear').onclick=()=>ask('Remove all examples?',gtm?'Initiatives you added or saved as your own will stay.':'This includes edited examples. Records you added will stay.',()=>{rows=rows.filter(r=>!r.example)})
 let changed=false
 function persist(){
  changed=true
@@ -154,7 +189,7 @@ function persist(){
 }
 function validRow(r){
  if(!r||typeof r.example!=='boolean'||!Number.isInteger(r.stage)||!stages[r.stage])return false
- if(!['name','contact','step','notes'].every(k=>typeof r[k]==='string'&&r[k].length<=$(k).maxLength)||!r.name.trim())return false
+ if(!textFields.every(k=>typeof r[k]==='string'&&r[k].length<=$(k).maxLength)||!r.name.trim())return false
  const date=document.createElement('input')
  date.type='date';date.value=r.date
  return typeof r.date==='string'&&r.date.length<=10&&date.value===r.date

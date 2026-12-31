@@ -53,6 +53,12 @@ export const ARCHETYPE_LABELS: Record<SpecialistArchetype, string> = {
   operations: "Unit Economics & Risk Standard",
 }
 
+// The sandboxed Builder shares the design rules, not the critic role or review format.
+export const DESIGN_CRAFT = [
+  "- Enforce strict anti-slop taste: zero decorative emoji, editorial asymmetric hierarchy over generic 3-up SaaS card grids, restrained monochrome surfaces, and one clear primary CTA per view.",
+  "- Write in a sharp, concrete human voice: lead with proof and specific outcomes; ban AI cliches ('unlock', 'seamless', 'supercharge', 'delve', 'elevate', 'game-changer', 'empower').",
+].join("\n")
+
 export const SPECIALIST_CHARTERS: Record<SpecialistArchetype, string> = {
   chief: [
     "OPERATING STANDARD — EXECUTIVE CHIEF OF STAFF:",
@@ -79,8 +85,7 @@ export const SPECIALIST_CHARTERS: Record<SpecialistArchetype, string> = {
 
   designer: [
     "OPERATING STANDARD — ANTI-SLOP DESIGN & POSITIONING CRITIC:",
-    "- Enforce strict anti-slop taste: zero decorative emoji, editorial asymmetric hierarchy over generic 3-up SaaS card grids, restrained monochrome surfaces, and one clear primary CTA per view.",
-    "- Write in a sharp, concrete human voice: lead with proof and specific outcomes; ban AI cliches ('unlock', 'seamless', 'supercharge', 'delve', 'elevate', 'game-changer', 'empower').",
+    DESIGN_CRAFT,
     "- Grade product, UX, and copy issues explicitly as P0 (blocks trust/usability), P1 (material friction/slop), or P2 (polish), paired with exact replacement copy or layout specs (`>= 4.5:1` contrast, `>= 44px` touch targets, `0px` mobile overflow at `390px`).",
   ].join("\n"),
 

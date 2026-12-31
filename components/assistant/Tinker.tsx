@@ -46,7 +46,11 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   const [turn,setTurn] = useState<Turn>()
   const lastJump = useRef<Props["jump"]>(undefined)
   const router = useRouter()
-  const build = useSearchParams().get("build")
+  const params = useSearchParams()
+  const build = params.get("build")
+  const fromDinghy = params.get("draft")==="dinghy"
+  const consumedDinghy = useRef(false)
+  const [showDinghyNotice,setShowDinghyNotice]=useState(false)
   const [expanded,setExpanded]=useState(!!build)
   const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;selectedRunId?:string;items:{id:string;name:string;version:number;compare:boolean;runId?:string}[]}>({current:"",tracker:false,reader:true,items:[]})
   const [revision,setRevision]=useState(0)
@@ -78,6 +82,30 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   const post=useCallback((action:string, data:Record<string,unknown>={})=>{
     frame.current?.contentWindow?.postMessage({action,...data,scope},location.origin)
   },[scope])
+  // Leaving the canvas cancels an unanswered review, not a submitted build.
+  // The iframe may still be preparing the preview when Chat is selected.
+  useEffect(()=>{
+    if(!open && turn)post("dismissReview",{id:turn.id})
+  },[open,turn,post])
+  const returnToDraft=useEffectEvent((brief:string)=>{
+    if(!input)setInput(brief)
+    if(!open)return
+    setExpanded(false)
+    const field=base.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Tinker message"]')
+    requestAnimationFrame(()=>{
+      if(field?.isConnected && field.getAttribute("aria-label")==="Tinker message")
+        field.focus({preventScroll:true})
+    })
+  })
+  const receiveDinghyDraft=useEffectEvent((value:unknown)=>{
+    if(!fromDinghy || consumedDinghy.current || typeof value!=="string")return
+    consumedDinghy.current=true
+    if(input || messages.length || turn || requested || artifact.items.length || value.trim().length<5 || value.length>1400)return
+    setCanvasTarget("new")
+    setExpanded(false)
+    setInput(value)
+    setShowDinghyNotice(true)
+  })
   useEffect(()=>{
     if(!mounted){focused.current=null;return}
     const timer = window.setTimeout(()=>{if(!ready)setError(previous=>previous || "Artifact unavailable. Reload Dock to reconnect.")},10000)
@@ -98,7 +126,12 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
           setSelection("")
           setArtifact({current:"",tracker:false,reader:true,items:[]})
           setError("Canvas access changed. Reload Dock to check your workspace.")
+          // A staged private handoff belongs to the authorized owner. Do
+          // not leave its text onscreen when that authorization is revoked.
+          if(consumedDinghy.current){setInput("");setShowDinghyNotice(false)}
           if(turn){setTurn(undefined);submitted.current=false}
+        }else if(data.text==="Synced" && !data.warning && data.revision===1){
+          receiveDinghyDraft(data.dinghyDraft)
         }
         return
       }
@@ -107,12 +140,18 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
       if(data.event==="draft"){setExpanded(false);setInput(data.text);focus();return}
       if(data.event==="notice"){setError(data.text);return}
       if(!turn || turn.id!==data.id || completed.current===turn.id)return
+      if(data.event==="review"){
+        if(!open)post("dismissReview",{id:turn.id})
+        return
+      }
       if(data.event==="progress"){setProgress(data.text);return}
       if(data.event==="failed"){
-        submitted.current=false;setError(data.text);setTurn(undefined);setInput(turn.prompt);return
+        completed.current=turn.id
+        submitted.current=false;setError(data.text);setTurn(undefined);returnToDraft(turn.prompt);return
       }
       if(data.event!=="done")return
       completed.current=turn.id
+      setShowDinghyNotice(false)
       setCanvasTarget(undefined)
       setProgress("Saving conversation…")
       fetch("/tinker/turn",{method:"POST",headers:{"Content-Type":"application/json","x-tinker":"1"},
@@ -124,7 +163,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     window.addEventListener("message",receive)
     if(!ready)post("hello")
     return ()=>{window.clearTimeout(timer);window.removeEventListener("message",receive)}
-  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router,setCanvasTarget])
+  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router,setCanvasTarget,open])
   useEffect(()=>{
     if(open&&!full){requestAnimationFrame(scroll);focus()}
   },[open,messages,scroll,full])
@@ -205,9 +244,11 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         {open && synced && scope && artifact.tracker && current && (!revising || matched) && <TrackerCheck
           key={scope+":"+current.id+":"+revision} scope={scope} canvasId={conversationId}
           toolId={current.id} synced={synced} resync={()=>post("sync")}/>}
+        {open && showDinghyNotice && canvasTarget==="new" && !turn && !requested &&
+          <p role="status" className="px-3 py-1 text-sm text-[var(--ink-2)]">Draft from Dinghy. Sending starts work in this Dock workspace, not your private chat.</p>}
         {open && canvasTarget==="new" && !turn && !requested && <div className="flex items-center gap-2 px-3 py-1 text-sm text-[var(--ink-2)]">
           <span>New artifact</span>
-          <button type="button" className="ml-auto underline" onClick={()=>{setCanvasTarget(undefined);setInput("")}}>Discard draft</button>
+          <button type="button" className="ml-auto underline" onClick={()=>{setShowDinghyNotice(false);setCanvasTarget(undefined);setInput("")}}>{showDinghyNotice?"Clear here":"Discard draft"}</button>
         </div>}
         {open && revising && !turn && <div className="flex flex-wrap items-center gap-2 px-3 py-1 text-sm text-[var(--ink-2)]">
           {!synced ? <span role="status">Checking saved versions…</span>
@@ -227,7 +268,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
             </label>
             : matched ? <span role="status">Send to create a new version of {target.name} · v{target.version}.</span>
             : <button type="button" className="underline" onClick={()=>post("focus",{experiment:targets[0].id})}>Return to {targets[0].name} · v{targets[0].version}</button>}
-          <button type="button" className="ml-auto underline" onClick={()=>{setCanvasTarget(undefined);setInput("")}}>Discard draft</button>
+          <button type="button" className="ml-auto underline" onClick={()=>{setShowDinghyNotice(false);setCanvasTarget(undefined);setInput("")}}>Discard draft</button>
         </div>}
         <ComposerSlot render={composer} controls={open ? {
           send,selection:canvasTarget==="new" || (revising&&!matched)?"":selection,
@@ -263,7 +304,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         {current && <button aria-label="Artifact options" title="Artifact options" onClick={()=>post("options")}><Ellipsis size={18}/></button>}
       </div>
       {!binding ? <p role="alert">Open your own conversation to use Tinker.</p> : scope && <iframe ref={frame} className={s.canvas} title="Tinker artifact"
-        onLoad={()=>post("hello")} src={"/tinker?thread="+encodeURIComponent(conversationId)+"&expectedScope="+scope}/>}
+        onLoad={()=>post("hello")} src={"/tinker?thread="+encodeURIComponent(conversationId)+"&expectedScope="+scope+(fromDinghy?"&draft=dinghy":"")}/>}
     </section>}
   </div>
 }

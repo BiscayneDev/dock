@@ -91,6 +91,28 @@ body.embedded{background:#f4f2eb;color:#263c36;--accent:#246454}
 .reader .surface:after{display:none}
 .reader .card.note textarea{height:100%!important;padding:5vw;font:var(--type-reading)}
 .reader #welcome{top:50%}
+/* Occupies the canvas only. Keep the conversation and Stop button in reach. */
+#draftReview[open]{display:flex;inset:0;width:100%;max-width:none;height:100%;max-height:none;
+ margin:0;border:0;border-radius:0;box-shadow:none;padding:24px;overflow:auto;
+ background:#f4f2eb;color:#1b4037;font:var(--type-body)}
+#draftReview::backdrop{background:none;backdrop-filter:none}
+#draftReview section{width:min(100%,455px);min-width:0;margin:auto}
+#draftReview svg{width:min(132px,35vw,32vh);display:block;margin:0 0 18px -5px}
+#draftReview h2{outline:none;font:var(--type-caption);color:#3b6459;letter-spacing:.065em;text-transform:uppercase}
+#draftBrief{color:#1b4037;margin:10px 0 22px;font:var(--type-section);letter-spacing:-.025em;
+ white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;overscroll-behavior:contain}
+#draftBrief[data-long]{font:var(--type-reading);letter-spacing:0}
+#draftBudget{margin:0;border-top:1px solid #cdd5cc;padding-top:16px;color:#50635b}
+#draftBudget b{color:#1b4037;font-weight:600;font-variant-numeric:tabular-nums}
+#draftReview .draftActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:22px}
+#draftReview button{font:var(--type-control);min-height:40px;border-radius:8px;padding:10px 16px}
+#draftReview button:focus-visible{outline-offset:3px}
+#buildDraft{color:white;background:#205748}
+#buildDraft:hover{background:#143e32}
+#draftProgress{display:flex;gap:9px;align-items:center;padding-top:16px;border-top:1px solid #cdd5cc;color:#365f51}
+#draftProgress:before{content:"";width:12px;height:12px;border:2px solid #c4d2c6;border-top-color:#205748;border-radius:50%}
+@media(prefers-reduced-motion:no-preference){#draftProgress:before{animation:whirl .95s linear infinite}}
+@media(max-height:420px){#draftReview svg{display:none}#draftReview{padding:15px}#draftBrief{margin:8px 0 12px}#draftReview .draftActions{margin-top:12px}}
 </style>
 <header><div class=group><svg width="29" height="28" viewBox="0 0 29 28"><path d="M1 19 11 2v17zm13 0V0l13 19zM0 22h29l-6 5H6z"/></svg><b class=brand>Dock</b><span class=slash>/</span><button class=title id=list>Tinker <i data-i=down></i></button></div>
 <div class="center centerbar"><small id=status></small></div>
@@ -449,8 +471,9 @@ const embedded=parent!==window && threaded
 const canvasScope=/*SCOPE*/null
 let canvasSynced=false,revoked=false
 if(threaded){document.body.inert=true;document.body.style.visibility='hidden'}
-let dockTurn=null
+let dockTurn=null,dismissReview=null
 function notifyDock(event,data={}){
+ if(event==='sync'&&!canvasSynced)dismissReview?.('Canvas sync changed. Review your draft again before building.')
  if(embedded&&!revoked)parent.postMessage({channel:'dock-canvas',scope:canvasScope,event,id:dockTurn?.id,...data},location.origin)
 }
 function selectionName(){return parts().map(a=>a.name+' · v'+a.version).join(' + ')}
@@ -516,6 +539,7 @@ function initDock(){
     return notifyDock('ready',{selection:selectionName()})
   }
   if(d.action==='stop')return controller?.abort()
+  if(d.action==='dismissReview'&&d.id===dockTurn?.id&&d.scope===canvasScope)return dismissReview?.()
   if(!canvasSynced || d.scope!==canvasScope){
     if(d.action==='create')notifyDock('failed',{id:d.id,text:'Check canvas sync before building.'})
     return
@@ -819,10 +843,6 @@ function versioned(s,details){
  const version=1+Math.max(0,...board.items.filter(v=>(v.family||v.id)===family).map(v=>v.version))
  return {...item('html',Math.max(0,...board.items.map(v=>v.left+v.w))+95,80),id,family,version,w:690,inputs:s.map(v=>v.id),slug:parent?.release?.slug||parent?.slug||'dock-app-'+family.slice(0,8),...details}
 }
-function requiredButtons(prompt){
- const list=prompt.match(/always (?:show|display) (?:these )?(?:\w+ )?buttons?:\s*([^.!?\n]+)/i)?.[1]
- return list?Array.from(list.matchAll(/["“]([^"”]{1,50})["”]/g),m=>m[1].toLowerCase()):[]
-}
 async function htmlDigest(html){
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(html))
  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('')
@@ -839,7 +859,7 @@ async function reportPreview(revision,passed){
    if(res&&res.status<500)return
  }
 }
-function checkHTML(a,signal,prompt=''){
+function checkHTML(a,signal,requiredLabels=[]){
  return new Promise((resolve,reject)=>{
  const f=document.createElement('iframe'),tag=uid()
  f.style.cssText='position:fixed;left:-2000px;width:670px;height:440px;visibility:hidden'
@@ -848,7 +868,8 @@ function checkHTML(a,signal,prompt=''){
  const timer=setTimeout(()=>stop('Preview timed out. The original is unchanged.'),11000)
  window.addEventListener('message',receive)
  signal.addEventListener('abort',()=>stop('Stopped'),{once:true})
- const labels=JSON.stringify(requiredButtons(prompt)).replaceAll('<','\\u003c')
+ const bounded=Array.isArray(requiredLabels)?requiredLabels.slice(0,12).filter(label=>typeof label==='string'&&label.length>0&&label.length<=50):[]
+ const labels=JSON.stringify(bounded).replaceAll('<','\\u003c')
  const probe=`<script>(()=>{
  let issue=""
  addEventListener("error",e=>issue=e.message||"Script error")
@@ -872,7 +893,17 @@ function checkHTML(a,signal,prompt=''){
      return [text,el.value,css.background,css.color,css.transform,el.getAttribute('d'),el.getAttribute('src')]
    }))
  }
+ // A landing page can legitimately put its action below this short test
+ // viewport. Scroll the disposable copy only, never through clipped content.
+ if(target&&target.getBoundingClientRect().top>=innerHeight){
+   let reachable=true
+   for(let n=target.parentElement;n;n=n.parentElement){
+     if(['hidden','clip'].includes(getComputedStyle(n).overflowY)){reachable=false;break}
+   }
+   if(reachable)target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+ }
  if(target&&!visible(target))issue="Make the primary button visible"
+ if(target?.matches(":disabled,[aria-disabled=true]")&&!issue)issue="Make the marked primary button usable at startup"
  const required=${labels}
  function checkButtons(){
    for(const label of required){
@@ -903,6 +934,7 @@ async function submitChief(e){
  if(!embedded||!queuedBuilds||!canvasSynced||revoked)return notifyDock('failed',{text:'Build queue unavailable.'})
  if($('#intent').value==='talk')return notifyDock('failed',{text:'Switch to Chat for questions, or describe a change to build.'})
  building=true;controller=new AbortController()
+ let review
  try{
    statusLine('Preparing your canvas…')
    if(!s.length){
@@ -910,40 +942,31 @@ async function submitChief(e){
      if(controller.signal.aborted)throw Error('Stopped')
      if(prepared.available){
        statusLine('Checking your tracker…')
-       await checkHTML({html:prepared.html},controller.signal)
+       await checkHTML({html:prepared.html},controller.signal,prepared.requiredLabels??[])
        const revision=await runRequest('commit',{prompt})
-       if(!revision.runId || revision.html!==prepared.html)throw Error('The preview changed. Please try again.')
+       if(!revision.runId || revision.html!==prepared.html || JSON.stringify(revision.requiredLabels??[])!==JSON.stringify(prepared.requiredLabels??[]))throw Error('The preview changed. Please try again.')
        void reportPreview(revision,true).catch(()=>{})
        const draft=await openRun(revision.runId,revision)
-       return notifyDock('done',{experiment:revision.runId,text:draft.name+' is ready. '+(draft.name.includes('Accelerator pipeline')?'I added three programs to research, with official sites in Notes. Check eligibility and deadlines before applying.':'Try changing a stage or adding a company. The examples are fictional.')+' Edits sync with this canvas.'})
+       return notifyDock('done',{experiment:revision.runId,text:draft.name+' is ready. '+(draft.name.includes('Accelerator pipeline')?'I added three programs to research, with official sites in Notes. Check eligibility and deadlines before applying.':draft.name.includes('GTM tracker')?'Add an initiative or edit an example to get started.':'Try changing a stage or adding a company. The examples are fictional.')+' Edits sync with this canvas.'})
      }
    }
-   const job=await queueBuild(prompt,s)
-   const experiment=job.runId
-   const finish=text=>notifyDock('done',{experiment,text})
-   for(let i=0;i<60;i++){
-     if(!i)statusLine('Queued for Chief')
-     await new Promise(resolve=>setTimeout(resolve,5000))
-     if(controller.signal.aborted)throw Error('Stopped watching this build. It may still finish in Recent experiments.')
-     const result=await runRequest('list').catch(()=>null)
-     const run=result?.runs.find(r=>r.id===experiment)
-     if(!run)continue
-     if(run.status==='running')statusLine('Building with '+job.agentKey)
-     if(run.status==='succeeded'){
-       try{
-         const draft=await openRun(experiment)
-         const parents=board.items.filter(a=>a.runId===draft.parentRunId&&draft.inputs?.includes(a.id))
-         const parent=parents.length===1?parents[0]:null
-         if(parent)return finish(draft.name+' v'+draft.version+' is ready. You can still open '+(parent.name===draft.name?'':parent.name+' ')+'v'+parent.version+'.')
-         return finish(draft.name+' is ready. Try it here and tell me what to change.')
-       }catch{return notifyDock('failed',{text:'The build finished but the preview didn’t open. Check Recent builds before submitting again.'})}
-     }
-     if(['failed','cancelled','canceled','blocked'].includes(run.status))
-       return notifyDock('failed',{text:'Builder couldn’t finish this version. Your canvas is unchanged. Try again or simplify the request.'})
+   if(!s.length)review=firstDraftReview(prompt,queuedBuilds,controller.signal)
+   const job=await queueBuild(prompt,s,false,controller.signal,review)
+   let draft
+   try{
+     draft=await waitForBuild(job,controller.signal,text=>{statusLine(text);review?.progress(text)})
+   }catch(err){
+     if(!err.previewRevision || controller.signal.aborted)throw err
+     review?.close()
+     draft=await repairPreview(err,controller.signal,statusLine)
    }
-   notifyDock('failed',{text:'Still waiting for Builder. Check Recent experiments before sending another request.'})
+   const finish=text=>notifyDock('done',{experiment:draft.runId,text})
+   const parents=board.items.filter(a=>a.runId===draft.parentRunId&&draft.inputs?.includes(a.id))
+   const parent=parents.length===1?parents[0]:null
+   if(parent)return finish(draft.name+' v'+draft.version+' is ready. You can still open '+(parent.name===draft.name?'':parent.name+' ')+'v'+parent.version+'.')
+   return finish(draft.name+' is ready. Try it here and tell me what to change.')
  }catch(err){notifyDock('failed',{text:err.message})}
- finally{building=false;refreshPick();statusLine('')}
+ finally{review?.close();building=false;if(!revoked){refreshPick();statusLine('')}}
 }
 function setupChief(){
  $('#chatTab').onclick=()=>viewChat(true);$('#boardTab').onclick=()=>viewChat(false)
@@ -1270,8 +1293,9 @@ async function runRequest(action,options={}){
  if(!res.ok)throw Error('Run unavailable. Check your workspace and recent runs.')
  return res.json()
 }
-async function openRun(runId,verified){
-      const revision=verified||await runRequest('open',{runId:runId})
+async function openRun(runId,verified,signal){
+      const {requiredLabels=[],...revision}=verified||await runRequest('open',{runId:runId})
+      if(signal?.aborted)throw Error('Stopped watching this build.')
       if(revision.runId!==runId)throw Error('A different revision was returned. Reopen the original from Recent builds.')
       const existing=board.items.find(a=>a.runId===runId&&a.html===revision.html)
       if(existing){selected.clear();selected.add(existing.id);refreshPick();center(existing);return existing}
@@ -1281,11 +1305,20 @@ async function openRun(runId,verified){
       delete draft.appState
       if(parent?.trackerState && isTracker(parent) && isTracker(draft))draft.trackerState=parent.trackerState
       if(!verified){
-        try{await checkHTML(draft,new AbortController().signal)}
-        catch{
+        try{await checkHTML(draft,signal??new AbortController().signal,requiredLabels)}
+        catch(error){
+          if(signal?.aborted)throw Error('Stopped watching this build.')
           void reportPreview(revision,false).catch(()=>{})
-          throw Error('This version couldn’t start. Check Recent builds before submitting again.')
+          // Translate known browser failures to fixed categories. Neither the
+          // raw browser error nor any label from the iframe is trusted.
+          const message=error?.message
+          const previewIssue=message==='Primary button produced no visible feedback. Show the updated value on screen.'
+            ?'feedback':message==='Make the primary button visible'||message==='Make the marked primary button usable at startup'
+            ?'control':typeof message==='string'&&message.startsWith('Always show the button ')&&message.endsWith(' including at startup and after a click')
+            ?'labels':'startup'
+          throw Object.assign(Error('This version couldn’t start. Check Recent builds before submitting again.'),{previewRevision:{...revision,requiredLabels},previewIssue})
         }
+        if(signal?.aborted)throw Error('Stopped watching this build.')
         void reportPreview(revision,true).catch(()=>{})
       }
       // Take the latest state after preview checks, not the snapshot from
@@ -1297,6 +1330,7 @@ async function openRun(runId,verified){
            !validAppState(parent.appState))throw Error('Could not verify the saved progress. Reopen the original before revising.')
         draft.appState=parent.appState
       }
+      if(signal?.aborted)throw Error('Stopped watching this build.')
       showResult(draft);return draft
 }
 async function recentRuns(){
@@ -1305,10 +1339,18 @@ async function recentRuns(){
   if(!runs.length)return toast('No queued experiments yet')
   choices('Recent experiments',runs.map(r=>[r.agent_key+' · '+r.status+' · '+r.id.slice(0,8),
     new Date(r.created_at).toLocaleString()+' · '+r.spent_cents+'¢ of '+r.budget_cents+'¢','open',r]),async r=>{
+    if(building)return toast('A build is already being watched.')
     if(r.status!=='succeeded')return toast('This run is '+r.status+'. Reopen Recent experiments to refresh.')
+    building=true;controller=new AbortController();refreshPick()
     try{
-      await openRun(r.id)
-    }catch(err){toast(err.message)}
+      try{await openRun(r.id,undefined,controller.signal)}
+      catch(err){
+        if(!err.previewRevision)throw err
+        const draft=await repairPreview(err,controller.signal,text=>toast(text))
+        toast(draft.name+' is ready after repair.')
+      }
+    }catch(error){toast(error.message)}
+    finally{building=false;refreshPick();statusLine('')}
   })
  }catch(err){toast(err.message)}
 }
@@ -1317,16 +1359,122 @@ function appendRuns(){
  const b=document.createElement('button')
  b.className='full';b.textContent='Recent experiments';b.onclick=recentRuns;D.append(b)
 }
-async function queueBuild(prompt,parts){
+// The preview doubles as the spend review for a fresh draft. Never send the
+// brief to an artifact, and never make Enter on arrival approve a second step.
+function firstDraftReview(prompt,cents,signal){
+ const view=document.createElement('dialog')
+ view.id='draftReview'
+ view.setAttribute('aria-labelledby','draftTitle')
+ view.setAttribute('aria-describedby','draftBrief draftBudget')
+ view.innerHTML=`<section>
+   <h2 id="draftTitle" tabindex="-1" autofocus>First draft</h2>
+   <p id="draftBrief" dir="auto"></p>
+   <div id="draftChoice">
+     <p id="draftBudget">Build budget: <b></b>. Nothing will be published.</p>
+     <div class="draftActions">
+       <button type="button" id="buildDraft" aria-describedby="draftBudget">Build draft</button>
+       <button type="button" id="editDraft">Edit brief</button>
+     </div>
+   </div>
+   <div role="status" id="draftProgress" hidden></div>
+ </section>`
+ const sails=$('#welcome svg')
+ if(sails)view.querySelector('section').prepend(sails.cloneNode(true))
+ const brief=view.querySelector('#draftBrief')
+ brief.textContent=prompt
+ brief.toggleAttribute('data-long',prompt.length>140)
+ view.querySelector('#draftBudget b').textContent=(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
+ const build=view.querySelector('#buildDraft')
+ const edit=view.querySelector('#editDraft')
+ const progress=text=>{
+   view.querySelector('#draftChoice').hidden=true
+   const line=view.querySelector('#draftProgress')
+   line.hidden=false;line.textContent=text
+ }
+ function approve(){
+   if(signal.aborted||revoked||!canvasSynced)throw Error('No draft submitted. Check canvas sync.')
+   statusLine('Review the draft budget')
+   document.body.append(view)
+   view.showModal()
+   notifyDock('review')
+   return new Promise((resolve,reject)=>{
+     const cancel=(message='')=>settle(false,message)
+     const stop=()=>cancel()
+     function settle(approved,message){
+       if(dismissReview!==cancel)return
+       dismissReview=null
+       signal.removeEventListener('abort',stop)
+       build.disabled=true;edit.disabled=true
+       if(!approved)return reject(Error(message))
+       progress('Submitting your draft…')
+       statusLine('Submitting your draft…')
+       resolve()
+     }
+     dismissReview=cancel
+     signal.addEventListener('abort',stop,{once:true})
+     view.oncancel=e=>{e.preventDefault();cancel()}
+     view.onkeydown=e=>e.stopPropagation()
+     edit.onclick=stop
+     build.onclick=e=>{
+       if(!e.isTrusted||!view.open||document.hidden)return
+       if(signal.aborted||revoked||!canvasSynced)return cancel('No draft submitted. Check canvas sync.')
+       settle(true)
+     }
+   })
+ }
+ return {approve,progress,close(){if(view.open)view.close();view.remove()}}
+}
+async function queueBuild(prompt,parts,repair=false,signal,review){
  const parent=parts[0]?.runId
  if(parts.length>1||parts.length&&!parent)throw Error('Start a separate experiment or select a queued revision.')
  if(parent){
    const saved=await runRequest('open',{runId:parent})
+   if(repair && JSON.stringify(saved.requiredLabels??[])!==JSON.stringify(parts[0].requiredLabels??[]))throw Error('The saved preview requirements changed. Reopen it before repairing.')
    if(saved.runId!==parent||saved.html!==parts[0].html)throw Error('This copy differs from the queued revision. Reopen the original before revising.')
  }
  const input={prompt,budgetCents:queuedBuilds,...(parent?{parentRunId:parent}:{})}
- if(!confirm('Queue this experiment with a budget of '+queuedBuilds+' cents? You can close Dock after submission.'))throw Error('No run submitted.')
+ if(signal?.aborted)throw Error('Stopped. Nothing submitted.')
+ if(repair&&(!canvasSynced||revoked))throw Error('Canvas access or sync changed. No repair submitted.')
+ const confirmation=repair
+   ?'The saved build ('+parent.slice(0,8)+') failed its browser check: '+repair+' Repair with Builder? This creates a separate version, with a new budget of '+queuedBuilds+' cents in addition to any initial run costs. Other versions stay unchanged; their progress is not copied. You can close Dock after submission.'
+   :'Queue this experiment with a budget of '+queuedBuilds+' cents? You can close Dock after submission.'
+ if(!parent)await review.approve()
+ else if(!confirm(confirmation))throw Error(repair?'The version was built but failed its browser check. No repair run submitted.':'No run submitted.')
+ if(signal?.aborted)throw Error('Stopped. Nothing submitted.')
+ if((repair||!parent)&&(!canvasSynced||revoked))throw Error('Canvas access or sync changed. Nothing submitted.')
  return runRequest('build',{input})
+}
+
+// Stay in the existing queue and revision path. Browser errors are untrusted;
+// never pass iframe error text or private board data as repair instructions.
+const repairPrompt='Repair this version so it starts without script errors and the primary control works with visible feedback. Preserve the intended functionality, appearance and existing persistence protocol and schema.'
+async function repairPreview(error,signal,update){
+ const failed=error.previewRevision
+ if(!failed||!embedded||!queuedBuilds||!canvasSynced||revoked||signal.aborted)throw error
+ const labels=Array.isArray(failed.requiredLabels)?failed.requiredLabels:[]
+ if(labels.length>12||labels.some(label=>typeof label!=='string'||!label.trim()||label.length>50||/["“”.!?\n\r\p{Cc}]/u.test(label)))throw error
+ const issue=error.previewIssue==='feedback'?'The primary button produced no visible feedback.':
+   error.previewIssue==='control'?'The primary button was hidden or disabled.':
+   error.previewIssue==='labels'?'Required buttons were not visible.':'Startup or preview check failed.'
+ const prompt=repairPrompt+' '+issue+(labels.length?' Always show buttons: '+labels.map(label=>'"'+label+'"').join(' ')+'.':'')
+ const job=await queueBuild(prompt,[failed],issue,signal)
+ return waitForBuild(job,signal,update)
+}
+async function waitForBuild(job,signal,update){
+ update('Queued for Chief')
+ for(let i=0;i<60;i++){
+   await new Promise(resolve=>setTimeout(resolve,5000))
+   if(signal.aborted||revoked)throw Error('Stopped watching this build. It may still finish in Recent experiments.')
+   const result=await runRequest('list').catch(()=>null)
+   const run=result?.runs.find(r=>r.id===job.runId)
+   if(signal.aborted||revoked)throw Error('Stopped watching this build. It may still finish in Recent experiments.')
+   if(!run)continue
+   if(run.status==='running')update('Building with '+job.agentKey)
+   if(run.status==='succeeded'){update('Checking the preview…');return openRun(job.runId,undefined,signal)}
+   if(['failed','cancelled','canceled','blocked'].includes(run.status))
+     throw Error('Builder couldn’t finish this version. Your canvas is unchanged. Try again or simplify the request.')
+ }
+ throw Error('Still waiting for Builder. Check Recent experiments before sending another request.')
 }
 
 function pick(agency=false){
