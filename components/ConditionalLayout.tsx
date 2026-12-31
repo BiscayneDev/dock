@@ -12,8 +12,9 @@ export function ConditionalLayout({ children }: { children: React.ReactNode }) {
   const isOnboarding = pathname === "/onboarding"
   const isPublicReceipt = pathname.startsWith("/s/")
   const isDinghyConnect = pathname.startsWith("/connect/dinghy")
+  const isMcpReportConnect = pathname === "/connect/mcp-report"
 
-  if (isSetup || isLanding || isOnboarding || isPublicReceipt || isDinghyConnect || pathname === "/login") {
+  if (isSetup || isLanding || isOnboarding || isPublicReceipt || isDinghyConnect || isMcpReportConnect || pathname === "/login") {
     return <>{children}</>
   }
 

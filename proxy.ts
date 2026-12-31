@@ -31,6 +31,11 @@ const PUBLIC_EXACT_PATHS = [
   "/api/health",
   "/api/beacon_graphify",
   "/api/x402/directory",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource/api/mcp/reports",
+  "/api/mcp/reports",
+  "/api/mcp-oauth/token",
+  "/api/mcp-oauth/revoke",
 ]
 
 // Signed-in users who are not yet allowed in may still reach these (redeeming an invite).

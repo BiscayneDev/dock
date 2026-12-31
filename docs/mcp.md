@@ -100,7 +100,7 @@ mcp_servers:
 
 Supply the variable using your secret manager. [Hermes MCP runtime substitution](https://hermesagent.com/docs/user-guide/features/mcp).
 
-Restart the client. For report-only access, confirm that discovery exposes only `dock_report_pr`. A report-only connection is not a read or execution credential. The client can submit one existing PR after the owner supplies the destination project UUID (see below). The hosted ChatGPT custom-plugin connection uses OAuth, which is not supplied by this token setup.
+Restart the client. For report-only access, confirm that discovery exposes only `dock_report_pr`. A report-only connection is not a read or execution credential. The client can submit one existing PR after the owner supplies the destination project UUID (see below). The hosted ChatGPT custom-plugin connection uses OAuth, which is not supplied by this token setup. See the separate [dormant private reporting OAuth pilot](mcp-report-oauth.md) for isolated-rehearsal requirements.
 
 ## 3. Tools
 
