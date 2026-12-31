@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { tinkerIntent, isNewArtifact, offerTinkerBuild, revisionTargets, revisionCards } from "../components/assistant/tinker-intent.ts"
+import { tinkerIntent, isNewArtifact, offerTinkerBuild, fieldRevisionTargets, revisionTargets, revisionCards } from "../components/assistant/tinker-intent.ts"
 
 const original = "Make me a Pipeline tracker of different Accelerator programs for Culper to tap into."
 const experiment = "95a235ab-f308-4cb0-a89f-715a15378b4b"
@@ -135,5 +135,50 @@ test("turn that into a page drafts a revision only for a recent, saved Tinker re
   }
   for (const prompt of ["Turn that into a landing page and deploy it", "Turn that into a landing page brief", "Turn this into an email", "Turn this into a landing page, no build"]) {
     assert.deepEqual(revisionTargets(prompt, [saved(experiment)]), [], prompt)
+  }
+})
+
+const page = {...saved(experiment), id:"page"}
+const tracker = {...saved(another), id:"tracker"}
+const opened = {id:experiment,messageId:page.id,tailId:tracker.id}
+const edit = "Make the CTA more specific"
+
+test("a field edit stages only the deliberately reopened receipt, not the newest one", () => {
+  for (const prompt of [edit,"Change this headline to Pack light. Stay late.","Please shorten the call to action.",
+    "Could you make the button label clearer?","Update that subheadline to Travel light."]) {
+    for (const offer of [true,false]) {
+      assert.deepEqual(fieldRevisionTargets(prompt,[page,tracker],tracker.id,opened,offer),[experiment],prompt)
+    }
+    assert.equal(tinkerIntent(prompt),null,prompt)
+  }
+})
+
+test("a recent receipt offers a revision shortcut, but ordinary Send still chats without a selection", () => {
+  assert.deepEqual(fieldRevisionTargets(edit,[page,tracker],tracker.id),[])
+  assert.deepEqual(fieldRevisionTargets(edit,[page,tracker],tracker.id,undefined,true),[another,experiment])
+  assert.deepEqual(fieldRevisionTargets(edit,[page],page.id,undefined,true),[experiment])
+  assert.deepEqual(fieldRevisionTargets(edit,[page,{id:"chat",role:"assistant"}],"chat",undefined,true),[])
+  assert.deepEqual(fieldRevisionTargets(edit,[page],"unsaved",undefined,true),[])
+})
+
+test("stale, forged or ambiguous receipts cannot select an artifact", () => {
+  for (const history of [[tracker],[page,page,tracker],[{...page,role:"user"},tracker],
+    [{...page,metadata:{kind:"other",experiment}},tracker],[{...tracker,id:page.id},tracker],
+    [page,tracker,{id:"later",role:"user"}]]) {
+    assert.deepEqual(fieldRevisionTargets(edit,history,history.at(-1).id,opened),[])
+  }
+  assert.deepEqual(fieldRevisionTargets(edit,[page,tracker],"unsaved",opened),[])
+  assert.deepEqual(fieldRevisionTargets(edit,[page,tracker],tracker.id,{...opened,id:another}),[])
+  assert.deepEqual(fieldRevisionTargets(edit,[{...saved("bad"),id:page.id},tracker],tracker.id,{...opened,id:"bad"}),[])
+})
+
+test("receipt edits exclude unrelated chat, attachments, opt-outs and external operations", () => {
+  for (const prompt of ["How would you change this headline?", "Change this headline in my email",
+    "Make the CTA more specific, chat only", "Make this headline more specific and deploy it",
+    "Rewrite this headline for my post", "Change the headline to Hello, no Tinker",
+    "Change this headline to Hello\n--- Attached: file", "Make the CTA more specific and send it to me",
+    "Change this headline to " + "a".repeat(1400)]) {
+    assert.deepEqual(fieldRevisionTargets(prompt,[page,tracker],tracker.id,opened),[],prompt)
+    assert.deepEqual(fieldRevisionTargets(prompt,[page,tracker],tracker.id,undefined,true),[],prompt)
   }
 })

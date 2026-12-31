@@ -255,7 +255,7 @@ async function draftReview(page,prompt){
   return frame
 }
 
-async function buildLab(t,title,render){
+async function buildLab(t,title,render,approve=()=>true){
   const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]})
   t.after(()=>browser.close())
   const page=await browser.newPage()
@@ -312,7 +312,7 @@ async function buildLab(t,title,render){
     }
     if(body.action==="build"){
       const runId=crypto.randomUUID()
-      const html=checkedDocument(render(!!body.input.parentRunId))
+      const html=checkedDocument(render(!!body.input.parentRunId,body.input.prompt))
       assert.ok(html)
       runs.push({runId,...body.input,html})
       return json({runId,agentKey:"builder",status:"queued"},202)
@@ -326,6 +326,7 @@ async function buildLab(t,title,render){
   page.on("request",q=>handle(q).catch(e=>{errors.push(String(e));return q.abort()}))
   page.on("dialog",async d=>{
     if(d.type()!=="confirm"||!d.message().includes("100 cents"))return d.dismiss()
+    if(!approve())return d.dismiss()
     approvals.push(d.message())
     await d.accept()
   })
@@ -618,6 +619,100 @@ test("Chief takes a rough concept to a landing page and starts an independent in
     assert.deepEqual(errors,[])
   }catch(error){
     t.diagnostic(JSON.stringify({errors,checks,runs:runs.map(r=>r.prompt),page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
+    throw error
+  }
+})
+
+test("Chat edits the reopened landing page, not the newer tracker or an older concept",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
+},async t=>{
+  const landing="Build a landing page for folding lanterns."
+  const edit="Change this headline to Pack light. Stay late."
+  const originalHeadline="Carry the campfire."
+  let confirmations=0
+  const lab=await buildLab(t,"Portside", (revision,prompt)=>{
+    if(revision)return concept(true)
+    if(prompt===landing)return concept(true).replace("Pack light. Stay late.",originalHeadline)
+    return concept(false)
+  },()=>++confirmations===2)
+  const {page,ask,current,reopen,proof,runs,saved,approvals,errors,checks,messages}=lab
+  const send='button[aria-label="Send to Tinker"]:enabled'
+  const pick='select[aria-label="Artifact and version"]'
+  const sketch='textarea[aria-label="Tinker message"]'
+  const headline=frame=>frame.$eval("h1",el=>el.innerText)
+  try{
+    await page.goto(origin+"/assistant?id="+id)
+    for(const prompt of ["Spin up an idea for folding lanterns.",landing]){
+      const before=lab.revision
+      await ask(prompt)
+      await (await draftReview(page,prompt)).click("#buildDraft")
+      await saved(before)
+      await reopen()
+    }
+    const beforeTracker=lab.revision
+    await ask("Spin up an internal GTM tracker.")
+    await saved(beforeTracker)
+    const tracker=await current("#add")
+    const beforeEdit=lab.revision
+    await tracker.click("#add")
+    await tracker.type("#name","Marina pilot")
+    await tracker.click("#save")
+    await saved(beforeEdit)
+    const prior=lab.snapshot.items
+    assert.match(prior[2].trackerState,/Marina pilot/)
+    assert.equal(prior[1].version,1)
+
+    // Deliberately choose the middle receipt after clearing the local canvas.
+    await reopen()
+    const open=await page.waitForFunction(()=>{
+      const cards=[...document.querySelectorAll("button")].filter(b=>b.textContent.includes("Open artifact"))
+      return cards.length===3 && cards[1]
+    })
+    await open.asElement().click()
+    await page.waitForFunction((s,id)=>document.querySelector(s)?.value===id && document.body.innerText.includes("Synced"),{},pick,prior[1].id)
+    assert.equal(await headline(await current()),originalHeadline)
+    const chat=await page.waitForFunction(()=>[...document.querySelectorAll('[aria-label="Conversation mode"] button')].find(b=>b.innerText.trim()==="Chat"))
+    await chat.asElement().click()
+    await page.waitForSelector('textarea[placeholder^="Message"]')
+    await ask(edit)
+    await page.waitForSelector(send)
+    assert.equal(await page.$eval(sketch,el=>el.value),edit)
+    assert.equal(await page.$eval(pick,el=>el.value),prior[1].id)
+    assert.equal(await page.$('select[aria-label="Version to revise"]'),null)
+    assert.equal(await headline(await current()),originalHeadline)
+    assert.equal(confirmations,0)
+    assert.equal(runs.length,3)
+    await proof("receipt-staged")
+
+    await page.click(send)
+    await page.waitForFunction(()=>document.body.innerText.includes("No run submitted."))
+    assert.equal(confirmations,1)
+    assert.equal(runs.length,3)
+    assert.equal(messages.length,6)
+    assert.equal(await page.$eval(sketch,el=>el.value),edit)
+    const beforeRevision=lab.revision
+    await page.waitForSelector(send)
+    await page.click(send)
+    await saved(beforeRevision)
+    assert.equal(approvals.length,1)
+    assert.equal(confirmations,2)
+    assert.equal(runs.length,4)
+    assert.equal(runs[3].parentRunId,runs[1].runId)
+    assert.equal(runs[3].prompt,edit)
+    assert.equal(runs[3].budgetCents,100)
+    assert.ok(!JSON.stringify(runs[3]).includes("Marina pilot"))
+    const revised=await current()
+    assert.equal(await headline(revised),"Pack light. Stay late.")
+    await revised.click("button")
+    assert.match(await revised.$eval("#result",el=>el.innerText),/Coral/)
+    await proof("receipt-revised")
+    assert.equal(lab.snapshot.items[3].version,2)
+    assert.equal(lab.snapshot.items[3].family,prior[1].family)
+    assert.deepEqual(lab.snapshot.items.slice(0,3),prior)
+    assert.deepEqual(checks,runs.map(r=>[r.runId,true]))
+    assert.deepEqual(errors,[])
+  }catch(error){
+    t.diagnostic(JSON.stringify({errors,checks,confirmations,runs:runs.map(r=>r.prompt),page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
     throw error
   }
 })

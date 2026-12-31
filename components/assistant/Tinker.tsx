@@ -9,7 +9,7 @@ import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
 import { getText, type AgentDef } from "./shared"
-import { isNewArtifact, revisionCards } from "./tinker-intent"
+import { isNewArtifact, revisionCards, type ReceiptJump } from "./tinker-intent"
 import s from "./Tinker.module.css"
 
 export {useTinkerEnabled} from "./useTinkerEnabled"
@@ -25,7 +25,8 @@ type Props = {
   model:string|null; open:boolean; conversationId:string; agent:AgentDef
   composer:(canvas?:CanvasControls)=>ReactNode; input:string; setInput:(value:string)=>void
   busy:boolean; messages:UIMessage[]; refresh:()=>Promise<void>; scroll:()=>void
-  children:ReactNode; jump?:{id:string}
+  children:ReactNode; jump?:{id:string;receipt?:ReceiptJump}
+  onFocusedReceipt:(receipt?:ReceiptJump)=>void
   canvasTarget?:"new"|string[]; setCanvasTarget:(target:"new"|undefined)=>void
   requested?:string; catalogReady:boolean; onConsume:()=>void
 }
@@ -33,7 +34,7 @@ function ComposerSlot({render,controls}:{render:Props["composer"];controls?:Canv
   return render(controls)
 }
 type Turn = {id:string; prompt:string; agent:string; name:string}
-export function Tinker({identity,model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,canvasTarget,setCanvasTarget,requested,catalogReady,onConsume}:Props) {
+export function Tinker({identity,model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,onFocusedReceipt,canvasTarget,setCanvasTarget,requested,catalogReady,onConsume}:Props) {
   const binding=identity && JSON.stringify(["tinker:v1",identity.workspaceId,identity.userId,conversationId,identity.projectId])
   const [verified,setVerified]=useState<{binding:string;scope:string}>()
   const scope=binding && binding===verified?.binding ? verified.scope : undefined
@@ -172,6 +173,16 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
       lastJump.current=jump;post("focus",{experiment:jump.id})
     }
   },[jump,open,ready,sync.text,post])
+  // Retain only the receipt the founder actually saw selected. The iframe
+  // unmounts on Chat; a later revision revalidates the card before sending.
+  useEffect(()=>{
+    if (!open) return
+    const receipt=jump?.receipt
+    const selected=receipt && synced && !turn && !error && !canvasTarget &&
+      current?.runId===receipt.id && artifact.selectedRunId===receipt.id &&
+      revisionCards([receipt.id],artifact.items).length===1
+    onFocusedReceipt(selected ? receipt : undefined)
+  },[open,jump,synced,turn,error,canvasTarget,current,artifact,onFocusedReceipt])
   // Let the remote layout arrive before opening a revision on a new device.
   useEffect(()=>{
     if (canvasTarget) { focused.current=build; return }
