@@ -8,7 +8,7 @@ import { agentLabel } from "@/lib/tasks"
 import { getText, type AgentDef, type ProjectOption, type TeamSource } from "./shared"
 import { TraceWaterfall } from "@/components/runs/TraceWaterfall"
 import type { ConversationEvent, ConversationRun } from "@/lib/conversations"
-import { offerTinkerBuild, revisionTargets, tinkerIntent } from "./tinker-intent"
+import { fieldRevisionTargets, offerTinkerBuild, revisionTargets, tinkerIntent, type ReceiptJump } from "./tinker-intent"
 import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
@@ -323,7 +323,8 @@ export function ChatThread({
   const setInput = tinkering ? setCanvasInput : edit
   const [requested, setRequested] = useState(initialMessages.length ? undefined : sketchDraft || undefined)
   const [canvasTarget,setCanvasTarget] = useState<"new"|string[]|undefined>(requested ? "new" : undefined)
-  const [jump,setJump] = useState<{id:string}>()
+  const [jump,setJump] = useState<{id:string; receipt?:ReceiptJump}>()
+  const [confirmedReceipt,setConfirmedReceipt] = useState<ReceiptJump>()
   const log = useRef<HTMLDivElement>(null)
   const scrollThread = useCallback(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[])
   const composer = useRef<HTMLDivElement>(null)
@@ -470,7 +471,13 @@ export function ChatThread({
 
   const canHandoff = !tinkering && !!onTinker && autoTinker && scope && !background &&
     !busy && !queueing && !attachments.length && !local.reattach && !local.sending && !referenceNotice
-  const offerRevision = canHandoff ? revisionTargets(input,initialMessages,true) : []
+  const visibleTailId = messages.at(-1)?.id
+  function revisionDraft(text:string, offerOnly=false) {
+    const opened = jump?.receipt === confirmedReceipt ? confirmedReceipt : undefined
+    const fields = fieldRevisionTargets(text,initialMessages,visibleTailId,opened,offerOnly)
+    return fields.length ? fields : revisionTargets(text,initialMessages,offerOnly)
+  }
+  const offerRevision = canHandoff ? revisionDraft(input,true) : []
   function handoff(prompt:string, targets?:string[]) {
     if (!tinkering && canvasInput && canvasInput !== prompt && !window.confirm("Replace your unsent Tinker draft?")) return
     if(!tinkering) edit("",false)
@@ -487,7 +494,7 @@ export function ChatThread({
     if (!tinkering && (local.sending || (local.reattach && !attachments.length))) return
     if (onTinker && (sendToCanvas || (autoTinker && !background && !attachments.length))) {
       if (canHandoff) {
-        const targets = revisionTargets(text, initialMessages)
+        const targets = revisionDraft(text)
         if (targets.length) return handoff(text,targets)
       }
       const intent = tinkerIntent(text, messages.slice(-20).map(message => ({
@@ -733,7 +740,7 @@ export function ChatThread({
         )}
       </div>
       )}
-      jump={jump} input={canvasInput} setInput={setCanvasInput} busy={busy} messages={messages} refresh={onRefresh} scroll={scrollThread}>
+      jump={jump} onFocusedReceipt={setConfirmedReceipt} input={canvasInput} setInput={setCanvasInput} busy={busy} messages={messages} refresh={onRefresh} scroll={scrollThread}>
       <div data-conversation ref={log} onScroll={e=>{
         const el=e.currentTarget
         follow.current = el.scrollHeight-el.clientHeight-el.scrollTop < 64
@@ -761,7 +768,13 @@ export function ChatThread({
             const meta = message.metadata as {sources?:TeamSource[];historyShortened?:boolean;research?:ResearchReceipt;briefId?:string;status?:string;briefIds?:string[];saved?:SavedArtifact;experiment?:string;kind?:string;agent?:string} | undefined
             if(meta?.kind==="tinker") return <div key={message.id} className="text-sm">
               <p className="whitespace-pre-wrap">{getText(message).replace("Crew access is read-only and can be changed in the card options.", "Manage crew access in artifact options.")}</p>
-              {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{setJump({id:meta.experiment!});onTinker?.()}}>Open artifact ↗</button>}
+              {meta.experiment && <button className="mt-2 text-xs" onClick={()=>{
+                const id = meta.experiment!
+                const receipt = visibleTailId && visibleTailId === initialMessages.at(-1)?.id && message.role === "assistant"
+                  ? {id,messageId:message.id,tailId:visibleTailId} : undefined
+                setJump({id,receipt})
+                onTinker?.()
+              }}>Open artifact ↗</button>}
             </div>
             return (
               <AnswerMessage

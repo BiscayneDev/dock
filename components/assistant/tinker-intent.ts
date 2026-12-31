@@ -66,7 +66,31 @@ export function offerTinkerBuild(text: string) {
 }
 
 const runId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
-type SavedTurn = {role: string; metadata?: unknown}
+type SavedTurn = {id?: string; role: string; metadata?: unknown}
+export type ReceiptJump = {id: string; messageId: string; tailId: string}
+
+function receiptRun(turn: SavedTurn) {
+  const meta = turn.metadata as {kind?: unknown; experiment?: unknown} | undefined
+  return turn.role === "assistant" && meta?.kind === "tinker" && typeof meta.experiment === "string" && runId.test(meta.experiment)
+    ? meta.experiment : undefined
+}
+
+// A field alone doesn't identify an artifact. Only a deliberate, verified
+// receipt selection may turn Send into a revision draft. Without it the
+// shortcut is opt-in, and multiple receipts require the existing chooser.
+export function fieldRevisionTargets(text: string, history: readonly SavedTurn[], visibleTailId: string | undefined,
+  opened?: ReceiptJump, offerOnly = false): string[] {
+  if (!visibleTailId || visibleTailId !== history.at(-1)?.id || excluded(text)) return []
+  const request = command(text)
+  if (discussion.test(request.slice(request.indexOf(" ")+1)) || !/^(?:make|change|update|rewrite|shorten|improve|revise|tweak) (?:the|this|that) (?:headline|subheadline|cta|call[ -]to[ -]action|button label|button text)(?: (?:to|with|more|less) .+| (?:shorter|longer|clearer|bolder|stronger|punchier))?[.!?]*$/i.test(request)) return []
+  if (opened) {
+    const matches = history.filter(turn => turn.id === opened.messageId)
+    return opened.messageId && opened.tailId === visibleTailId && matches.length === 1 && receiptRun(matches[0]) === opened.id
+      ? [opened.id] : []
+  }
+  if (!offerOnly || !receiptRun(history[history.length - 1])) return []
+  return [...new Set(history.map(receiptRun).filter((id): id is string => !!id))].reverse()
+}
 
 // Only saved assistant receipts in this conversation can suggest a parent.
 // This is a draft handoff, never a submission. A later board check binds it to
@@ -82,11 +106,7 @@ export function revisionTargets(text: string, history: readonly SavedTurn[], off
     .replace(/^(?:update|revise|change|improve|tweak|redesign|turn|give|make) /i, "")
   const reference = name.match(/^(?:that|this|the) (.+?)(?= (?:to|with|so|into|and|for|in|a|an) |[,.!?]|$)/i)
   const explicit = !into && reference && (artifact.test(reference[1]) || /^(?:artifact|tinker build|tool)$/i.test(reference[1]))
-  const runs = history.map(turn => {
-    const meta = turn.metadata as {kind?: unknown; experiment?: unknown} | undefined
-    return turn.role === "assistant" && meta?.kind === "tinker" && typeof meta.experiment === "string" && runId.test(meta.experiment)
-      ? meta.experiment : undefined
-  })
+  const runs = history.map(receiptRun)
   // Terse "add a leaderboard" requests can also opt in, but Send stays Chat.
   if (offerOnly && !(runs.at(-1) && /^(?:add|remove|replace) (?:a|an|the) \S/i.test(request))) return []
   const follows = into ? artifact.test(into) : /^(?:(?:give|make|turn|change|improve|tweak|redesign|update|revise) it\b|(?:add|remove|replace) .+ (?:to|from|in) it[.!?]*$)/i.test(request)
