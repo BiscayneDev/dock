@@ -1,6 +1,8 @@
 // Use the partial Next /assistant lab on loopback. No auth, database or model services.
 import test from "node:test"
 import assert from "node:assert/strict"
+import {validBoard} from "../../lib/tinker/board.ts"
+import {checkedDocument} from "../../lib/tinker/validate.ts"
 import {createHash} from "node:crypto"
 import {readFileSync} from "node:fs"
 import {setTimeout as delay} from "node:timers/promises"
@@ -22,6 +24,33 @@ const canvas=readFileSync("app/tinker/canvas.html","utf8")
 const board=text=>({items:[{kind:"note",name:"Thought",text,id:"a1b2c3d4-1111-4222-a333-000000000001",left:4,top:7,angle:0,w:220,version:1}],lines:[]})
 const cacheKey="tinker-05/"+scope+"/sync"
 
+function serveChief(q,messages,thread=summary){
+  const url=new URL(q.url()),path=url.pathname
+  if(url.origin!==origin)return q.abort()
+  const json=(body,status=200)=>q.respond({status,contentType:"application/json",body:JSON.stringify(body)})
+  if(q.method()==="HEAD")return q.respond({status:204})
+  if(q.method()==="GET"){
+    if(path==="/api/workspace")return json({viewerId,workspaceId,projects:[{id:projectId,name:"Kestrel"}],
+      chief:{id:"chief",runtimeAgent:"vic",displayName:"Chief",role:"Chief of Staff"}})
+    if(path==="/api/conversations")return json([thread])
+    if(path==="/api/conversations/"+id)return json({...thread,messages,draftScope})
+    if(path==="/api/models")return json({providers:[],defaultModel:null})
+    if(path==="/api/approvals")return json({cards:[]})
+    if(path==="/api/setup/status")return json({userName:"Alex"})
+    if(path==="/api/swarm/weekly")return json({projects:[]})
+    if(path==="/tinker/overview")return json({crew:[]})
+    if(path==="/tinker"){
+      if(url.searchParams.get("access")==="1")return q.respond({status:204})
+      assert.equal(url.searchParams.get("thread"),id)
+      assert.equal(url.searchParams.get("expectedScope"),scope)
+      return q.respond({status:200,contentType:"text/html",body:canvas})
+    }
+    if(path.startsWith("/api/")||path.startsWith("/tinker/"))return json([])
+    return q.continue()
+  }
+  return q.abort()
+}
+
 test("Chief ↔ Tinker preserves unsent text and requires a scoped synced board before sending",{
   skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
 },async t=>{
@@ -36,28 +65,8 @@ test("Chief ↔ Tinker preserves unsent text and requires a scoped synced board 
   let mode="denied",conflicted=false
   async function handle(q){
     const url=new URL(q.url()),path=url.pathname
-    if(url.origin!==origin)return q.abort()
+    if(q.method()!=="POST" || url.origin!==origin)return serveChief(q,[message])
     const json=(body,status=200)=>q.respond({status,contentType:"application/json",body:JSON.stringify(body)})
-    if(q.method()==="HEAD")return q.respond({status:204})
-    if(q.method()==="GET"){
-      if(path==="/api/workspace")return json({viewerId,workspaceId,projects:[{id:projectId,name:"Kestrel"}],
-        chief:{id:"chief",runtimeAgent:"vic",displayName:"Chief",role:"Chief of Staff"}})
-      if(path==="/api/conversations")return json([summary])
-      if(path==="/api/conversations/"+id)return json({...summary,messages:[message],draftScope})
-      if(path==="/api/models")return json({providers:[],defaultModel:null})
-      if(path==="/api/approvals")return json({cards:[]})
-      if(path==="/api/setup/status")return json({userName:"Alex"})
-      if(path==="/api/swarm/weekly")return json({projects:[]})
-      if(path==="/tinker/overview")return json({crew:[]})
-      if(path==="/tinker"){
-        if(url.searchParams.get("access")==="1")return q.respond({status:204})
-        assert.equal(url.searchParams.get("thread"),id)
-        assert.equal(url.searchParams.get("expectedScope"),scope)
-        return q.respond({status:200,contentType:"text/html",body:canvas})
-      }
-      if(path.startsWith("/api/")||path.startsWith("/tinker/"))return json([])
-      return q.continue()
-    }
     assert.equal(q.method(),"POST")
     const body=JSON.parse(q.postData())
     calls.push([path,body.action])
@@ -202,4 +211,268 @@ test("Chief ↔ Tinker preserves unsent text and requires a scoped synced board 
     t.diagnostic(JSON.stringify({mode,calls,errors,page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
     throw error
   }
+})
+
+// Fixture agent output: no score data comes from the prompt or the model.
+const game=leaderboard=>`<!doctype html><html><head><title>Friday regatta</title>
+<meta name="dock-state" content="1">
+<style>
+body{margin:9% 12%;background:#fcf8ef;color:#193f3c;font:18px system-ui}
+small{letter-spacing:.15em;font-weight:600} h1{font:48px Georgia}
+input,button{padding:12px;font:inherit;color:inherit;border:1px solid #b2c8bc;border-radius:6px;max-width:60%}
+button{background:#155849;color:white;cursor:pointer}li{padding:9px;border-bottom:1px solid #d6d8d0}
+</style></head><body>
+<small>FRIDAY / REGATTA</small><h1>Race to five</h1>
+<p>Every buoy you round earns your crew a point.</p>
+<input aria-label="Crew" placeholder="Crew name"> <button data-smoke>Round a buoy</button>
+<p id="result"></p>${leaderboard?'<h2>Leaderboard</h2><ol></ol>':''}
+<script>
+const scores=window.dockState?.load()?.scores||{};
+const crew=document.querySelector("input");
+function render(name) {
+  document.querySelector("#result").textContent=name?name+" · "+scores[name]:"No scores yet";
+  const list=document.querySelector("ol");
+  if(list)list.replaceChildren(...Object.keys(scores).sort((a,b)=>scores[b]-scores[a]).map(k=>{
+    const row=document.createElement("li");row.textContent=k+" · "+scores[k];return row
+  }));
+}
+document.querySelector("button").onclick=()=>{
+  const name=crew.value.trim()||"Visitors";
+  scores[name]=(scores[name]||0)+1;
+  window.dockState?.save({scores});render(name)
+};
+render(Object.keys(scores).sort((a,b)=>scores[b]-scores[a])[0]);
+</script></body></html>`
+
+test("Chief reopens and revises a scored game without leaking play data or replacing the original",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
+},async t=>{
+  const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  page.setDefaultTimeout(11000)
+  await page.setViewport({width:1440,height:900})
+  await page.setRequestInterception(true)
+  const crew="Gullwing",other="Windward",errors=[],runs=[],messages=[],checks=[],approvals=[]
+  const thread={...summary,title:"Friday team game"}
+  let snapshot,revision=0
+  async function handle(q){
+    const url=new URL(q.url()),path=url.pathname
+    if(q.method()!=="POST")return serveChief(q,messages,thread)
+    assert.equal(url.origin,origin)
+    const body=JSON.parse(q.postData())
+    const json=(data,status=200)=>q.respond({status,contentType:"application/json",body:JSON.stringify(data)})
+    assert.equal(body.scope,scope)
+    assert.equal(body.conversationId,id)
+    if(path==="/tinker/board"){
+      if(body.action==="read")return json({scope,revision,snapshot:body.revision===revision?undefined:snapshot})
+      assert.equal(body.action,"save")
+      assert.equal(body.revision,revision)
+      assert.ok(validBoard(body.snapshot))
+      snapshot=body.snapshot
+      return json({scope,revision:++revision})
+    }
+    assert.ok(![crew,other].some(name=>q.postData().includes(name)),"Private team name left the board")
+    if(path==="/tinker/preview-check"){
+      checks.push([body.runId,body.passed])
+      return json({})
+    }
+    if(path==="/tinker/turn"){
+      for(const [role,text] of [["user",body.prompt],["assistant",body.reply]]){
+        messages.push({...message,id:crypto.randomUUID(),role,text,meta:{kind:"tinker",
+          experiment:role==="assistant"?body.experiment:undefined}})
+      }
+      return q.respond({status:204})
+    }
+    assert.equal(path,"/tinker/runs")
+    if(body.action==="prepare")return json({available:false})
+    if(body.action==="build"){
+      const runId=crypto.randomUUID()
+      runs.push({runId,...body.input,html:checkedDocument(game(!!body.input.parentRunId))})
+      return json({runId,agentKey:"builder",status:"queued"},202)
+    }
+    if(body.action==="list")return json({runs:runs.map(r=>({id:r.runId,status:"succeeded"}))})
+    assert.equal(body.action,"open")
+    const {runId,parentRunId,html}=runs.find(r=>r.runId===body.runId)
+    return json({runId,parentRunId:parentRunId||null,html,coder:"builder"})
+  }
+  page.on("pageerror",e=>errors.push(e.message))
+  page.on("request",q=>handle(q).catch(e=>{errors.push(String(e));return q.abort()}))
+  page.on("dialog",async d=>{
+    if(d.type()!=="confirm"||!d.message().includes("100 cents"))return d.dismiss()
+    approvals.push(d.message())
+    await d.accept()
+  })
+  const chat='textarea[placeholder^="Message"]'
+  async function ask(text){
+    await page.waitForSelector('[aria-label="Conversation mode"]')
+    await page.focus(chat)
+    await page.keyboard.sendCharacter(text)
+    await page.keyboard.press("Enter")
+  }
+  async function saved(since){
+    await page.waitForFunction((k,r)=>{
+      const entry=JSON.parse(localStorage.getItem(k))
+      return entry?.revision>r&&!entry.dirty&&document.body.innerText.includes("Synced")
+    },{},cacheKey,since)
+  }
+  async function current(){
+    const frame=await (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
+    const child=await (await frame.waitForSelector("article.current iframe")).contentFrame()
+    await child.waitForSelector("#result")
+    return child
+  }
+  async function score(frame,n,team=crew){
+    await frame.$eval("input",field=>field.select())
+    await frame.type("input",team)
+    const prior=revision
+    for(let i=0;i<n;i++)await frame.click("button")
+    await saved(prior)
+  }
+  async function reopen(){
+    // Opening with no browser cache proves the scoped remote board is sufficient.
+    await page.evaluate(k=>localStorage.removeItem(k),cacheKey)
+    await page.goto(origin+"/assistant?id="+id)
+    await page.waitForSelector(chat)
+  }
+  const result=frame=>frame.$eval("#result",el=>el.textContent)
+  async function proof(name){
+    if(process.env.TINKER_PROOF)await page.screenshot({path:process.env.TINKER_PROOF+"/tinker-"+name+".png"})
+  }
+  try{
+    await page.goto(origin+"/assistant?id="+id)
+    await ask("Make me a little game for Friday’s team call.")
+    await saved(0)
+    const original=await current()
+    assert.equal(await result(original),"No scores yet")
+    await score(original,1,other)
+    await score(original,2)
+    assert.equal(await result(original),crew+" · 2")
+    await proof("regatta")
+    const first=snapshot.items[0]
+    await reopen()
+    const open=await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.textContent.includes("Open artifact")))
+    await open.asElement().click()
+    assert.equal(await result(await current()),crew+" · 2")
+    await reopen()
+    const request="Add a leaderboard to that game."
+    await ask(request)
+    const send='button[aria-label="Send to Tinker"]:enabled'
+    await page.waitForSelector(send)
+    assert.equal(await page.$eval('textarea[aria-label="Tinker message"]',el=>el.value),request)
+    assert.equal(approvals.length,1)
+    const prior=revision
+    await page.click(send)
+    await saved(prior)
+    assert.equal(runs[1].parentRunId,runs[0].runId)
+    const second=snapshot.items[1]
+    assert.equal(second.family,first.family)
+    assert.equal(second.version,2)
+    const revised=await current()
+    assert.deepEqual(await revised.$$eval("li",rows=>rows.map(r=>r.textContent)),[crew+" · 2",other+" · 1"])
+    await proof("leaderboard")
+    await score(revised,1)
+    assert.equal(await revised.$eval("li",el=>el.textContent),crew+" · 3")
+    assert.deepEqual(snapshot.items[0],first)
+
+    // Similar titles must not silently select a different version or start a job.
+    await reopen()
+    const next="Add a countdown to that game."
+    await ask(next)
+    const pick='select[aria-label="Version to revise"]'
+    await page.waitForSelector(pick)
+    assert.equal(await page.$eval(pick,el=>el.value),"")
+    assert.equal(await page.$(send),null)
+    assert.equal(approvals.length,2)
+    await page.select(pick,first.id)
+    await page.waitForFunction((s,v)=>document.querySelector(s)?.value===v,{},pick,first.id)
+    await page.waitForSelector(send)
+    assert.equal(await result(await current()),crew+" · 2")
+    await page.select(pick,second.id)
+    await page.waitForFunction((s,v)=>document.querySelector(s)?.value===v,{},pick,second.id)
+    await page.waitForSelector(send)
+    assert.equal(await page.$eval('textarea[aria-label="Tinker message"]',el=>el.value),next)
+    assert.equal(await (await current()).$eval("li",el=>el.textContent),crew+" · 3")
+    await proof("reopened")
+    const discard=await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.innerText==="Discard draft"))
+    await discard.asElement().click()
+    await page.waitForSelector(pick,{hidden:true})
+    assert.equal(runs.length,2)
+    assert.equal(approvals.length,2)
+    const before=revision
+    await page.focus('textarea[aria-label="Tinker message"]')
+    await page.keyboard.sendCharacter("Make a new game for a different team.")
+    await page.waitForSelector(send)
+    await page.click(send)
+    await saved(before)
+    assert.equal(runs[2].parentRunId,undefined)
+    assert.equal(await result(await current()),"No scores yet")
+    assert.equal(approvals.length,3)
+    assert.deepEqual(checks,runs.map(r=>[r.runId,true]))
+    assert.equal(messages.length,6)
+    assert.deepEqual(errors,[])
+  }catch(error){
+    t.diagnostic(JSON.stringify({revision,runs:runs.length,errors,page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
+    throw error
+  }
+})
+
+test("Home offers a blank-slate Tinker build without guessing the idea or billing on typing",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:45000,
+},async t=>{
+  const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  page.setDefaultTimeout(10000)
+  await page.setViewport({width:1440,height:900})
+  await page.setRequestInterception(true)
+  const prompt="Make me a silly excuse spinner"
+  const writes=[],errors=[]
+  let approvals=0
+  async function handle(q){
+    const url=new URL(q.url()),path=url.pathname
+    if(q.method()!=="POST" || url.origin!==origin)return serveChief(q,[])
+    const body=JSON.parse(q.postData())
+    writes.push([path,body.action])
+    const json=(value,status=200)=>q.respond({status,contentType:"application/json",body:JSON.stringify(value)})
+    if(path==="/api/conversations"){
+      assert.equal(body.title,prompt)
+      assert.equal(body.projectId,projectId)
+      assert.deepEqual(body.expectedViewer,{userId:viewerId,workspaceId})
+      return json({id,draftScope},201)
+    }
+    assert.equal(body.scope,scope)
+    assert.equal(body.conversationId,id)
+    if(path==="/tinker/board"){
+      assert.equal(body.action,"read")
+      return json({scope,revision:0})
+    }
+    assert.equal(path,"/tinker/runs")
+    assert.equal(body.action,"prepare")
+    assert.equal(body.prompt,prompt)
+    return json({available:false})
+  }
+  page.on("pageerror",e=>errors.push(e.message))
+  page.on("request",q=>handle(q).catch(e=>{errors.push(String(e));return q.abort()}))
+  page.on("dialog",async d=>{
+    if(d.type()==="confirm" && d.message().includes("100 cents"))approvals++
+    await d.dismiss()
+  })
+  await page.goto(origin+"/assistant")
+  const home='textarea[placeholder^="Ask a question"]'
+  await page.waitForSelector(home)
+  await page.click('form button[title="Choose the project for this chat"]')
+  const project=await page.waitForFunction(()=>[...document.querySelectorAll("form button")].find(b=>b.textContent==="Kestrel"))
+  await project.asElement().click()
+  await page.waitForSelector(home)
+  await page.focus(home)
+  await page.keyboard.sendCharacter(prompt)
+  const button=await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.textContent.includes("Build in Tinker")))
+  assert.deepEqual(writes,[])
+  await button.asElement().click()
+  await page.waitForFunction(()=>document.body.innerText.includes("No run submitted"))
+  assert.equal(await page.$eval('textarea[aria-label="Tinker message"]',el=>el.value),prompt)
+  assert.equal(approvals,1)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(writes,[["/api/conversations",undefined],["/tinker/board","read"],["/tinker/runs","prepare"]])
 })

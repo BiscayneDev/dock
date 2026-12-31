@@ -8,7 +8,7 @@ import { agentLabel } from "@/lib/tasks"
 import { getText, type AgentDef, type ProjectOption, type TeamSource } from "./shared"
 import { TraceWaterfall } from "@/components/runs/TraceWaterfall"
 import type { ConversationEvent, ConversationRun } from "@/lib/conversations"
-import { tinkerIntent } from "./tinker-intent"
+import { offerTinkerBuild, revisionTargets, tinkerIntent } from "./tinker-intent"
 import { Tinker } from "./Tinker"
 import { Composer, type IntegrationStatus } from "./Composer"
 import { readStoredModel, storeModel, type ModelCatalog, type ModelRef } from "./ModelPicker"
@@ -322,6 +322,7 @@ export function ChatThread({
   }, [changeText, needsReattach, attachments])
   const setInput = tinkering ? setCanvasInput : edit
   const [requested, setRequested] = useState(initialMessages.length ? undefined : sketchDraft || undefined)
+  const [canvasTarget,setCanvasTarget] = useState<"new"|string[]|undefined>(requested ? "new" : undefined)
   const [jump,setJump] = useState<{id:string}>()
   const log = useRef<HTMLDivElement>(null)
   const scrollThread = useCallback(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[])
@@ -467,11 +468,28 @@ export function ChatThread({
   const referenceNotice = referenceDraft === null ? "Complete your request below before sending."
     : referenceDraft && background ? "Switch to chat to send this brief reference." : undefined
 
+  const canHandoff = !tinkering && !!onTinker && autoTinker && scope && !background &&
+    !busy && !queueing && !attachments.length && !local.reattach && !local.sending && !referenceNotice
+  const offerRevision = canHandoff ? revisionTargets(input,initialMessages,true) : []
+  function handoff(prompt:string, targets?:string[]) {
+    if (!tinkering && canvasInput && canvasInput !== prompt && !window.confirm("Replace your unsent Tinker draft?")) return
+    if(!tinkering) edit("",false)
+    setJump(undefined)
+    setCanvasInput(prompt)
+    setCanvasTarget(targets ?? "new")
+    setRequested(targets ? undefined : prompt)
+    onTinker?.()
+  }
+
   function submit(sendToCanvas?: () => void) {
     const text = input.trim()
     if ((!text && attachments.length === 0) || busy || queueing || referenceNotice) return
     if (!tinkering && (local.sending || (local.reattach && !attachments.length))) return
     if (onTinker && (sendToCanvas || (autoTinker && !background && !attachments.length))) {
+      if (canHandoff) {
+        const targets = revisionTargets(text, initialMessages)
+        if (targets.length) return handoff(text,targets)
+      }
       const intent = tinkerIntent(text, messages.slice(-20).map(message => ({
         role: message.role,
         text: message.role === "user" ? getText(message) : "",
@@ -479,14 +497,17 @@ export function ChatThread({
       })))
       // The canvas already handles normal build and revision prompts. Resolve
       // navigation requests here too so they never become a literal build.
+      if (canvasTarget && sendToCanvas && intent?.action!=="open") {
+        // An old navigation request must not silently submit a fresh build.
+        if (intent?.action==="create" && intent.prompt!==text) return
+        return sendToCanvas()
+      }
       if (intent && (!sendToCanvas || intent.action === "open" || intent.prompt !== text)) {
         if (intent.action === "create") {
-          if (!tinkering) edit("",false)
-          setCanvasInput(intent.prompt)
-          setRequested(intent.prompt)
+          return handoff(intent.prompt)
         } else {
           if (!tinkering) edit("",false)
-          setCanvasInput("")
+          if (!canvasTarget) setCanvasInput("")
           if (intent.experiment) setJump({ id: intent.experiment })
         }
         onTinker()
@@ -612,7 +633,7 @@ export function ChatThread({
     {review && <ArtifactReview id={review.id} pinnedVersion={review.version}
       onClose={() => {setReview(undefined); if (review.version === undefined) void onRefresh().catch(() => null)}}
       onSaved={() => {void onRefresh().catch(() => null)}} />}
-    <Tinker identity={scope} requested={requested} catalogReady={catalog.loaded}
+    <Tinker identity={scope} canvasTarget={canvasTarget} setCanvasTarget={setCanvasTarget} requested={requested} catalogReady={catalog.loaded}
       onConsume={() => { setRequested(undefined); onSketchConsumed?.() }}
       model={model} open={tinkering} conversationId={conversationId} agent={agent}
       composer={canvas => (
@@ -661,6 +682,11 @@ export function ChatThread({
             {attachError}
           </p>
         )}
+        {canHandoff && (offerRevision.length>0 || offerTinkerBuild(input)) && <button type="button"
+          onClick={()=>handoff(input.trim(),offerRevision.length?offerRevision:undefined)}
+          className="mb-1 rounded-full px-3 py-1.5 text-sm text-[var(--ink-2)] hover:bg-[var(--surface-3)]">
+          {offerRevision.length ? "Revise" : "Build"} in Tinker ↗
+        </button>}
         <Composer
           value={input}
           onChange={setInput}

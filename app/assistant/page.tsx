@@ -10,7 +10,7 @@ import { History, X, Compass, PenLine, Hammer, Users, Plus, RotateCcw } from "lu
 import { CHIEF_RUNTIME_KEY, DEFAULT_CHIEF_NAME } from "@/lib/chief-key"
 import { Directory, HistorySlot } from "@/components/assistant/Station"
 import { ChatThread } from "@/components/assistant/ChatThread"
-import { tinkerIntent } from "@/components/assistant/tinker-intent"
+import { offerTinkerBuild, tinkerIntent } from "@/components/assistant/tinker-intent"
 import { TinkerToggle, useTinkerEnabled } from "@/components/assistant/Tinker"
 import { Composer, type IntegrationStatus } from "@/components/assistant/Composer"
 import {
@@ -311,15 +311,17 @@ function HomeView({
     current.current={key:scopeKey,revision:typeof result==="object"?result?.revision:current.current.revision}
     setStorage(result==="failed"?"Not saved on this device":result==="conflict"?"Newer edits in another tab. Copy this text before reloading.":result?"On this device":"")
   }
+  const offerBuild = ready && !incoming && !sketch && tinkerEnabled &&
+    selected.id === defaultAgent(agents).id && offerTinkerBuild(text)
   const start = useCallback(
-    async (message: string) => {
+    async (message: string, inTinker = false) => {
       if(!ready || current.current.key!==scopeKey)return
       const token=generation.current
       const submitted=current.current.revision
       const trimmed = message.trim()
       if ((!sketch && !trimmed) || sending) return
       const intent = tinkerEnabled && selected.id === defaultAgent(agents).id ? tinkerIntent(trimmed) : null
-      const canvas = sketch || !!intent
+      const canvas = sketch || !!intent || (inTinker && offerBuild)
       report("")
       setSending(true)
       try {
@@ -361,7 +363,7 @@ function HomeView({
         setSending(false)
       }
     },
-    [ready,scopeKey,sketch, router, selected.id, sending, projectId, onFirstMessage, agents, tinkerEnabled, homeKey, viewerId, workspaceId],
+    [ready,scopeKey,sketch, offerBuild, router, selected.id, sending, projectId, onFirstMessage, agents, tinkerEnabled, homeKey, viewerId, workspaceId],
   )
 
   return (
@@ -374,6 +376,10 @@ function HomeView({
         <div>
           {problem && <p role="alert">{problem}</p>}
           {tinkerEnabled && <div className="mb-4"><TinkerToggle open={sketch} change={setSketch}/></div>}
+          {offerBuild && <button type="button" disabled={sending} onClick={()=>start(text,true)}
+            className="mb-1 rounded-full px-3 py-1.5 text-sm text-[var(--ink-2)] hover:bg-[var(--surface-3)]">
+            Build in Tinker ↗
+          </button>}
           {ready ? <Composer key={scopeKey}
             value={text}
             onChange={editHome}
