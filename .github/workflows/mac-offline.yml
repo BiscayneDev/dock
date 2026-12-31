@@ -95,7 +95,8 @@ jobs:
           otool -l "$fixture/Contents/MacOS/DockDesktop" | grep '@executable_path/../Frameworks'
           test -s "$fixture/Contents/Resources/Sparkle-LICENSE"
           test -d "$fixture/Contents/Frameworks/Sparkle.framework"
-          echo 'Sparkle API compiled, pinned framework bundled, ad-hoc trust rejected. No update feed or installer executed.'
+          python3 -B desktop/test/offline.py --sparkle "$fixture"
+          echo 'Sparkle API compiled, pinned framework bundled and actual native menu rejected ad-hoc trust. No update feed or installer executed.'
       - name: Verify temporary local-only archive, never upload
         run: |
           set -euo pipefail

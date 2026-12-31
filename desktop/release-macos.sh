@@ -29,8 +29,10 @@ revision="$(git rev-parse --verify HEAD)"
 
 : "${DOCK_SIGNING_IDENTITY:?Set the approved Developer ID Application certificate name (not its private key).}"
 : "${DOCK_NOTARY_PROFILE:?Set the existing authorized notarytool Keychain profile name.}"
-[[ "$DOCK_SIGNING_IDENTITY" == 'Developer ID Application: '* ]] ||
-  fail "A Developer ID Application certificate, not ad-hoc or development signing, is required."
+: "${DOCK_RELEASE_TEAM_ID:?Set the expected nonsecret Apple Developer Team ID from the approved release record.}"
+[[ "$DOCK_RELEASE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || fail "Invalid Apple Developer Team ID."
+[[ "$DOCK_SIGNING_IDENTITY" == "Developer ID Application: "*" ($DOCK_RELEASE_TEAM_ID)" ]] ||
+  fail "The Developer ID Application certificate must belong to the expected Apple Developer team."
 for command in codesign xcrun lipo node python3 curl ditto spctl shasum plutil; do
   command -v "$command" >/dev/null || fail "Missing prerequisite: $command"
 done
@@ -57,9 +59,9 @@ feed_url="https://dock-harness.vercel.app/updates/macos/appcast.xml"
 # feed against the existing Keychain key before authoring its successor.
 # No redirect, credentials, or cookie jar. 404 is accepted ONLY on bootstrap.
 prior="$work/previous.xml"
-status="$(curl --silent --show-error --proto '=https' --tlsv1.2 \
+status="$(curl -q --silent --show-error --proto '=https' --tlsv1.2 \
   --connect-timeout 10 --max-time 30 --max-filesize 262144 \
-  --output "$prior" --write-out '%{http_code}' "$feed_url")"
+  --header 'Cache-Control: no-cache' --output "$prior" --write-out '%{http_code}' "$feed_url")"
 case "$status" in
   200)
     [[ "$bootstrap" == 0 ]] || fail "Feed exists; do not bootstrap or rotate keys."
@@ -102,6 +104,15 @@ else
   python3 "$src/release-appcast.py" check-bootstrap --version "$version" --build "$build"
 fi
 
+# Immutable versioned ZIPs must not be overwritten even if the feed is stale.
+# Reject redirects, 2xx responses, transient failures and all other outcomes.
+archive_url="${feed_url%/*}/Dock-$version.zip"
+archive_status="$(curl -q --head --silent --show-error --proto '=https' --tlsv1.2 \
+  --connect-timeout 10 --max-time 30 --header 'Cache-Control: no-cache' \
+  --output /dev/null --write-out '%{http_code}' "$archive_url")"
+[[ "$archive_status" == 404 ]] ||
+  fail "Versioned archive returned HTTP $archive_status, not 404. Never overwrite an existing version."
+
 # Sign nested code inside-out with Apple's hardened runtime and timestamp.
 # Do not use --deep when signing. The Downloader's upstream entitlements
 # must survive re-signing. Sparkle's official guide documents these paths.
@@ -113,12 +124,22 @@ for code in "$sparkle/XPCServices/Installer.xpc" "$sparkle/XPCServices/Downloade
   [[ -e "$code" ]] || fail "Unexpected pinned Sparkle layout: $(basename "$code")"
 done
 sign() { codesign --force --options runtime --timestamp --sign "$DOCK_SIGNING_IDENTITY" "$@"; }
+verify_team() {
+  local actual
+  actual="$(codesign -d --verbose=4 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+  [[ "$actual" == "$DOCK_RELEASE_TEAM_ID" ]] ||
+    fail "Signed object has a different or missing Apple TeamIdentifier."
+}
 sign "$sparkle/XPCServices/Installer.xpc"
 sign --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
 sign "$sparkle/Autoupdate"
 sign "$sparkle/Updater.app"
 sign "$framework"
 sign "$app"
+for code in "$sparkle/XPCServices/Installer.xpc" "$sparkle/XPCServices/Downloader.xpc" \
+  "$sparkle/Autoupdate" "$sparkle/Updater.app" "$framework" "$app"; do
+  verify_team "$code"
+done
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign --verify --strict -R='anchor apple generic and identifier "so.shipyard.dock.desktop" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
 
@@ -160,6 +181,13 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 mkdir "$work/verification"
 ditto -x -k "$archive" "$work/verification"
 verified="$work/verification/Dock.app"
+verify_team "$verified"
+verified_framework="$verified/Contents/Frameworks/Sparkle.framework"
+for code in "$verified_framework/Versions/B/XPCServices/Installer.xpc" \
+  "$verified_framework/Versions/B/XPCServices/Downloader.xpc" \
+  "$verified_framework/Versions/B/Autoupdate" "$verified_framework/Versions/B/Updater.app" "$verified_framework"; do
+  verify_team "$code"
+done
 codesign --verify --deep --strict --verbose=2 "$verified"
 codesign --verify --strict -R='anchor apple generic and identifier "so.shipyard.dock.desktop" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$verified"
 xcrun stapler validate "$verified"
@@ -177,8 +205,8 @@ python3 "$src/release-appcast.py" verify --version "$version" --build "$build" \
   --archive "$archive" --signature "$signature" --feed "$stage/appcast.xml"
 
 (cd "$stage" && shasum -a 256 "Dock-$version.zip" appcast.xml > SHA256SUMS)
-printf 'Source: %s\nVersion: %s (%s)\nNotary submission: %s\n' "$revision" "$version" "$build" "$submission" \
-  > "$stage/release-proof.txt"
+printf 'Source: %s\nVersion: %s (%s)\nNotary submission: %s\nApple Team ID: %s\nSparkle public key: %s\n' \
+  "$revision" "$version" "$build" "$submission" "$DOCK_RELEASE_TEAM_ID" "$public_key" > "$stage/release-proof.txt"
 [[ ! -e "$out" && ! -L "$out" ]] || fail "Output appeared during preparation."
 mv "$stage" "$out"
 printf 'Verified notarized release prepared in %s. No update has been published or installed.\n' "$out"

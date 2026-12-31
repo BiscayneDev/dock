@@ -8,7 +8,7 @@ dest="${1:?Usage: desktop/fetch-sparkle.sh /absolute/new-directory}"
 [[ "$dest" = /* && ! -e "$dest" && ! -L "$dest" ]] || { echo "Choose an unused absolute directory" >&2; exit 1; }
 mkdir "$dest"
 trap 'rm -rf "$dest"' EXIT
-curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
+curl -q --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
     --connect-timeout 15 --max-time 180 --retry 2 \
     "https://github.com/sparkle-project/Sparkle/releases/download/$version/$archive" -o "$dest/$archive"
 actual="$(shasum -a 256 "$dest/$archive" | cut -d ' ' -f 1)"

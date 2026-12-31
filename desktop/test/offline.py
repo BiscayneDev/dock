@@ -31,7 +31,7 @@ p {font:var(--type-reading)}</style><main data-ws-chief><h1>Home · Kestrel Pape
 <button id="review">Review</button></main>"""
 
 
-def instrument(source):
+def instrument(source, sparkle_fixture=False):
     def change(old, new):
         nonlocal source
         if source.count(old) != 1:
@@ -102,6 +102,15 @@ def instrument(source):
               alert.buttons.map({ $0.title }) == ["OK"] else { exit(23) }
         updateNotices += 1
 """)
+    if sparkle_fixture:
+        change("        configureSignedUpdater()\n", """        configureSignedUpdater()
+        #if canImport(Sparkle)
+        guard DockUpdatePolicy.hasValidConfiguration(Bundle.main.infoDictionary ?? [:]),
+              !DockUpdatePolicy.canInstallUpdates, updaterController == nil else { exit(24) }
+        #else
+        exit(25)
+        #endif
+""")
     change("    private func loadPage() {", (HERE / "Smoke.swift").read_text() + """
     private func loadPage() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { exit(13) }""")
@@ -120,13 +129,17 @@ def check(state):
 
 
 def main():
-    source = instrument((HERE.parent / "main.swift").read_text())
-    if sys.argv[1:] == ["--check"]:
-        print("Native instrumentation anchors OK")
+    arguments = sys.argv[1:]
+    sparkle_fixture = len(arguments) == 2 and arguments[0] == "--sparkle"
+    source = instrument((HERE.parent / "main.swift").read_text(), sparkle_fixture)
+    if arguments == ["--check"]:
+        instrument((HERE.parent / "main.swift").read_text(), True)
+        print("Native instrumentation anchors OK (including Sparkle fixture)")
         return
-    if sys.argv[1:] or (platform.system(), platform.machine()) != ("Darwin", "arm64"):
-        raise SystemExit("Use an Apple Silicon Mac with a GUI session or pass --check")
-    resources = ROOT / "build/Dock.app/Contents/Resources"
+    if (arguments and not sparkle_fixture) or (platform.system(), platform.machine()) != ("Darwin", "arm64"):
+        raise SystemExit("Use Apple Silicon with a GUI session: [--check | --sparkle /path/to/ad-hoc-fixture.app]")
+    app = pathlib.Path(arguments[1]).resolve() if sparkle_fixture else ROOT / "build/Dock.app"
+    resources = app / "Contents/Resources"
     if not (resources / "core.js").is_file():
         raise SystemExit("Run npm run desktop:build first")
     with tempfile.TemporaryDirectory(prefix="dock-offline-") as tmp:
@@ -134,8 +147,25 @@ def main():
         host = work / "main.swift"
         host.write_text(source)
         exe = work / "host"
+        framework_args = []
+        if sparkle_fixture:
+            # Compile the instrumented host with the actual pinned framework
+            # in a private copy of the *configured, ad-hoc* app. No valid
+            # release identity, feed request, or install is ever attempted.
+            signed_fixture = work / "DockFixture.app"
+            subprocess.run(["ditto", app, signed_fixture], check=True, timeout=30)
+            frameworks = signed_fixture / "Contents/Frameworks"
+            resources = signed_fixture / "Contents/Resources"
+            exe = signed_fixture / "Contents/MacOS/DockDesktop"
+            framework_args = ["-F", str(frameworks), "-framework", "Sparkle",
+                              "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]
         subprocess.run(["xcrun", "swiftc", "-target", "arm64-apple-macosx14.0",
-                        host, HERE.parent / "OllamaBridge.swift", HERE.parent / "Power.swift", HERE.parent / "Updates.swift", "-o", exe], check=True, timeout=180)
+                        host, HERE.parent / "OllamaBridge.swift", HERE.parent / "Power.swift", HERE.parent / "Updates.swift",
+                        *framework_args, "-o", exe], check=True, timeout=180)
+        if sparkle_fixture:
+            subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", signed_fixture],
+                           check=True, timeout=30)
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", signed_fixture], check=True, timeout=30)
         store = work / "store"
         store.mkdir()
         state = store / "workspace.json"
