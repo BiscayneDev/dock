@@ -64,6 +64,12 @@ jobs:
           resources="$bundle/Contents/Resources"
           test -x "$bundle/Contents/MacOS/DockDesktop"
           lipo "$bundle/Contents/MacOS/DockDesktop" -verify_arch arm64
+          test ! -d "$bundle/Contents/Frameworks/Sparkle.framework"
+          normal_loads="$(otool -L "$bundle/Contents/MacOS/DockDesktop")"
+          if grep -F 'Sparkle.framework' <<<"$normal_loads"; then
+            echo "Ordinary Dock build unexpectedly links Sparkle" >&2
+            exit 1
+          fi
           plutil -lint "$plist"
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = so.shipyard.dock.desktop
           test "$(plutil -extract DockSourceRevision raw "$plist")" = "$(git rev-parse HEAD)"
@@ -91,6 +97,18 @@ jobs:
           "$RUNNER_TEMP/dock-update-tests" "$fixture"
           codesign --verify --deep --strict --verbose=2 "$fixture"
           codesign --display --verbose=2 "$fixture" 2>&1 | grep 'Signature=adhoc'
+          # The signed app uses Sparkle; dependency executable tools must not.
+          generator_count=0
+          while IFS= read -r -d '' generator; do
+            test -x "$generator"
+            generator_loads="$(otool -L "$generator")"
+            if grep -F 'Sparkle.framework' <<<"$generator_loads"; then
+              echo "SwiftTerm build tool unexpectedly links Sparkle: $generator" >&2
+              exit 1
+            fi
+            generator_count=$((generator_count + 1))
+          done < <(find desktop/.build/signed-updater -type f -name SwiftTermBuildInfoGenerator-tool -print0)
+          test "$generator_count" -gt 0
           otool -L "$fixture/Contents/MacOS/DockDesktop" | grep '@rpath/Sparkle.framework/Versions/B/Sparkle'
           otool -l "$fixture/Contents/MacOS/DockDesktop" | grep '@executable_path/../Frameworks'
           test -s "$fixture/Contents/Resources/Sparkle-LICENSE"

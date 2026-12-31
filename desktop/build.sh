@@ -64,7 +64,9 @@ plutil -insert DockBuiltAt -string "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$contents/I
 # Verify and unpack the archive ourselves: never link arbitrary extracted files.
 sparkle="${DOCK_SPARKLE_DISTRIBUTION:-}"
 updateKey="${DOCK_UPDATE_PUBLIC_KEY:-}"
-swiftArgs=()
+# Ignore any ambient input. Only the verified extraction below may supply
+# the framework directory to the root DockDesktop manifest target.
+unset DOCK_BUILD_VERIFIED_SPARKLE_DIR
 if [[ -n "$sparkle" || -n "$updateKey" ]]; then
   [[ -n "$sparkle" && -n "$updateKey" ]] || { echo "Both DOCK_SPARKLE_DISTRIBUTION and DOCK_UPDATE_PUBLIC_KEY are required" >&2; exit 1; }
   node -e 'const k=process.argv[1]; const b=Buffer.from(k,"base64"); if(b.length!==32||b.toString("base64")!==k){ console.error("Invalid Sparkle public EdDSA key");process.exit(1) }' "$updateKey"
@@ -79,8 +81,6 @@ if [[ -n "$sparkle" || -n "$updateKey" ]]; then
   mkdir "$contents/Frameworks"
   ditto "$pinned/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
   cp "$pinned/LICENSE" "$contents/Resources/Sparkle-LICENSE"
-  # Use an embedded dynamic framework with a bundle-relative runpath.
-  swiftArgs=(-Xswiftc "-F$pinned" -Xlinker "-F$pinned" -Xlinker -framework -Xlinker Sparkle -Xlinker -rpath -Xlinker "@executable_path/../Frameworks")
   plist="$contents/Info.plist"
   plutil -insert SUFeedURL -string 'https://dock-harness.vercel.app/updates/macos/appcast.xml' "$plist"
   plutil -insert SUPublicEDKey -string "$updateKey" "$plist"
@@ -96,13 +96,30 @@ plutil -lint "$contents/Info.plist"
 # Use a separate scratch directory for updater builds so an ordinary local
 # build cannot accidentally reuse an executable linked to Sparkle.
 if [[ -n "$sparkle" ]]; then
-  swift build --disable-automatic-resolution -c release -j 3 --scratch-path .build/signed-updater "${swiftArgs[@]}"
+  # Package.swift applies the framework search path and bundle-relative
+  # runpath only to DockDesktop, never the SwiftTerm code-generator tools.
+  DOCK_BUILD_VERIFIED_SPARKLE_DIR="$pinned" \
+    swift build --disable-automatic-resolution -c release -j 3 --scratch-path .build/signed-updater
   compiled=.build/signed-updater
 else
   swift build --disable-automatic-resolution -c release -j 3
   compiled=.build
 fi
 cp "$compiled/release/DockDesktop" "$contents/MacOS/"
+# Fail before signing/packaging if the actual binary does not match the
+# requested mode. This also protects against an incorrectly cached manifest.
+linked="$(otool -L "$contents/MacOS/DockDesktop")"
+if [[ -n "$sparkle" ]]; then
+  loadCommands="$(otool -l "$contents/MacOS/DockDesktop")"
+  grep -F '@rpath/Sparkle.framework/Versions/B/Sparkle' <<<"$linked" >/dev/null &&
+    grep -F '@executable_path/../Frameworks' <<<"$loadCommands" >/dev/null ||
+    { echo "Configured Dock binary lacks its embedded Sparkle linkage/runpath" >&2; exit 1; }
+else
+  if grep -F 'Sparkle.framework' <<<"$linked"; then
+    echo "Ordinary Dock binary unexpectedly links Sparkle" >&2
+    exit 1
+  fi
+fi
 cp "$compiled/checkouts/SwiftTerm/LICENSE" "$contents/Resources/SwiftTerm-LICENSE"
 cp -R "$compiled/release/SwiftTerm_SwiftTerm.bundle" "$contents/Resources/"
 chmod -R u+w "$contents/Resources"

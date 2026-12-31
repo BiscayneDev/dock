@@ -76,7 +76,7 @@ enum DockUpdatePolicy {
     }
 }
 
-#if canImport(Sparkle)
+#if DOCK_SIGNED_UPDATER_BUILD
 import Sparkle
 
 /// Use Sparkle's own standard update UI, verification, atomic installer and

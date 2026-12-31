@@ -36,6 +36,43 @@ or bypass Gatekeeper. Future builds use the same updater and signing identity.
    must return genuine 404 (not the old login redirect or a private preview
    access page). No placeholder feed or unsigned archive is published.
 
+## Independent release preflight (required before every preparation and publish)
+
+Maintain an owner-controlled, append-only release ledger **outside** the Vercel
+deployment snapshots. Retain the exact signed appcast and ZIP bytes in trusted
+release storage, independently backed up. For each newly published release,
+record the highest-ever CFBundleShortVersionString and CFBundleVersion, the
+canonical immutable ZIP URL and SHA256, the signed appcast SHA256, the full
+reviewed source commit/tree, Apple Team ID and public EdDSA key, and the
+production deployment ID/alias and publication time. Record all prior versioned
+archives, not only the current one.
+
+Before preparing a release, consult this independent ledger and fetch the
+actual production alias anonymously (not a preview). Verify that the current
+signed feed and referenced ZIP match the ledger's signed bytes and checksums,
+and that the alias resolves to the expected deployment. The proposed version
+**and** build must both exceed their highest-ever published values; check the
+new immutable ZIP path is unused. A rolled-back website can return an older,
+validly signed feed or a 404. Neither permits a version or build to be reused.
+A 404 **after any recorded publication** is a release incident, never a new
+bootstrap. Stop preparation/release and restore the exact latest signed feed
+and referenced ZIPs from trusted release storage. `--bootstrap` is allowed
+only after independently confirming there has never been a signed publication.
+
+The preparation script checks the current reachable feed and proposed ZIP but
+cannot establish historical high-water marks or production deployment state
+by itself. Signer and publisher must record a passing independent preflight
+before proceeding, repeat it immediately before publication, and refuse any
+unexpected alias/feed/archive state.
+
+Web rollbacks must not roll back the Mac update channel. Before/after a Vercel
+rollback, verify the real production alias and all signed release bytes. If
+the rollback would replace or omit any published asset, restore the exact
+ledger-backed current appcast and immutable ZIPs with the desired web version
+in one atomic deployment (no re-signing, rebuilding, or mutable version
+reuse). Verify anonymous HTTPS bytes, checksums, signatures and the alias
+again. Do not resume releases until the ledger and production match.
+
 ## Prepare, don't publish
 
 Use an isolated, clean checkout of the reviewed source commit on Apple silicon
@@ -53,7 +90,9 @@ bash desktop/release-macos.sh --prepare /absolute/unused/output-directory --boot
 ```
 
 The `--bootstrap` switch is **only** for the first official signed release
-when the fixed public appcast returns 404. For every later release omit it.
+when the independent ledger confirms no prior publication and the canonical
+fixed public appcast returns 404. For every later release omit it. A missing
+or stale feed after publication is an incident, not evidence of a fresh channel.
 The script validates the prior feed signature with the same dedicated key and
 requires both versions to increase and the new versioned ZIP URL to return
 404. It checks that the actual TeamIdentifier of the original and re-extracted
@@ -65,6 +104,38 @@ re-verifies the actual distributed app. Finally it signs both archive and feed
 using Sparkle, verifies them, and writes hashes/provenance including the nonsecret Apple Team ID
 and public Sparkle key. Only the local final
 publish directory survives success. It neither installs nor publishes anything.
+
+## One-time signed bootstrap acceptance (distinct from Sparkle A→B)
+
+Before the separate two-build signed-updater canary, test the actual one-time
+migration from the existing 1.2.2 (6) local build. On an isolated clean Apple
+silicon test Mac/VM, install the verified prior 1.2.2 app, create a synthetic
+workspace, disposable drafts and optionally a disposable signed-in test
+session. Record its bundle ID, installed path, About version/source and a
+private backup/hash of the synthetic workspace. Never use a founder's live
+data or app for this test.
+
+Serve the exact prepared Developer ID signed, notarized and stapled bootstrap
+ZIP at a controlled authorized HTTPS download origin, separate from publication.
+Download it using a normal browser (not curl, an unquarantined local copy, or
+an instrumented installer); confirm the OS's quarantine attribute is present,
+verify the exact ZIP SHA256, extract with Finder, quit the old app normally,
+replace it at the existing Applications path using Finder and launch the
+signed app normally. Never remove quarantine, use `xattr -d`, override
+Gatekeeper, use sudo, or otherwise bypass macOS security. A standard macOS
+signature/notarization rejection is a failure to fix, not an instruction to
+bypass it.
+
+Confirm the new app opens without a security override, still uses the same
+bundle identifier and storage location, shows the expected version/build and
+source, and preserves the synthetic workspace/draft/session state to the
+extent supported by the previous app. Save unsent text and finish terminal
+sessions before quit; record any loss or state/authentication change rather
+than claiming continuity. Verify the installed app's signature and stapled
+ticket. Record the prior and final artifacts/hashes, quarantine presence,
+observed Finder installation/launch and state outcome. A preflight-only
+package check or ad-hoc fixture is not proof of this migration. Then conduct
+the separate signed A→B installation test below.
 
 ## Two-build signed installation acceptance (isolated, not production)
 
@@ -129,12 +200,10 @@ intentionally fixed in the signed production executable.
 
 ## Release gate / publish
 
-- First, use the prepared bootstrap archive on a clean Mac with a synthetic
-  workspace and signed-in fixture, preserving original workspace/draft data.
-  Validate launch via standard macOS security, the Check for Updates… menu,
-  no unsolicited auto-update or background consent prompts, installed app replacement and
-  relaunch. Save and close run/terminal/unsent drafts before an approved restart.
-  The current 1.2.2 ad-hoc copy still needs this one-time bootstrap.
+- First, pass the quarantined browser ZIP/Finder bootstrap acceptance above
+  on a synthetic prior 1.2.2 installation and retain the evidence. Confirm the
+  updater does not initiate unsolicited automatic updates/background consent
+  prompts; the current 1.2.2 ad-hoc copy still needs this one-time bootstrap.
 - Complete the two-build signed installation acceptance above before public
   distribution. This is separate from the ordinary ad-hoc/native fixture tests;
   do not report the installer as verified until those steps actually pass.
@@ -143,7 +212,9 @@ intentionally fixed in the signed production executable.
   host at those exact paths). Existing versioned archives must be immutable:
   never replace an already published version or delete an archive referenced by
   the current feed. Recheck that the exact versioned ZIP is still absent immediately
-  before publication and that the reviewed previous feed has not changed. Do not edit signed feed bytes after signing. Publish both
+  before publication and that the previous feed and real production alias
+  still match the independent release ledger. Do not edit signed feed bytes
+  after signing. Publish both
   together in one atomic deployment; a partial publication must not expose a
   feed whose archive is absent.
 - Verify anonymous HTTPS fetches return the exact signed bytes, full expected

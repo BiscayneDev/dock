@@ -104,7 +104,7 @@ def instrument(source, sparkle_fixture=False):
 """)
     if sparkle_fixture:
         change("        configureSignedUpdater()\n", """        configureSignedUpdater()
-        #if canImport(Sparkle)
+        #if DOCK_SIGNED_UPDATER_BUILD
         guard DockUpdatePolicy.hasValidConfiguration(Bundle.main.infoDictionary ?? [:]),
               !DockUpdatePolicy.canInstallUpdates, updaterController == nil else { exit(24) }
         #else
@@ -157,7 +157,8 @@ def main():
             frameworks = signed_fixture / "Contents/Frameworks"
             resources = signed_fixture / "Contents/Resources"
             exe = signed_fixture / "Contents/MacOS/DockDesktop"
-            framework_args = ["-F", str(frameworks), "-framework", "Sparkle",
+            framework_args = ["-D", "DOCK_SIGNED_UPDATER_BUILD",
+                              "-F", str(frameworks), "-framework", "Sparkle",
                               "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]
         subprocess.run(["xcrun", "swiftc", "-target", "arm64-apple-macosx14.0",
                         host, HERE.parent / "OllamaBridge.swift", HERE.parent / "Power.swift", HERE.parent / "Updates.swift",

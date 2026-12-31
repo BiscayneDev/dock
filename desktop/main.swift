@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 import Darwin
-#if canImport(Sparkle)
+#if DOCK_SIGNED_UPDATER_BUILD
 import Sparkle
 #endif
 
@@ -72,7 +72,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     private var mouseMonitor: Any?
     private var mouseDown: NSEvent?
     private var updateMenuItem: NSMenuItem?
-    #if canImport(Sparkle)
+    #if DOCK_SIGNED_UPDATER_BUILD
     private let updaterDelegate = DockUpdaterDelegate()
     private var updaterController: SPUStandardUpdaterController?
     #endif
@@ -602,7 +602,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     }
 
     private func configureSignedUpdater() {
-        #if canImport(Sparkle)
+        #if DOCK_SIGNED_UPDATER_BUILD
         guard DockUpdatePolicy.canInstallUpdates, let item = updateMenuItem else { return }
         let controller = SPUStandardUpdaterController(startingUpdater: false,
             updaterDelegate: updaterDelegate, userDriverDelegate: nil)
@@ -616,7 +616,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     }
 
     @objc private func checkForUpdates() {
-        #if canImport(Sparkle)
+        #if DOCK_SIGNED_UPDATER_BUILD
         if let updaterController {
             guard updaterController.updater.canCheckForUpdates else { return }
             // Host drafts and native CLI sessions are not generally recoverable
@@ -640,7 +640,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        #if canImport(Sparkle)
+        #if DOCK_SIGNED_UPDATER_BUILD
         if menuItem === updateMenuItem, let updaterController {
             return updaterController.updater.canCheckForUpdates
         }
