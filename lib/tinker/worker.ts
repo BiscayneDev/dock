@@ -60,14 +60,14 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
     if(reported===null)await addEvent(db,run.id,EVENT.costUnknown,{chargedCents:cost})
     return result.text
   }
-  const draft=await orchestrateExperiment(request,previous?.html,generate)
-  let output=draft && checkedDocument(draft)
+  const {draft,input,durable}=await orchestrateExperiment(request,previous?.html,generate)
+  let output=draft && checkedDocument(draft,previous?.html,durable)
   if(!output && canSpend(spentCents,estimate,run.budgetCents) && deadline-Date.now()>20000){
     output=checkedDocument(await generate({
       role:'builder',maxOutputTokens:6500,
-      system:builderInstruction+' Your first draft was incomplete or invalid. Rebuild a smaller complete document. Use plain classic scripts and check string quoting.',
-      prompt:JSON.stringify({request,source:previous?.html,invalidDraft:draft?.slice(0,12000)}),
-    }))
+      system:builderInstruction+' Rebuild a smaller complete document. Check script syntax and the required persistence marker, load and save calls. Preserve the previous schema.',
+      prompt:JSON.stringify({...input,invalidDraft:draft?.slice(0,12000)}),
+    }),previous?.html,durable)
   }
   return {output,spentCents}
 }

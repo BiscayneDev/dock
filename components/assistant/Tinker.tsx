@@ -9,7 +9,7 @@ import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
 import { getText, type AgentDef } from "./shared"
-import { isNewArtifact } from "./tinker-intent"
+import { isNewArtifact, revisionCards } from "./tinker-intent"
 import s from "./Tinker.module.css"
 
 export {useTinkerEnabled} from "./useTinkerEnabled"
@@ -26,10 +26,14 @@ type Props = {
   composer:(canvas?:CanvasControls)=>ReactNode; input:string; setInput:(value:string)=>void
   busy:boolean; messages:UIMessage[]; refresh:()=>Promise<void>; scroll:()=>void
   children:ReactNode; jump?:{id:string}
+  canvasTarget?:"new"|string[]; setCanvasTarget:(target:"new"|undefined)=>void
   requested?:string; catalogReady:boolean; onConsume:()=>void
 }
+function ComposerSlot({render,controls}:{render:Props["composer"];controls?:CanvasControls}) {
+  return render(controls)
+}
 type Turn = {id:string; prompt:string; agent:string; name:string}
-export function Tinker({identity,model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,requested,catalogReady,onConsume}:Props) {
+export function Tinker({identity,model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,canvasTarget,setCanvasTarget,requested,catalogReady,onConsume}:Props) {
   const binding=identity && JSON.stringify(["tinker:v1",identity.workspaceId,identity.userId,conversationId,identity.projectId])
   const [verified,setVerified]=useState<{binding:string;scope:string}>()
   const scope=binding && binding===verified?.binding ? verified.scope : undefined
@@ -44,13 +48,19 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   const router = useRouter()
   const build = useSearchParams().get("build")
   const [expanded,setExpanded]=useState(!!build)
-  const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;items:{id:string;name:string;version:number;compare:boolean}[]}>({current:"",tracker:false,reader:true,items:[]})
+  const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;selectedRunId?:string;items:{id:string;name:string;version:number;compare:boolean;runId?:string}[]}>({current:"",tracker:false,reader:true,items:[]})
   const [revision,setRevision]=useState(0)
   const current=artifact.items.find(a=>a.id===artifact.current)
+  const [choice,setChoice]=useState<{targets:string[];id:string}>()
+  const revising=Array.isArray(canvasTarget)?canvasTarget:undefined
+  const targets=revising ? revisionCards(revising,artifact.items) : []
+  const targetId=revising?.length===1 ? revising[0] : choice && choice.targets===revising ? choice.id : undefined
+  const target=targets.find(a=>a.runId===targetId)
+  const matched=target && current?.id===target.id && target.runId===artifact.selectedRunId
   const focused = useRef<string | null>(null)
   const base=useRef<HTMLDivElement>(null)
   const [sync,setSync]=useState({text:"Syncing…",warning:false})
-  const full=open && expanded && (!!current || !ready || sync.text==="Syncing…") && !error && !turn && !sync.warning
+  const full=open && expanded && !canvasTarget && (!!current || !ready || sync.text==="Syncing…") && !error && !turn && !sync.warning
   const focus=()=>base.current?.querySelector("textarea")?.focus({preventScroll:true})
   const mounted = open || !!turn
   const synced=!!scope && ready && sync.text==="Synced" && !sync.warning
@@ -103,6 +113,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
       }
       if(data.event!=="done")return
       completed.current=turn.id
+      setCanvasTarget(undefined)
       setProgress("Saving conversation…")
       fetch("/tinker/turn",{method:"POST",headers:{"Content-Type":"application/json","x-tinker":"1"},
         body:JSON.stringify({scope,conversationId,agent:turn.agent,prompt:turn.prompt,reply:data.text,experiment:data.experiment})})
@@ -113,7 +124,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     window.addEventListener("message",receive)
     if(!ready)post("hello")
     return ()=>{window.clearTimeout(timer);window.removeEventListener("message",receive)}
-  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router])
+  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router,setCanvasTarget])
   useEffect(()=>{
     if(open&&!full){requestAnimationFrame(scroll);focus()}
   },[open,messages,scroll,full])
@@ -124,18 +135,43 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   },[jump,open,ready,sync.text,post])
   // Let the remote layout arrive before opening a revision on a new device.
   useEffect(()=>{
+    if (canvasTarget) { focused.current=build; return }
     if (ready && open && sync.text === "Synced" && build && /^[a-f0-9-]{36}$/.test(build) && focused.current !== build) {
       focused.current = build
       post("focus", {experiment: build})
     }
-  }, [ready, open, sync.text, build, post])
+  }, [ready, open, sync.text, build, post, canvasTarget])
+  // Select by board card ID, not title or list position. Once the founder
+  // changes selection, never silently steer them back to a different version.
+  const selectedOnce=useRef<string[]|undefined>(undefined)
+  useEffect(()=>{
+    if (!open) { selectedOnce.current=undefined; return }
+    if (revising && synced && target && selectedOnce.current!==revising) {
+      selectedOnce.current=revising
+      post("focus",{experiment:target.id})
+    }
+  },[open,revising,synced,target,post])
+  function send(){
+    if(turn){post("stop");return}
+    const prompt=input.trim()
+    if(prompt.length<5 || prompt.length>1400){setError("Use 5 to 1,400 characters for a build.");return}
+    if(!synced || busy || submitted.current || (revising && !matched))return
+    submitted.current=true
+    const next={prompt,id:crypto.randomUUID(),agent:agent.id,name:agent.name}
+    setTurn(next);setProgress("Reading your idea…");setError("");setInput("")
+    const context=messages.slice(-6).map(m=>m.role+" · "+getText(m).split("--- Attached:")[0].slice(-650)).join("\n").slice(-1350)
+    post("create",{...next,context,conversationId,model,fresh:canvasTarget==="new" || (!revising && isNewArtifact(prompt)),expectedRunId:target?.runId})
+  }
   // Claim each handoff before posting. Repeated iframe ready messages and
   // Strict Mode effects must never enqueue a second build.
   const claimed = useRef(false)
-  const consume = useEffectEvent((submit: boolean) => {
+  const consume = useEffectEvent((prompt:string) => {
+    if (claimed.current || !open || input !== prompt || requested !== prompt || !synced || !catalogReady || busy || turn || error) return
+    claimed.current=true
     onConsume()
-    if (submit) send()
+    send()
   })
+  const cancel = useEffectEvent(onConsume)
   useEffect(() => {
     if (!requested) {
       claimed.current = false
@@ -145,20 +181,14 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     // Changing the prompt or switching back to Chat cancels a pending handoff.
     const cancelled = !open || input !== requested || sync.warning || !!error || !binding
     if (!cancelled && (!synced || !catalogReady || busy || turn)) return
-    claimed.current = true
-    consume(!cancelled)
+    if (cancelled) {
+      claimed.current = true
+      cancel()
+      return
+    }
+    const timer = window.setTimeout(() => consume(requested), 0)
+    return () => window.clearTimeout(timer)
   }, [requested, open, input, synced, sync.warning, error, binding, catalogReady, busy, turn])
-  function send(){
-    if(turn){post("stop");return}
-    const prompt=input.trim()
-    if(prompt.length<5 || prompt.length>1400){setError("Use 5 to 1,400 characters for a build.");return}
-    if(!synced || busy || submitted.current)return
-    submitted.current=true
-    const next={prompt,id:crypto.randomUUID(),agent:agent.id,name:agent.name}
-    setTurn(next);setProgress("Reading your idea…");setError("");setInput("")
-    const context=messages.slice(-6).map(m=>m.role+" · "+getText(m).split("--- Attached:")[0].slice(-650)).join("\n").slice(-1350)
-    post("create",{...next,context,conversationId,model,fresh:isNewArtifact(prompt)})
-  }
   return <div className={open?s.split:s.closed} data-artifact-full={full||undefined}>
     <div className={s.thread}>
       {children}
@@ -172,11 +202,39 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         {open && turn && <div className={s.status} role="status">
           <span>{turn.prompt}</span><b>{progress}</b>
         </div>}
-        {open && synced && scope && artifact.tracker && current && <TrackerCheck
+        {open && synced && scope && artifact.tracker && current && (!revising || matched) && <TrackerCheck
           key={scope+":"+current.id+":"+revision} scope={scope} canvasId={conversationId}
           toolId={current.id} synced={synced} resync={()=>post("sync")}/>}
-        {composer(open ? {send,selection,clear:()=>post("clear"),tools:()=>post("tools"),fit:artifact.reader?undefined:()=>post("fit"),recent:()=>post("recent"),
-          busy:!synced||!!turn||!!requested,stop:turn?()=>post("stop"):undefined} : undefined)}
+        {open && canvasTarget==="new" && !turn && !requested && <div className="flex items-center gap-2 px-3 py-1 text-sm text-[var(--ink-2)]">
+          <span>New artifact</span>
+          <button type="button" className="ml-auto underline" onClick={()=>{setCanvasTarget(undefined);setInput("")}}>Discard draft</button>
+        </div>}
+        {open && revising && !turn && <div className="flex flex-wrap items-center gap-2 px-3 py-1 text-sm text-[var(--ink-2)]">
+          {!synced ? <span role="status">Checking saved versions…</span>
+            : !targets.length ? <span role="alert">This version isn’t on this canvas. Check Recent builds or the original chat.</span>
+            : revising.length>1 ? <label>Revise{" "}
+              <select aria-label="Version to revise" className="max-w-48" value={matched?target.id:""}
+                onChange={e=>{
+                  const card=targets.find(item=>item.id===e.target.value)
+                  if(!card?.runId)return
+                  selectedOnce.current=revising
+                  setChoice({targets:revising,id:card.runId})
+                  post("focus",{experiment:card.id})
+                }}>
+                <option value="" disabled>Choose a version</option>
+                {targets.map(a=><option key={a.id} value={a.id}>{a.name} · v{a.version}</option>)}
+              </select>
+            </label>
+            : matched ? <span role="status">Send to create a new version of {target.name} · v{target.version}.</span>
+            : <button type="button" className="underline" onClick={()=>post("focus",{experiment:targets[0].id})}>Return to {targets[0].name} · v{targets[0].version}</button>}
+          <button type="button" className="ml-auto underline" onClick={()=>{setCanvasTarget(undefined);setInput("")}}>Discard draft</button>
+        </div>}
+        <ComposerSlot render={composer} controls={open ? {
+          send,selection:canvasTarget==="new" || (revising&&!matched)?"":selection,
+          clear:()=>{if(revising)setCanvasTarget("new");post("clear")},
+          tools:()=>post("tools"),fit:artifact.reader?undefined:()=>post("fit"),recent:()=>post("recent"),
+          busy:!synced||!!turn||!!requested||!!(revising&&!matched),stop:turn?()=>post("stop"):undefined
+        } : undefined}/>
         {open && <div className={s.sync}>
           <button type="button" onClick={()=>post("sync")} data-warning={sync.warning} aria-live="polite">
             {sync.warning?<CloudOff size={14}/>:sync.text==="Synced"?<CloudCheck size={14}/>:<LoaderCircle size={14}/>}
@@ -188,7 +246,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     </div>
     {mounted && <section hidden={!open} className={s.preview}>
       <div className={s.bar}>
-        {current && <button disabled={!!turn} aria-label={full?(artifact.tracker?"Show chat and crew":"Show conversation"):"Expand artifact"} title={full?"Show conversation":"Expand artifact"} onClick={()=>setExpanded(!full)}>
+        {current && !canvasTarget && <button disabled={!!turn} aria-label={full?(artifact.tracker?"Show chat and crew":"Show conversation"):"Expand artifact"} title={full?"Show conversation":"Expand artifact"} onClick={()=>setExpanded(!full)}>
           <PanelLeft size={16}/>{full && <span>{artifact.tracker?"Chat & crew":"Chat"}</span>}
         </button>}
         <Link href="/artifacts" title="All saved artifacts">Tinker</Link>

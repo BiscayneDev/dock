@@ -85,16 +85,107 @@ test('rotated credentials are durable before identity verification and revoked g
 
 test('the artifact reader shows one version without reloading or rewriting saved content',()=>{
   const code=readFileSync('app/tinker/canvas.html','utf8')
-  const items=[1,2].map(version=>({...note,kind:'html',version,id:'version'+version,html:'private'}))
+  const items=[1,2].map(version=>({...note,kind:'html',version,id:'version'+version,runId:'run'+version,html:'private',appState:'private score'}))
   const before=structuredClone(items),visible=new Set()
   const nodes=items.map(({id})=>({id,classList:{toggle:(_,on)=>on?visible.add(id):visible.delete(id)}}))
-  const ctx={board:{items},world:{querySelectorAll:()=>nodes},reading:()=>true,isTracker:()=>false,notifyDock:(_,data)=>{ctx.state=data}}
+  const ctx={board:{items},parts:()=>[items[0]],world:{querySelectorAll:()=>nodes},reading:()=>true,isTracker:()=>false,notifyDock:(_,data)=>{ctx.state=data}}
   runInNewContext(code.slice(code.indexOf('function displayArtifact('),code.indexOf('function initDock(')),ctx)
   for(const item of items){
     ctx.displayArtifact(item)
     assert.deepEqual([...visible],[item.id])
     assert.equal(ctx.state.current,item.id)
+    assert.equal(ctx.state.selectedRunId,items[0].runId)
+    assert.deepEqual(Array.from(ctx.state.items,c=>c.runId),items.map(c=>c.runId))
     assert.ok(!JSON.stringify(ctx.state).includes('private'))
   }
   assert.deepEqual(items,before)
+})
+
+const canvas=readFileSync('app/tinker/canvas.html','utf8')
+const section=(start,end)=>canvas.slice(canvas.indexOf(start),canvas.indexOf(end,canvas.indexOf(start)))
+const game={...note,kind:'html',runId:'dddddddd-1111-4222-8333-bbbbbbbbbbbb',
+  html:'<meta name="dock-state" content="1"><title>Game</title>',appState:JSON.stringify({score:17})}
+const runtime=section('function isTracker(','async function frame(')
+
+test('progress belongs only to opted-in builds and is a bounded JSON object',()=>{
+  const valid=patch=>validBoard({items:[{...game,...patch}],lines:[]})
+  assert.ok(valid({}))
+  for(const appState of [null,{},'null','[1]','true','1','bad',JSON.stringify({a:'🛶'.repeat(8192)})]){
+    assert.equal(valid({appState}),false)
+  }
+  assert.equal(valid({runId:undefined}),false)
+  assert.equal(valid({html:'<div>Import</div>'}),false)
+  assert.equal(valid({html:game.html+'<meta name="dock-tracker" content="1">'}),false)
+})
+
+test('private progress stays inside the current live sandbox and out of forks and exports',()=>{
+  const raw=JSON.stringify({score:42,name:'</script><script>throw Error(1)</script>'})
+  const a={...game,appState:raw}
+  const f={contentWindow:{},isConnected:true}
+  const ctx={TextEncoder,board:{items:[a]},focused:null,card:()=>({querySelector:()=>f}),
+    embedded:true,revoked:false,uid:()=>crypto.randomUUID(),structuredClone,add:copy=>ctx.copy=copy,
+    save:()=>ctx.saved=true,notifyDock:(_,data)=>ctx.notice=data.text}
+  runInNewContext([runtime,section('function scene(', 'function table('),section('function fork(', 'function remove(')].join('\n'),ctx)
+  const bridge=ctx.stateBridge(f,a)
+  assert.equal(bridge.match(/<\/script>/g).length,1)
+  const sandbox={TextEncoder,window:{},document:{currentScript:{remove(){}}},
+    addEventListener:(type,fn)=>{if(type==='click')sandbox.click=fn},
+    parent:{postMessage:data=>{sandbox.message=data}}}
+  runInNewContext(bridge.slice(8,-9),sandbox)
+  const api=sandbox.window.dockState
+  assert.equal(JSON.stringify(api.load()),raw)
+  assert.equal(api.save({score:0}),false)
+  sandbox.click({isTrusted:false})
+  assert.equal(api.save({score:0}),false)
+  sandbox.click({isTrusted:true})
+  assert.equal(api.save({tooBig:'x'.repeat(32768)}),false)
+  ctx.saveAppState({data:sandbox.message,source:{},origin:'null'})
+  assert.equal(ctx.notice,undefined)
+  ctx.saveAppState({data:sandbox.message,source:f.contentWindow,origin:'null'})
+  assert.match(ctx.notice,/32 KiB/)
+  assert.equal(a.appState,raw)
+  assert.equal(api.save({score:43}),true)
+  const event={data:sandbox.message,source:f.contentWindow,origin:'null'}
+  for(const patch of [{origin:'https://dock.invalid'},{source:{}},{data:{...event.data,token:'wrong'}},{data:{...event.data,state:'[]'}}]){
+    ctx.saveAppState({...event,...patch})
+    assert.equal(a.appState,raw)
+  }
+  ctx.revoked=true
+  ctx.saveAppState(event)
+  assert.equal(a.appState,raw)
+  ctx.revoked=false
+  ctx.saveAppState(event)
+  assert.equal(a.appState,'{"score":43}')
+  assert.ok(ctx.saved)
+  ctx.stateBridge(f,a)
+  ctx.saved=false
+  ctx.saveAppState({...event,data:{...event.data,state:'{}'}})
+  assert.equal(ctx.saved,false)
+  assert.equal(ctx.scene(a),game.html)
+  ctx.fork(a)
+  assert.equal(ctx.copy.appState,undefined)
+  assert.equal(ctx.copy.runId,undefined)
+  assert.equal(ctx.stateBridge({},ctx.copy),'')
+})
+
+test('only an exact parent revision carries the latest progress into a new version',async()=>{
+  const a={...game},child='11111111-2222-4333-8444-555555555555'
+  const ctx={TextEncoder,AbortController,revoked:false,board:{items:[a]},versioned:(_,d)=>({kind:'html',...d}),
+    checkHTML:async()=>{a.appState='{"score":99}'},async reportPreview(){},
+    showResult:card=>ctx.result=card,runRequest:async(_,req)=>req.runId===child
+      ?{runId:child,parentRunId:a.runId,html:game.html+'<div>Leaderboard</div>'}
+      :{runId:a.runId,html:ctx.parentHtml}}
+  runInNewContext(runtime+'\n'+section('async function openRun(','async function recentRuns('),ctx)
+  ctx.parentHtml='changed'
+  await assert.rejects(ctx.openRun(child),/verify the saved progress/)
+  assert.equal(ctx.result,undefined)
+  ctx.parentHtml=a.html
+  ctx.board.items.push({...a})
+  await assert.rejects(ctx.openRun(child),/verify the saved progress/)
+  ctx.board.items.pop()
+  a.appState=game.appState
+  await ctx.openRun(child)
+  assert.equal(ctx.result.appState,'{"score":99}')
+  ctx.result.appState='{}'
+  assert.equal(a.appState,'{"score":99}')
 })

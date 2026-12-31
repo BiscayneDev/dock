@@ -460,8 +460,10 @@ function reading(){return document.body.classList.contains('reader')}
 function displayArtifact(a){
  readingId=a?.id||''
  for(const node of world.querySelectorAll('article'))node.classList.toggle('current',node.id===readingId)
+ const chosen=parts()
  notifyDock('artifacts',{current:readingId,tracker:isTracker(a),reader:reading(),
-   items:board.items.map(c=>({id:c.id,name:c.name||'Note',version:c.version,compare:c.inputs?.length===1&&board.items.some(v=>v.id===c.inputs[0])}))})
+   selectedRunId:chosen.length===1?chosen[0].runId:undefined,
+   items:board.items.map(c=>({id:c.id,runId:c.runId,name:c.name||'Note',version:c.version,compare:c.inputs?.length===1&&board.items.some(v=>v.id===c.inputs[0])}))})
 }
 function initDock(){
  if(!embedded)return
@@ -544,6 +546,11 @@ function initDock(){
    selected.clear();if(pickable(a))selected.add(a.id);refreshPick();center(a);return
   }
   if(d.action!=='create')return
+  if(d.expectedRunId!==undefined){
+    const chosen=parts()
+    if(d.fresh||!d.expectedRunId||chosen.length!==1||chosen[0].runId!==d.expectedRunId)
+      return notifyDock('failed',{id:d.id,text:'Select the requested version before revising.'})
+  }
   dockTurn=d;$('#ask').value=d.prompt
   const ask=/^(?:what|why|how|which|who|where|tell me|explain|suggest|brainstorm|do you|could we|can we|is there|give me (?:ideas|suggestions))/i.test(d.prompt)
   const edit=/^(?:can|could) we (?:add|remove|update|change|make|build|try|give|replace|turn|move|switch|create|redesign|use)\b/i.test(d.prompt)
@@ -925,7 +932,10 @@ async function submitChief(e){
      if(run.status==='succeeded'){
        try{
          const draft=await openRun(experiment)
-         return finish(draft.name+' is ready. Try it on the canvas or select it to make another revision.')
+         const parents=board.items.filter(a=>a.runId===draft.parentRunId&&draft.inputs?.includes(a.id))
+         const parent=parents.length===1?parents[0]:null
+         if(parent)return finish(draft.name+' v'+draft.version+' is ready. You can still open '+(parent.name===draft.name?'':parent.name+' ')+'v'+parent.version+'.')
+         return finish(draft.name+' is ready. Try it here and tell me what to change.')
        }catch{return notifyDock('failed',{text:'The build finished but the preview didn’t open. Check Recent builds before submitting again.'})}
      }
      if(['failed','cancelled','canceled','blocked'].includes(run.status))
@@ -983,7 +993,16 @@ function save(){
  $('#undo').disabled=!undo.length;refreshPick()
 }
 function keep(){undo.push(JSON.stringify(board));if(undo.length>25)undo.shift()}
-function revert(){if(!undo.length)return;board=JSON.parse(undo.pop());active=null;render();fit()}
+function revert(){
+ if(!undo.length)return
+ // Undoing a layout edit must not roll back subsequent in-app progress.
+ const prior=JSON.parse(undo.pop())
+ for(const card of prior.items){
+   const live=board.items.find(v=>v.id===card.id&&v.runId===card.runId&&v.html===card.html)
+   if(live?.appState)card.appState=live.appState
+ }
+ board=prior;active=null;render();fit()
+}
 function isTracker(a){return a?.kind==='html' && a.html.includes('<meta name="dock-tracker" content="1">')}
 const weeklyTemplate=/*WEEKLY*/null
 const weeklyFrames=new Map()
@@ -1046,7 +1065,74 @@ function watchWeekly(f,a){
  weeklyFrames.set(f,watch)
  watch.access(canvasSynced)
 }
-async function frame(f,a){
+// Keep app data out of source HTML, prompts and downloads. Only an opted-in
+// saved build in the live board (or its focus view) gets a private bridge.
+// Previews, imports, trackers and copies have no access to this channel.
+const appFrames=new WeakMap()
+function stateful(a){
+ return a?.kind==='html' && !!a.runId && !isTracker(a) && a.html.includes('<meta name="dock-state" content="1">')
+}
+function validAppState(raw){
+ if(typeof raw!=='string'||raw.length>32768||new TextEncoder().encode(raw).length>32768)return false
+ try{
+   const value=JSON.parse(raw)
+   return !!value && typeof value==='object' && !Array.isArray(value)
+ }catch{return false}
+}
+// Runs in the opaque-origin iframe. Restore synchronously, before app code
+// starts, so initial rendering can't race an asynchronous load message.
+function mountState(token,raw,valid){
+ document.currentScript.remove()
+ let interacted=false
+ const activate=e=>{if(e.isTrusted)interacted=true}
+ for(const name of ['pointerdown','keydown','input','click'])addEventListener(name,activate,true)
+ window.dockState=Object.freeze({
+   load:()=>raw===null?null:JSON.parse(raw),
+   save(value){
+     if(!interacted)return false
+     let next
+     try{next=JSON.stringify(value)}catch{next=null}
+     if(!valid(next)){
+       parent.postMessage({action:'app-save',token,rejected:true},'*')
+       return false
+     }
+     if(raw!==next){
+       raw=next
+       parent.postMessage({action:'app-save',token,state:next},'*')
+     }
+     return true
+   }
+ })
+}
+function stateBridge(f,a){
+ if(!stateful(a)||!embedded||revoked||!board.items.includes(a))return ''
+ const token=uid()
+ appFrames.set(f,{card:a,token})
+ const initial=validAppState(a.appState)?a.appState:null
+ const args=JSON.stringify([token,initial]).replaceAll('<','\\u003c')
+ return '<script>('+mountState.toString()+')(...'+args+','+validAppState.toString()+')<\/script>'
+}
+function saveAppState(e){
+ if(revoked||!embedded||e.origin!=='null'||!e.source)return
+ for(const a of board.items){
+   if(!stateful(a))continue
+   const f=a===focused?D.querySelector('iframe'):card(a)?.querySelector('iframe')
+   if(!f?.isConnected||f.contentWindow!==e.source)continue
+   const binding=appFrames.get(f)
+   if(binding?.card!==a||binding.token!==e.data.token)return
+   if(e.data.rejected===true){
+     if(!binding.warned)notifyDock('notice',{text:'This app couldn’t save a change. Progress must fit in a 32 KiB JSON object.'})
+     binding.warned=true
+     return
+   }
+   if(!validAppState(e.data.state))return
+   binding.warned=false
+   if(a.appState!==e.data.state){a.appState=e.data.state;save()}
+   return
+ }
+}
+async function frame(f,a,live=false){
+ appFrames.delete(f)
  weeklyFrames.get(f)?.stop()
  f.style.visibility=''
  f.onload=null
@@ -1060,7 +1146,7 @@ async function frame(f,a){
    f.contentWindow?.postMessage({action:'tracker-connected'},'*')
    if(a.trackerState)f.contentWindow?.postMessage({action:'tracker-load',state:a.trackerState},'*')
  }
- f.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src blob: data:; font-src data:; base-uri \'none\'; form-action \'none\'">'+(weekly?weeklyTemplate:scene(a))}
+ f.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src blob: data:; font-src data:; base-uri \'none\'; form-action \'none\'">'+(live?stateBridge(f,a):'')+(weekly?weeklyTemplate:scene(a))}
 function card(a){return document.getElementById(a.id)}
 function position(a){
  let node=card(a)
@@ -1086,7 +1172,7 @@ function paint(a){
  let btn=document.createElement('button');btn.className='pick';btn.ariaLabel='Select '+a.name;btn.title='Include in next experiment';btn.onclick=()=>togglePick(a);n.querySelector('.cap .group').prepend(btn)
  }
  if(note){let t=n.querySelector('textarea');t.value=a.text;const grow=()=>{t.style.height='auto';t.style.height=t.scrollHeight+'px'};grow();t.onfocus=()=>{keep();select(a)};t.oninput=()=>{grow();a.text=t.value;save()}}
- else{frame(n.querySelector('iframe'),a);n.querySelector('[title=Focus]').onclick=()=>focusCard(a)}
+ else{frame(n.querySelector('iframe'),a,true);n.querySelector('[title=Focus]').onclick=()=>focusCard(a)}
  n.querySelector('.cap button:last-child').onclick=e=>options(a,e)
  n.oncontextmenu=e=>{if(!e.target.closest('textarea')){e.preventDefault();options(a,e)}}
  n.ondblclick=e=>{if(!note&&!e.target.closest('button'))focusCard(a)}
@@ -1122,6 +1208,10 @@ function create(kind,data={}){
  add({...p,...data},false);if(!reading()&&kind!=='note')toast('Drag the title to move · F fits everything')
 }
 function fork(a,vary=false){let copy={...structuredClone(a),id:uid(),left:a.left+a.w+38,top:a.top+10,angle:0,version:a.version+1}
+ // A copy is not the original run: resolving a later revision by run ID
+ // must never select the duplicate's progress or pass it the original's.
+ if(stateful(a)){delete copy.runId;delete copy.parentRunId}
+ delete copy.appState
  delete copy.crewRead;delete copy.release;delete copy.brief;delete copy.slug;delete copy.family;if(vary){copy.theme=(copy.theme+1)%4;copy.seed++;if(a.kind==='beat'){copy.bpm=Math.min(170,a.bpm+8);copy.pattern=a.pattern.slice(1)+a.pattern[0]}}
  add(copy,true)}
 function remove(a){keep();board.items.splice(board.items.indexOf(a),1);card(a).remove();select(null);save()}
@@ -1155,11 +1245,11 @@ function panel(title,content,large=false){
  D.querySelector('button').onclick=()=>D.close();D.showModal()
 }
 let focused=null
-function restore(){if(focused){let a=focused;focused=null;let f=card(a)?.querySelector('iframe');if(f)frame(f,a)}}
+function restore(){if(focused){let a=focused;focused=null;let f=card(a)?.querySelector('iframe');if(f)frame(f,a,true)}}
 D.onclose=()=>{if(!D.open){restore();D.replaceChildren()}}
 function focusCard(a){select(a);focused=a;card(a).querySelector('iframe').srcdoc=''
  panel(a.name+'  /  v'+a.version,'<iframe></iframe><div class=group style="margin-top:14px"><button id=duplicate>Fork</button><button id=down>Save HTML</button><button class=blue id=try style="margin-left:auto">Try in Agency ↗</button></div>',true)
- frame($('dialog iframe'),a);$('#down').onclick=()=>download(a);$('#duplicate').onclick=()=>{D.close();restore();fork(a)};$('#try').onclick=()=>{restore();review(a)}
+ frame($('dialog iframe'),a,true);$('#down').onclick=()=>download(a);$('#duplicate').onclick=()=>{D.close();restore();fork(a)};$('#try').onclick=()=>{restore();review(a)}
 }
 function pop(e,options){menu.replaceChildren();for(const [name,fn] of options){let b=document.createElement('button');b.textContent=name;b.onclick=()=>{menu.hidden=true;fn()};menu.append(b)}
  menu.hidden=false;menu.style.left=clamp(e.clientX,8,innerWidth-menu.offsetWidth-9)+'px';menu.style.top=clamp(e.clientY,8,innerHeight-menu.offsetHeight-8)+'px'}
@@ -1185,9 +1275,10 @@ async function openRun(runId,verified){
       if(revision.runId!==runId)throw Error('A different revision was returned. Reopen the original from Recent builds.')
       const existing=board.items.find(a=>a.runId===runId&&a.html===revision.html)
       if(existing){selected.clear();selected.add(existing.id);refreshPick();center(existing);return existing}
-      const parent=board.items.find(a=>a.runId===revision.parentRunId)
+      const parent=revision.parentRunId&&board.items.find(a=>a.runId===revision.parentRunId)
       const name=revision.html.match(/<title>([^<]+)<\/title>/i)?.[1]?.slice(0,50)||'Experiment'
       const draft=versioned(parent?[parent]:[],{...revision,name,brief:'Dock run '+runId})
+      delete draft.appState
       if(parent?.trackerState && isTracker(parent) && isTracker(draft))draft.trackerState=parent.trackerState
       if(!verified){
         try{await checkHTML(draft,new AbortController().signal)}
@@ -1196,6 +1287,15 @@ async function openRun(runId,verified){
           throw Error('This version couldn’t start. Check Recent builds before submitting again.')
         }
         void reportPreview(revision,true).catch(()=>{})
+      }
+      // Take the latest state after preview checks, not the snapshot from
+      // when the user started the build. Earlier versions remain independent.
+      if(parent?.appState && stateful(parent)){
+        const saved=await runRequest('open',{runId:revision.parentRunId})
+        if(revoked||!stateful(draft)||!board.items.includes(parent)||saved.runId!==revision.parentRunId||
+           saved.html!==parent.html||board.items.filter(a=>a.runId===revision.parentRunId).length!==1||
+           !validAppState(parent.appState))throw Error('Could not verify the saved progress. Reopen the original before revising.')
+        draft.appState=parent.appState
       }
       showResult(draft);return draft
 }
@@ -1298,6 +1398,7 @@ window.addEventListener('message',e=>{
    if(f&&weeklyFrames.has(f)&&f.contentWindow===e.source)notifyDock('weekly-inbox',{decision:e.data.decision})
    return
  }
+ if(e.data?.action==='app-save')return saveAppState(e)
  if(e.data?.action==='tracker-save'){
    const a=board.items.find(v=>isTracker(v)&&card(v)?.querySelector('iframe')?.contentWindow===e.source)
      ||(isTracker(focused)&&$('dialog iframe')?.contentWindow===e.source?focused:null)
@@ -1318,7 +1419,7 @@ $('#sketch').onclick=sketch;$('#scale').onclick=()=>zoom(1);$('#out').onclick=()
 $('#undo').onclick=revert;$('#agency').onclick=()=>parts().length===1?review(parts()[0]):active&&active.kind!=='note'?review(active):pick(true)
 $('#list').onclick=()=>pick();$('#new').ariaLabel='New test';$('#new').title='New test';$('#new').onclick=newTest;$('#note').onclick=()=>create('note');$('#import').onclick=()=>$('#file').click()
 for(const m of ['pointer','hand','pen'])$('#'+m).onclick=()=>use(m)
-$('#help').onclick=()=>panel('A private space to tinker','<p>Drag titles to move experiments. Use the corner of a selected piece to resize. Double-click a title to focus. Use ••• to fork, remix or download.</p><p>Scroll to move. Pinch on a trackpad to zoom. Use H to pan over experiments, P to draw and V to select. Press F to find everything or ⌘Z to undo. Arrange tidies the layout and clears drawings.</p><p>Your canvas, notes and sketches sync to this conversation. Tracker records sync here. Zoom and other app inputs stay on this device. Agency snapshots exclude your tracker records. Versions sent directly from Dock are session-only. Table filters and playback reset when reopened. Use trusted imports only.</p><p>Try in Agency checks a saved build and asks you to confirm before publishing a private snapshot.</p>')
+$('#help').onclick=()=>panel('A private space to tinker','<p>Drag titles to move experiments. Use the corner of a selected piece to resize. Double-click a title to focus. Use ••• to fork, remix or download.</p><p>Scroll to move. Pinch on a trackpad to zoom. Use H to pan over experiments, P to draw and V to select. Press F to find everything or ⌘Z to undo. Arrange tidies the layout and clears drawings.</p><p>Your canvas, notes and sketches sync to this conversation. Tracker records sync here too. Supported games and tools save progress in this chat. Wait for Synced before switching devices. Revise the original to keep that progress. Duplicating a game or exporting HTML starts it fresh. Other inputs may reset. Versions sent directly from Dock are session-only. Table filters and playback reset when reopened. Use trusted imports only.</p><p>Try in Agency checks a saved build and asks you to confirm before publishing a private snapshot.</p>')
 window.onkeydown=e=>{if(reading()){if(e.key==='Escape')menu.hidden=true;return}if(D.open||chat||e.target.matches('textarea,input,select'))return
  let k=e.key.toLowerCase()
  if((e.metaKey||e.ctrlKey)&&k==='z'){e.preventDefault();return revert()}

@@ -61,7 +61,7 @@ export function syncCanvas(scope,start,weekly){
        for(const [index,c] of board.items.entries()){
          const old=existing.get(c.id)
          existing.delete(c.id)
-         if(old && c.kind==='html' && old.kind==='html' && c.html===old.html && c.trackerState===old.trackerState && c.name===old.name && c.version===old.version){
+         if(old && c.kind==='html' && old.kind==='html' && c.html===old.html && c.runId===old.runId && c.trackerState===old.trackerState && c.appState===old.appState && c.name===old.name && c.version===old.version){
            for(const k of Object.keys(old))if(!(k in c))delete old[k]
            board.items[index]=Object.assign(old,c)
            position(old)
@@ -108,10 +108,10 @@ export function syncCanvas(scope,start,weekly){
  }
  function resolve(){
    if(suspended||!conflict)return sync()
-   panel('Two versions of this canvas','<p>Another device saved changes while you were editing. Choose which layout to keep. You can download this device’s copy first.</p><button class="full" id="backup">Download this copy</button><button class="full" id="useCloud">Use the saved canvas</button><button class="full ink" id="useMine">Keep this device’s canvas</button>')
+   panel('Two versions of this canvas','<p>Another device saved changes while you were editing. Choose which layout to keep. You can download this device’s layout first. The download excludes private app progress.</p><button class="full" id="backup">Download this copy</button><button class="full" id="useCloud">Use the saved canvas</button><button class="full ink" id="useMine">Keep this device’s canvas</button>')
    $('#backup').onclick=()=>{
      const a=document.createElement('a')
-     a.href=URL.createObjectURL(new Blob([last],{type:'application/json'}))
+     a.href=URL.createObjectURL(new Blob([JSON.stringify(board,(key,value)=>key==='appState'?undefined:value)],{type:'application/json'}))
      a.download='Tinker-canvas.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
    }
    $('#useCloud').onclick=()=>{D.close();apply(conflict);state('Synced')}
