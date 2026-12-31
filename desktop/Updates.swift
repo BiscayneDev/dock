@@ -55,7 +55,9 @@ enum DockUpdatePolicy {
     }
 
     static func isDeveloperIDApplication(_ bundle: URL) -> Bool {
-        let flags = SecCSFlags(rawValue: UInt32(kSecCSDefaultFlags))
+        // Swift imports SecCSFlags as an OptionSet; the C default macro
+        // is not exported by every SDK. Empty flags are the default.
+        let flags: SecCSFlags = []
         var code: SecStaticCode?
         var requirement: SecRequirement?
         // Reject ad-hoc, local developer, and other bundle identities. Sparkle
