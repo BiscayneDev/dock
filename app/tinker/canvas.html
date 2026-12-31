@@ -893,21 +893,47 @@ function checkHTML(a,signal,requiredLabels=[]){
      return [text,el.value,css.background,css.color,css.transform,el.getAttribute('d'),el.getAttribute('src')]
    }))
  }
- // A landing page can legitimately put its action below this short test
- // viewport. Scroll the disposable copy only, never through clipped content.
- if(target&&target.getBoundingClientRect().top>=innerHeight){
-   let reachable=true
-   for(let n=target.parentElement;n;n=n.parentElement){
-     if(['hidden','clip'].includes(getComputedStyle(n).overflowY)){reachable=false;break}
-   }
-   if(reachable)target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+ // A synthetic .click() works even through a cover or clipped container.
+ // Inspect the button inside this disposable frame, never the user's board.
+ // Out-of-flow controls can escape ancestors up to their containing block.
+ function layoutParent(el){
+   const pos=getComputedStyle(el).position
+   return pos==='absolute'||pos==='fixed'?el.offsetParent:el.parentElement
  }
- if(target&&!visible(target))issue="Make the primary button visible"
+ function fitsButton(el){
+   const r=el.getBoundingClientRect()
+   if(r.left < -1||r.top < -1||r.right>innerWidth+1||r.bottom>innerHeight+1)return false
+   for(let n=layoutParent(el);n&&n!==document.body;n=layoutParent(n)){
+     const css=getComputedStyle(n),b=n.getBoundingClientRect()
+     if(css.display==='contents'||css.display==='inline')continue
+     if(css.overflowX!=='visible'&&(r.left<b.left-1||r.right>b.right+1))return false
+     if(css.overflowY!=='visible'&&(r.top<b.top-1||r.bottom>b.bottom+1))return false
+   }
+   return true
+ }
+ if(target){
+   // Scroll real local scrollports (e.g. a wide table), not overflow:hidden.
+   // Permit pages longer than the short probe, but don't pan a broken page sideways.
+   for(let n=layoutParent(target);n&&n!==document.body;n=layoutParent(n)){
+     const css=getComputedStyle(n),b=n.getBoundingClientRect(),r=target.getBoundingClientRect()
+     const dx=/^(auto|scroll)$/.test(css.overflowX)&&(r.left<b.left||r.right>b.right)?(r.left+r.right-b.left-b.right)/2:0
+     const dy=/^(auto|scroll)$/.test(css.overflowY)&&(r.top<b.top||r.bottom>b.bottom)?(r.top+r.bottom-b.top-b.bottom)/2:0
+     if(dx||dy)n.scrollBy({left:dx,top:dy,behavior:'instant'})
+   }
+   const box=target.getBoundingClientRect()
+   if((box.top<0||box.bottom>innerHeight)&&![document.body,document.documentElement].some(n=>['hidden','clip'].includes(getComputedStyle(n).overflowY))){
+     window.scrollBy({top:(box.top+box.bottom-innerHeight)/2,behavior:'instant'})
+   }
+   const r=target.getBoundingClientRect()
+   if(!visible(target))issue="Make the primary button visible"
+   else if(!fitsButton(target)||!target.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)))
+     issue="Primary button clipped or covered"
+ }
  if(target?.matches(":disabled,[aria-disabled=true]")&&!issue)issue="Make the marked primary button usable at startup"
  const required=${labels}
  function checkButtons(){
    for(const label of required){
-     const found=Array.from(document.querySelectorAll("button")).some(el=>visible(el)&&el.innerText.trim().toLowerCase()===label)
+     const found=Array.from(document.querySelectorAll("button")).some(el=>visible(el)&&el.innerText.trim().toLowerCase()===label&&fitsButton(el))
      if(!found)issue="Always show the button "+label+" including at startup and after a click"
    }
  }
@@ -1313,7 +1339,8 @@ async function openRun(runId,verified,signal){
           // raw browser error nor any label from the iframe is trusted.
           const message=error?.message
           const previewIssue=message==='Primary button produced no visible feedback. Show the updated value on screen.'
-            ?'feedback':message==='Make the primary button visible'||message==='Make the marked primary button usable at startup'
+            ?'feedback':message==='Primary button clipped or covered'?'layout'
+            :message==='Make the primary button visible'||message==='Make the marked primary button usable at startup'
             ?'control':typeof message==='string'&&message.startsWith('Always show the button ')&&message.endsWith(' including at startup and after a click')
             ?'labels':'startup'
           throw Object.assign(Error('This version couldn’t start. Check Recent builds before submitting again.'),{previewRevision:{...revision,requiredLabels},previewIssue})
@@ -1454,6 +1481,7 @@ async function repairPreview(error,signal,update){
  const labels=Array.isArray(failed.requiredLabels)?failed.requiredLabels:[]
  if(labels.length>12||labels.some(label=>typeof label!=='string'||!label.trim()||label.length>50||/["“”.!?\n\r\p{Cc}]/u.test(label)))throw error
  const issue=error.previewIssue==='feedback'?'The primary button produced no visible feedback.':
+   error.previewIssue==='layout'?'The primary button was clipped or blocked in the split preview.':
    error.previewIssue==='control'?'The primary button was hidden or disabled.':
    error.previewIssue==='labels'?'Required buttons were not visible.':'Startup or preview check failed.'
  const prompt=repairPrompt+' '+issue+(labels.length?' Always show buttons: '+labels.map(label=>'"'+label+'"').join(' ')+'.':'')

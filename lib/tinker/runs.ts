@@ -26,7 +26,7 @@ export async function fileExperiment(db:SupabaseClient, actor:Actor, args:Record
   const {prompt,budgetCents,parentRunId}=parseBuild(args)
   const estimate=Number(process.env.WORKER_CALL_ESTIMATE_CENTS)
   const minimum=2*(Number.isFinite(estimate)&&estimate>0?Math.ceil(estimate):10)
-  if(budgetCents<minimum)throw Error('Budget must cover Chief and Builder ('+minimum+' cents minimum)')
+  if(budgetCents<minimum)throw Error('Budget must cover the brief and build ('+minimum+' cents minimum)')
   const max=Number(process.env.WORKER_MAX_BUDGET_CENTS)
   if(Number.isFinite(max)&&max>0&&budgetCents>max)throw Error('Budget exceeds worker limit')
   if(parentRunId)await readRevision(db,actor,parentRunId)

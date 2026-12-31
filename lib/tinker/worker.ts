@@ -9,7 +9,7 @@ import { addEvent, addSpend, heartbeat, type TaskRun } from '../queue'
 import { canSpend, centsFromUsd, EVENT } from '../task-runs'
 import { orchestrateExperiment, readRef, builderInstruction } from './contract'
 import { loadRoster } from '../briefs-store'
-import { codingAgent } from './delegate'
+import { codingAgent, designAgent } from './delegate'
 import { checkedDocument } from './validate'
 import { trackerDocument } from './tracker'
 import { readRevision } from './runs'
@@ -30,11 +30,14 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
   const request = String(run.payload.prompt)
   const instant = !previous && trackerDocument(request)
   if (instant) return { output: checkedDocument(instant), spentCents }
+  const designer=designAgent(roster,chief,run.agentKey,request)
   const context=await sourceContext(db,run.workspaceId,request,run.ownerId)
   const generate: Parameters<typeof orchestrateExperiment>[2] = async step=>{
     if(!canSpend(spentCents,estimate,run.budgetCents))throw Error('Budget exhausted')
     const capture=createShipyardCapture({ allowRouteFallback: false })
-    const resolved=buildModel(step.role==='chief'?process.env.DOCK_TINKER_MODEL||resolveModelRef(ref.chief)||builderModel:builderModel,capture)
+    // Delegating the brief must not widen the run's approved provider boundary.
+    const briefModel=step.role!=='builder' && (process.env.DOCK_TINKER_MODEL||resolveModelRef(ref.chief))
+    const resolved=buildModel(briefModel||builderModel,capture)
     if(!resolved)throw Error('Unavailable model')
     let model=resolved.model
     if(resolved.provider==='shipyard'){
@@ -45,22 +48,25 @@ export async function buildExperiment(db:SupabaseClient,run:TaskRun,workerId:str
     }
     const ms=Math.min(150000,deadline-Date.now()-3000)
     if(ms<=0||signal?.aborted||!await heartbeat(db,run.id,workerId))throw Error('Lease unavailable')
-    await addEvent(db,run.id,'tinker_build',{stage:step.role,chief:ref.chief,coder:run.agentKey,parentRunId:ref.parentRunId})
+    const directing=step.role==='designer'
+    const assignment=directing ? {designer} : {}
+    await addEvent(db,run.id,'tinker_build',{stage:step.role,...assignment,chief:ref.chief,coder:run.agentKey,parentRunId:ref.parentRunId})
     const timeout=AbortSignal.timeout(ms)
     const result=await generateText({
-      model,system:step.system+hint,prompt:context ? JSON.stringify({brief:step.prompt,context}) : step.prompt,
+      model,system:directing ? step.system : step.system+hint,
+      prompt:!directing && context ? JSON.stringify({brief:step.prompt,context}) : step.prompt,
       maxRetries:0,maxOutputTokens:step.maxOutputTokens,abortSignal:signal?AbortSignal.any([signal,timeout]):timeout,
     })
     const telemetry=collectRunTelemetry(result.steps,capture)
     const reported=centsFromUsd(telemetry?.costUsd)
     const cost=Math.min(run.budgetCents-spentCents,reported??estimate)
     spentCents=await addSpend(db,{...run,spentCents},workerId,cost)
-    await addEvent(db,run.id,EVENT.modelCall,{role:step.role,model:resolved.label,costCents:cost,
+    await addEvent(db,run.id,EVENT.modelCall,{role:step.role,...assignment,model:resolved.label,costCents:cost,
       costUsd:telemetry?.costUsd??null,estimated:reported===null})
     if(reported===null)await addEvent(db,run.id,EVENT.costUnknown,{chargedCents:cost})
     return result.text
   }
-  const {draft,input,durable}=await orchestrateExperiment(request,previous?.html,generate)
+  const {draft,input,durable}=await orchestrateExperiment(request,previous?.html,generate,designer)
   let output=draft && checkedDocument(draft,previous?.html,durable)
   if(!output && canSpend(spentCents,estimate,run.budgetCents) && deadline-Date.now()>20000){
     output=checkedDocument(await generate({

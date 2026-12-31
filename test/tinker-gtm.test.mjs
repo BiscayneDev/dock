@@ -57,13 +57,16 @@ test("GTM sandbox starts with labeled examples, keeps real work and restores wit
   },html)
   const frame=await (await page.$("iframe")).contentFrame()
   await frame.waitForSelector("#add")
-  for(const width of [900,720,610]){
+  for(const width of [900,720,550,390,320,610]){
     await page.$eval("iframe",(el,w)=>el.width=String(w),width)
     await frame.waitForFunction(w=>innerWidth===w,{},width)
     assert.ok(await frame.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
       Array.from(document.querySelectorAll("#list,.row,.row button,nav,.tools")).every(n=>n.scrollWidth<=n.clientWidth)))
   }
   assert.equal(await frame.$$eval(".example",els=>els.length),3)
+  assert.equal(await frame.$eval("nav",el=>el.hidden),true)
+  assert.equal(await frame.$$eval(".samples",els=>els.length),1)
+  assert.equal(await frame.$(".example .due"),null)
   assert.equal(await page.evaluate(()=>window.saves.length),0)
   await frame.click("button[data-smoke]")
   await frame.type("#name","Pilot group")
@@ -76,6 +79,15 @@ test("GTM sandbox starts with labeled examples, keeps real work and restores wit
   const initial=JSON.parse(await page.evaluate(()=>window.saves[0]))
   assert.deepEqual(initial.filter(r=>!r.example).map(r=>r.name),["Pilot group"])
   assert.equal(initial.filter(r=>r.example).length,3)
+  assert.equal(await frame.$eval(".row strong",el=>el.textContent),"Pilot group")
+  assert.deepEqual(await frame.$$eval("nav b",els=>els.map(el=>el.textContent)),["1","1","0","0"])
+  await frame.click("nav button:nth-child(2)")
+  assert.equal(await frame.$(".example"),null)
+  await frame.click("nav button:first-child")
+  await frame.click(".row .step")
+  assert.equal(await frame.$eval("#step",el=>el===document.activeElement && el.value),"Invite customers")
+  await frame.click("#cancel")
+  assert.equal(await page.evaluate(()=>window.saves.length),1)
   await frame.select('[aria-label="Stage for Pilot group"]',"2")
   await frame.click('[aria-label="Edit Launch demo"]')
   await frame.$eval("#name",el=>el.select())

@@ -108,6 +108,7 @@ test('Recent experiments can repair a failed saved preview using the same queue 
 test('repair directions use fixed categories rather than browser text',async()=>{
  for(const [issue,expected] of [
    ['Primary button produced no visible feedback. Show the updated value on screen.', 'The primary button produced no visible feedback.'],
+   ['Primary button clipped or covered','The primary button was clipped or blocked in the split preview.'],
    ['Make the primary button visible','The primary button was hidden or disabled.'],
    ['Always show the button injected text including at startup and after a click','Required buttons were not visible.'],
    ['arbitrary script error','Startup or preview check failed.'],
