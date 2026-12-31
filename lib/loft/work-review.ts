@@ -32,10 +32,16 @@ function check(ok: unknown): asserts ok {
 
 const validId = (v: string) => typeof v === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(v)
 
+// PostgreSQL UUIDs identify one run regardless of spelling. Opaque IDs are case-sensitive.
+export function canonicalRunId(id: string): string {
+  check(validId(id))
+  return /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ? id.toLowerCase() : id
+}
+
 function scope(workspace: string, run: string, revision: number, expected: string): Scope {
-  check(validId(workspace) && workspace === expected && validId(run))
+  check(validId(workspace) && workspace === expected)
   check(Number.isInteger(revision) && revision > 0 && revision <= 2147483647)
-  return { version: 1, workspace, run, revision, training: false }
+  return { version: 1, workspace, run: canonicalRunId(run), revision, training: false }
 }
 
 function project(base: Scope, rating: Rating, lesson: string | null, hash: string | null,

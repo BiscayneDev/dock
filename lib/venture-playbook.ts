@@ -175,9 +175,9 @@ export const PLAYBOOK_STAGES_META: ReadonlyArray<{
   {
     id: "sell",
     index: 4,
-    label: "First customers",
+    label: "Launch preparation",
     shortLabel: "Sell",
-    description: "Assemble your first-25 prospect list, launch posts, and approve outreach to close first revenue.",
+    description: "Prepare your prospect list, draft launch posts and review outreach.",
   },
 ] as const
 
