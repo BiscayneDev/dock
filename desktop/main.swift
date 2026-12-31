@@ -2,6 +2,9 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 import Darwin
+#if DOCK_SIGNED_UPDATER_BUILD
+import Sparkle
+#endif
 
 private enum ProjectPreview {
     static func read(_ folder: URL) -> [String: String] {
@@ -69,7 +72,10 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
     private var mouseMonitor: Any?
     private var mouseDown: NSEvent?
     private var updateMenuItem: NSMenuItem?
-    private var checkingUpdates = false
+    #if DOCK_SIGNED_UPDATER_BUILD
+    private let updaterDelegate = DockUpdaterDelegate()
+    private var updaterController: SPUStandardUpdaterController?
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makeMenus()
@@ -104,6 +110,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         }
         showWindow()
         NSApp.activate(ignoringOtherApps: true)
+        configureSignedUpdater()
     }
 
     private func loadPage() {
@@ -594,38 +601,51 @@ final class Desktop: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKSc
         ])
     }
 
+    private func configureSignedUpdater() {
+        #if DOCK_SIGNED_UPDATER_BUILD
+        guard DockUpdatePolicy.canInstallUpdates, let item = updateMenuItem else { return }
+        let controller = SPUStandardUpdaterController(startingUpdater: false,
+            updaterDelegate: updaterDelegate, userDriverDelegate: nil)
+        updaterController = controller
+        // Route the native menu through our explicit user check (no web bridge).
+        // Sparkle owns the update offer, Download, Install & Relaunch controls,
+        // archive/signature validation and installation; it is not a web view.
+        controller.startUpdater()
+        item.toolTip = "Download and install a signed Dock update. Installation restarts Dock."
+        #endif
+    }
+
     @objc private func checkForUpdates() {
-        guard !checkingUpdates else { return }
-        checkingUpdates = true
-        updateMenuItem?.title = "Checking for Updates…"
-        updateMenuItem?.isEnabled = false
-        let identity = DockBuildIdentity()
-        Task { @MainActor in
-            let notice = await DockUpdateCheck.fetch(installedVersion: identity.version)
-            presentUpdateNotice(notice, identity: identity)
-            checkingUpdates = false
-            updateMenuItem?.title = "Check for Updates…"
-            updateMenuItem?.isEnabled = true
+        #if DOCK_SIGNED_UPDATER_BUILD
+        if let updaterController {
+            guard updaterController.updater.canCheckForUpdates else { return }
+            // Host drafts and native CLI sessions are not generally recoverable
+            // after relaunch. Warn before offering the standard installer.
+            let restart = NSAlert()
+            restart.messageText = "Updating Dock may restart the app"
+            restart.informativeText = "Save any unsent drafts and finish active terminal sessions before installing an update."
+            restart.addButton(withTitle: "Check for Updates")
+            restart.addButton(withTitle: "Cancel")
+            guard restart.runModal() == .alertFirstButtonReturn else { return }
+            updaterController.checkForUpdates(nil)
+            return
         }
+        #endif
+        let identity = DockBuildIdentity()
+        let alert = NSAlert()
+        alert.messageText = "This build cannot install updates"
+        alert.informativeText = "\(identity.releaseDescription) is running. Install an official Developer ID signed Dock release once to enable in-app updates. This local/test build will not download or install code."
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem === updateMenuItem { return !checkingUpdates }
+        #if DOCK_SIGNED_UPDATER_BUILD
+        if menuItem === updateMenuItem, let updaterController {
+            return updaterController.updater.canCheckForUpdates
+        }
+        #endif
         return true
-    }
-
-    private func presentUpdateNotice(_ notice: DockUpdateNotice, identity: DockBuildIdentity) {
-        let alert = NSAlert()
-        alert.messageText = notice.title
-        alert.informativeText = "\(identity.releaseDescription) is running. \(notice.explanation)\n\nIn-app installation is not yet available. Dock will not download, install or restart itself."
-        alert.addButton(withTitle: "OK")
-        if notice.notes != nil {
-            alert.addButton(withTitle: "Release Notes")
-        }
-        let result = alert.runModal()
-        if result == .alertSecondButtonReturn, let notes = notice.notes {
-            NSWorkspace.shared.open(notes)
-        }
     }
 
     private func makeMenus() {

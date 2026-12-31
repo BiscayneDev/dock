@@ -29,7 +29,7 @@ jobs:
   package-smoke:
     if: github.repository == 'BiscayneDev/dock'
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -64,6 +64,12 @@ jobs:
           resources="$bundle/Contents/Resources"
           test -x "$bundle/Contents/MacOS/DockDesktop"
           lipo "$bundle/Contents/MacOS/DockDesktop" -verify_arch arm64
+          test ! -d "$bundle/Contents/Frameworks/Sparkle.framework"
+          normal_loads="$(otool -L "$bundle/Contents/MacOS/DockDesktop")"
+          if grep -F 'Sparkle.framework' <<<"$normal_loads"; then
+            echo "Ordinary Dock build unexpectedly links Sparkle" >&2
+            exit 1
+          fi
           plutil -lint "$plist"
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = so.shipyard.dock.desktop
           test "$(plutil -extract DockSourceRevision raw "$plist")" = "$(git rev-parse HEAD)"
@@ -79,6 +85,36 @@ jobs:
           codesign --display --verbose=2 "$bundle" 2>&1 | grep 'Signature=adhoc'
       - name: Native offline source-instrumented smoke and recovery
         run: python3 -B desktop/test/offline.py
+      - name: Compile and verify Sparkle-enabled ad-hoc fixture (never install)
+        run: |
+          set -euo pipefail
+          sparkle="$RUNNER_TEMP/DockSparkle"
+          bash desktop/fetch-sparkle.sh "$sparkle"
+          fixtureKey="$(node -p 'Buffer.alloc(32,31).toString("base64")')"
+          fixture="$RUNNER_TEMP/Dock-signed-updater-fixture.app"
+          DOCK_SPARKLE_DISTRIBUTION="$sparkle" DOCK_UPDATE_PUBLIC_KEY="$fixtureKey" \
+            bash desktop/build.sh "$fixture"
+          "$RUNNER_TEMP/dock-update-tests" "$fixture"
+          codesign --verify --deep --strict --verbose=2 "$fixture"
+          codesign --display --verbose=2 "$fixture" 2>&1 | grep 'Signature=adhoc'
+          # The signed app uses Sparkle; dependency executable tools must not.
+          generator_count=0
+          while IFS= read -r -d '' generator; do
+            test -x "$generator"
+            generator_loads="$(otool -L "$generator")"
+            if grep -F 'Sparkle.framework' <<<"$generator_loads"; then
+              echo "SwiftTerm build tool unexpectedly links Sparkle: $generator" >&2
+              exit 1
+            fi
+            generator_count=$((generator_count + 1))
+          done < <(find desktop/.build/signed-updater -type f -name SwiftTermBuildInfoGenerator-tool -print0)
+          test "$generator_count" -gt 0
+          otool -L "$fixture/Contents/MacOS/DockDesktop" | grep '@rpath/Sparkle.framework/Versions/B/Sparkle'
+          otool -l "$fixture/Contents/MacOS/DockDesktop" | grep '@executable_path/../Frameworks'
+          test -s "$fixture/Contents/Resources/Sparkle-LICENSE"
+          test -d "$fixture/Contents/Frameworks/Sparkle.framework"
+          python3 -B desktop/test/offline.py --sparkle "$fixture"
+          echo 'Sparkle API compiled, pinned framework bundled and actual native menu rejected ad-hoc trust. No update feed or installer executed.'
       - name: Verify temporary local-only archive, never upload
         run: |
           set -euo pipefail
