@@ -640,7 +640,7 @@ export function ChatThread({
     {review && <ArtifactReview id={review.id} pinnedVersion={review.version}
       onClose={() => {setReview(undefined); if (review.version === undefined) void onRefresh().catch(() => null)}}
       onSaved={() => {void onRefresh().catch(() => null)}} />}
-    <Tinker identity={scope} canvasTarget={canvasTarget} setCanvasTarget={setCanvasTarget} requested={requested} catalogReady={catalog.loaded}
+    <Tinker canDraftFix={!local.text && !attachments.length && !local.reattach && !uncertain && !queueing && !background && !pendingMessage} identity={scope} canvasTarget={canvasTarget} setCanvasTarget={setCanvasTarget} requested={requested} catalogReady={catalog.loaded}
       onConsume={() => { setRequested(undefined); onSketchConsumed?.() }}
       model={model} open={tinkering} conversationId={conversationId} agent={agent}
       composer={canvas => (

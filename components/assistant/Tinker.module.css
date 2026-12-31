@@ -38,3 +38,12 @@
 .sync button{display:flex;align-items:center;gap:6px}
 .sync button[data-warning=true]{color:#cb8540}
 .sync a:hover,.sync button:hover{color:var(--ink)}
+
+.designNote{display:flex;flex:none;align-items:center;gap:10px;padding:7px 12px;background:var(--surface-1);color:var(--ink-2);font-size:12px;line-height:1.4;border-bottom:1px solid var(--line)}
+.designNote span{flex:1;min-width:0}
+.designNote button{font:inherit;flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:26px;border-radius:4px}
+.designNote button:first-of-type{color:var(--ink);font-weight:550;text-decoration:underline;text-underline-offset:3px}
+.designNote button:last-of-type{width:26px}
+.designNote button:hover:not(:disabled){background:var(--surface-3)}
+.designNote button:disabled{opacity:.5;cursor:not-allowed}
+.designNote button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
