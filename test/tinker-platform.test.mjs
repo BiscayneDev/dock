@@ -102,15 +102,19 @@ test('malformed worker jobs and incomplete HTML do not qualify',()=>{
  assert.equal(contract.documentFrom(html.replace('let count=0','/* todo */')),null)
  assert.equal(contract.documentFrom(html.replace('<script>','<script src="a">')),null)
 })
-function fixtureWorker(h, replies){
- const calls=[],charges=[]
- const worker=load('lib/tinker/worker',{sourceContext:async()=>'',checkedDocument,trackerDocument,...contract,...delegation,...h.service,
-   loadRoster:async()=>[{key:'lead',isChief:true},{key:'builder',isChief:false}],canSpend:(s,e,b)=>s+e<=b,
-   createShipyardCapture:()=>({}),buildModel:()=>({provider:'ollama',model:{},label:'test'}),
-   resolveModelRef:()=>null,heartbeat:()=>true,addEvent:()=>{},EVENT:{modelCall:'usage'},
+function fixtureWorker(h, replies, {peers=[],context=''}={}){
+ const calls=[],charges=[],events=[]
+ const worker=load('lib/tinker/worker',{sourceContext:async()=>context,checkedDocument,trackerDocument,...contract,...delegation,...h.service,
+   loadRoster:async(_,workspaceId)=>{
+     assert.equal(workspaceId,'A')
+     return [{key:'lead',isChief:true},{key:'builder',isChief:false},...peers]
+   },canSpend:(s,e,b)=>s+e<=b,
+   createShipyardCapture:()=>({}),buildModel:ref=>({provider:'ollama',model:{ref},label:'test'}),
+   resolveModelRef:key=>{assert.equal(key,'lead');return 'ollama/brief'},heartbeat:()=>true,
+   addEvent:(_,runId,kind,data)=>events.push({runId,kind,...data}),EVENT:{modelCall:'usage'},
    generateText:async args=>{calls.push(args);return {steps:[],text:replies.shift()}},
    collectRunTelemetry:()=>({costUsd:0.1}),centsFromUsd:()=>10,addSpend:(_,run,w,cost)=>{charges.push(cost);return run.spentCents+cost}})
- return {worker,calls,charges}
+ return {worker,calls,charges,events}
 }
 
 test('worker meters both stages and provides no tools or external side effects',async()=>{
@@ -129,6 +133,54 @@ test('worker meters both stages and provides no tools or external side effects',
  assert.ok(calls.every(c=>!c.tools))
  await assert.rejects(worker.buildExperiment(h.db,{...job,budgetCents:10},'worker',10,Date.now()+60000),/Budget/)
  assert.equal(calls.length,3)
+})
+
+test('the workspace design specialist directs the existing brief without another call, provider or private data',async()=>{
+ const h=harness()
+ await h.send(build)
+ Object.assign(h.row(),{status:'succeeded',output:html})
+ const request='Make the price the first thing I see'
+ await h.send(['build','--prompt',request,'--budget',100,'--parent',id])
+ const job={...h.row().input,id:h.row().id,payload:h.row().payload,spentCents:0}
+ const peers=[{key:'deal-flow',displayName:'private name',isChief:false}]
+ const brief='STATELESS: put the estimated price above the rate and hours'
+ const {worker,calls,charges,events}=fixtureWorker(h,[brief,html,brief,html],{peers,context:'private metadata'})
+ const run=()=>worker.buildExperiment(h.db,job,'worker',10,Date.now()+60000,undefined,'private hint')
+ assert.equal((await run()).output,html)
+ assert.deepEqual(calls.map(c=>c.model.ref),['ollama/brief',job.model])
+ assert.deepEqual(calls.map(c=>c.maxOutputTokens),[240,6500])
+ assert.deepEqual(charges,[10,10])
+ assert.deepEqual(JSON.parse(calls[0].prompt),{request,revision:true})
+ assert.doesNotMatch(JSON.stringify(calls[0]),/private name|private metadata|private hint|doctype html/i)
+ assert.ok(calls.every(c=>!c.tools && c.maxRetries===0))
+ const builder=JSON.parse(calls[1].prompt)
+ assert.deepEqual(JSON.parse(builder.brief),{request,brief,source:html})
+ assert.equal(builder.context,'private metadata')
+ assert.match(calls[1].system,/private hint/)
+ assert.deepEqual(events.map(e=>[e.kind,e.stage??e.role,e.designer]),[
+   ['tinker_build','designer','deal-flow'],['usage','designer','deal-flow'],
+   ['tinker_build','builder',undefined],['usage','builder',undefined],
+ ])
+ assert.ok(events.every(e=>e.runId===job.id))
+ assert.doesNotMatch(JSON.stringify(events),/private name|private metadata|private hint|estimated price/)
+ // Re-read the roster on each claim. Never reuse a deleted assignment.
+ peers.length=0
+ assert.equal((await run()).output,html)
+ assert.equal(events[4].stage,'chief')
+ assert.equal(events[4].designer,undefined)
+})
+
+test('a standard GTM tracker bypasses design, model telemetry and inference even with a designer',async()=>{
+ const h=harness()
+ const prompt='Spin up an internal GTM tracker for Harbor Lanterns.'
+ await h.send(['build','--prompt',prompt,'--budget',100])
+ const job={...h.row().input,id,payload:h.row().payload,spentCents:0}
+ const {worker,calls,charges,events}=fixtureWorker(h,[],{peers:[{key:'designer',isChief:false}]})
+ const result=await worker.buildExperiment(h.db,job,'worker',10,Date.now()+60000)
+ assert.equal(result.output,trackerDocument(prompt))
+ assert.ok(result.output)
+ assert.equal(result.spentCents,0)
+ assert.deepEqual([calls,charges,events],[[],[],[]])
 })
 
 const game=html.replace('<body>', '<head>'+contract.appStateMeta+'</head><body>')

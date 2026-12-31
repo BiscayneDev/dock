@@ -121,12 +121,32 @@ test("real sandbox smoke probe separates working and inert buttons", {skip:!proc
     section("function isTracker(", "function card("),
     section("async function htmlDigest(", "async function submitChief("),
   ].join("\n")})
-  const check=source=>page.evaluate(async doc=>{
-    try {await window.checkHTML({html:doc},new AbortController().signal); return true}
+  const check=(source,labels=[])=>page.evaluate(async (doc,labels)=>{
+    try {await window.checkHTML({html:doc},new AbortController().signal,labels); return true}
     catch(e){return e.message}
-  },source)
+  },source,labels)
   assert.equal(await check(html),true)
   assert.match(await check(html.replace("this.textContent=2","void 0")),/no visible feedback/)
+  // Each of these buttons would still react to a programmatic click.
+  const css=style=>html.replace("data-smoke",'data-smoke style="'+style+'"')
+  for(const source of [
+    css("position:fixed;right:-10px;width:120px"),
+    css("pointer-events:none"),
+    html.replace("<body>",'<body><div style="position:fixed;inset:0;z-index:2;background:white"></div>'),
+    html.replace("<body>",'<body><div style="width:14px;overflow:hidden">').replace("</button>","</button></div>"),
+  ])assert.match(await check(source),/clipped or covered/)
+  // Required labels can be disabled, but cannot be hidden inside a crop.
+  const label=html.replace("<body>",'<body><div style="height:20px;overflow:clip"><button disabled style="margin-top:30px">Reset</button></div>')
+  assert.match(await check(label,["reset"]),/Always show the button reset/)
+  assert.equal(await check(label.replace("30px","0px").replace("20px","40px"),["reset"]),true)
+  // A child icon may be the hit target. A fold or local scroll area isn't clipping.
+  assert.equal(await check(html.replace(">1</button>",'><svg width="32" height="32" aria-label="Play"><circle cx="16" cy="16" r="14"/></svg></button>')),true)
+  assert.equal(await check(css("margin-top:425px")),true)
+  assert.equal(await check(css("position:fixed;bottom:10px;right:10px")
+    .replace("<body>",'<body><div style="height:10px;overflow:hidden">').replace("</button>","</button></div>")),true)
+  const local=html.replace("<body>",'<body><div style="width:240px;overflow:auto"><div style="padding-left:350px;width:500px">')
+    .replace("</button>","</button></div></div>")
+  assert.equal(await check(local),true)
 })
 
 test("instant previews count only after an identical saved commit", async () => {
