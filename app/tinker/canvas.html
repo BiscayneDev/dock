@@ -569,6 +569,12 @@ function initDock(){
   }
   if(d.action==='compare')return compare.click()
   if(building)return
+  if(d.action==='share-source'){
+    const a=parts()[0]
+    if(canReviewVersion(a)&&a.id===d.cardId&&a.runId===d.experiment)
+      notifyDock('share-source',{cardId:a.id,experiment:a.runId,requestId:d.requestId,html:a.html})
+    return
+  }
   if(d.action==='check-design'){
     const a=parts()[0]
     if(!designCheck && a?.id===d.cardId && a?.runId===d.experiment)return checkSavedDesign(a)
@@ -1381,8 +1387,9 @@ function focusCard(a){select(a);focused=a;card(a).querySelector('iframe').srcdoc
 function pop(e,options){menu.replaceChildren();for(const [name,fn] of options){let b=document.createElement('button');b.textContent=name;b.onclick=()=>{menu.hidden=true;fn()};menu.append(b)}
  menu.hidden=false;menu.style.left=clamp(e.clientX,8,innerWidth-menu.offsetWidth-9)+'px';menu.style.top=clamp(e.clientY,8,innerHeight-menu.offsetHeight-8)+'px'}
 document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.hidden=true},true)
-function canCheckDesign(a){
- return embedded&&canvasSynced&&!revoked&&!building&&reading()&&a?.kind==='html'&&!isTracker(a)&&
+function canCheckDesign(a){return canReviewVersion(a)&&!isTracker(a)}
+function canReviewVersion(a){
+ return embedded&&canvasSynced&&!revoked&&!building&&reading()&&a?.kind==='html'&&
    !!a.runId&&readingId===a.id&&parts().length===1&&parts()[0]===a&&
    board.items.filter(v=>v.runId===a.runId).length===1
 }

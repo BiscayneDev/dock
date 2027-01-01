@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
   },
   outputFileTracingIncludes: {
     "/home": typeAssets,
+    "/s/tinker": typeAssets,
     "/tinker": ["./app/tinker/canvas.html","./app/tinker/sync.mjs", ...typeAssets],
     "/tinker/agency": ["./lib/tinker/scene.txt", "./lib/tinker/aex.txt"],
     "/api/worker/tick/pinpoint": ["./scripts/pinpoint-regression.mjs"],

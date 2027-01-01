@@ -23,10 +23,6 @@
 .bar option{background:var(--surface-2)}
 .space{flex:1}
 .compareIcon{display:none}
-@container (max-width: 320px){
- .compareIcon{display:block}
- .compareText{display:none}
-}
 @container (max-width: 460px){
  .bar{gap:2px;padding:4px}
  .bar select{width:0;flex:1;max-width:none}
@@ -58,3 +54,28 @@
 .designNote button:hover:not(:disabled){background:var(--surface-3)}
 .designNote button:disabled{opacity:.5;cursor:not-allowed}
 .designNote button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+
+.bar .shareButton{color:var(--ink);font-weight:500;background:var(--surface-3);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.bar .shareButton:hover{background:var(--line-strong)}
+@container (max-width:560px){
+ .bar .shareButton span,.compareText{display:none}
+ .compareIcon{display:block}
+}
+.shareReview{width:min(448px,calc(100vw - 32px));max-height:90dvh;overflow:auto;margin:auto;padding:24px;background:var(--surface-1);color:var(--ink);border:1px solid var(--line-strong);border-radius:16px;box-shadow:0 24px 80px #0005;font-size:14px;line-height:1.5}
+.shareReview::backdrop{background:rgb(5 18 22 / .50)}
+.shareReview header,.linkActions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.shareReview span{display:flex;align-items:center;gap:8px;font-weight:500}
+.shareReview header{font-size:13px;color:var(--ink-2)}
+.shareReview h2{font-size:23px;font-weight:600;letter-spacing:-.03em;overflow-wrap:anywhere;line-height:1.22;margin:14px 0}
+.shareReview p+p,.shareReview section p{color:var(--ink-2);font-size:13px}
+.shareReview p+p{margin-top:8px}
+.shareReview details{margin:16px 0 20px;font-size:13px}
+.shareReview summary{cursor:pointer;font-weight:500}
+.shareReview pre{max-height:180px;overflow:auto;background:var(--surface-2);padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px;font-size:12px}
+.shareReview section{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;border-top:1px solid var(--line-strong);padding-top:18px;font-size:13px}
+.shareReview button,.shareReview input{border:1px solid var(--line-strong);padding:9px 12px;border-radius:8px;font-weight:500;cursor:pointer}
+.shareReview input{flex:1;min-width:90px;font-weight:400;background:var(--surface-2);cursor:text}
+.shareReview header button{border:none;padding:6px;margin-right:-6px}
+.shareReview .primary{background:var(--ink);color:var(--surface-1)}
+.shareReview button:hover{box-shadow:0 0 0 1px var(--ink-2)}
+.shareReview :focus-visible{outline:2px solid var(--ink-2);outline-offset:2px}
