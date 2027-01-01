@@ -4,7 +4,7 @@ import {TrackerCheck} from "./TrackerCheck"
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { Link2, LockKeyhole, Share, Ellipsis, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
+import { Link2, LockKeyhole, Share, Ellipsis, ScanEye, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
 import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
@@ -471,9 +471,10 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         <div className={s.space}/>
         {!artifact.reader && <button onClick={()=>post("layout",{reader:true})}>Exit sketch</button>}
         {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking} aria-label={checking?"Checking design":"Check design"}
-          title="Check for clipped or placeholder headings and very low contrast. No build required."
+          title={checking?"Checking design…":"Check design for clipped or placeholder headings and very low contrast. No build required."}
           onClick={()=>post("check-design",{cardId:current.id,experiment:current.runId})}>
-          {checking ? "Checking…" : <span>Check<span className={s.longLabel}> design</span></span>}
+          {checking ? <LoaderCircle className={s.checkIcon} aria-hidden="true" size={16}/> : <ScanEye className={s.checkIcon} aria-hidden="true" size={16}/>}
+          <span className={s.checkText}>{checking ? "Checking…" : <>Check<span className={s.longLabel}> design</span></>}</span>
         </button>}
         {current?.compare && <button disabled={!!turn} aria-label="Compare" title="Compare versions" onClick={()=>post("compare")}>
           <GitCompareArrows className={s.compareIcon} aria-hidden="true" size={16}/><span className={s.compareText}>Compare</span>
