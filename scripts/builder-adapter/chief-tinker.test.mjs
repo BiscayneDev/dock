@@ -255,7 +255,7 @@ async function draftReview(page,prompt){
   return frame
 }
 
-async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revision){
+async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revision,share){
   const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]})
   t.after(()=>browser.close())
   const page=await browser.newPage()
@@ -288,6 +288,7 @@ async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revisi
       return json({scope,revision:++revision})
     }
     assert.ok(![crew,other].some(name=>q.postData().includes(name)),"Private team name left the board")
+    if(path==="/tinker/share"&&share)return share(q,body,json,runs)
     if(path==="/tinker/preview-check"){
       checks.push([body.runId,body.passed])
       return json({})
@@ -954,4 +955,91 @@ test("Chief rechecks an exact reopened design without sending work", {skip:!proc
     assert.deepEqual(checks,runs.map(r=>[r.runId,true]))
     assert.deepEqual(errors,[])
   }catch(error){console.log(JSON.stringify({errors,checks,confirmations,runs:runs.map(r=>r.prompt),page:await page.evaluate(()=>document.body.innerText.slice(-900))}));throw error}
+})
+
+test("Chief shares just the reviewed HTML version, rotates explicitly and revokes after reopening",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000
+},async t=>{
+  const prompt="Build me a landing page for folding lanterns."
+  const calls=[]
+  let link,unavailable=false
+  const lab=await buildLab(t,"Folding Lanterns",()=>concept(true),undefined,undefined,async (q,body,json,runs)=>{
+    const {action}=body
+    const {runId,html}=runs[0]
+    const hash=createHash("sha256").update(html).digest("hex")
+    assert.equal(q.headers()["x-tinker"],"1")
+    assert.deepEqual(body,{action,scope,conversationId:id,runId,hash,...(action==="create"?{confirm:true}:{}),
+      ...((action==="create"||action==="revoke")&&link?{shareId:link.shareId}:{})})
+    calls.push(action)
+    if(unavailable)return json({},409)
+    if(action==="create"){
+      await delay(100)
+      link={active:true,shareId:crypto.randomUUID(),expiresAt:new Date(Date.now()+604800000).toISOString()}
+      return json({...link,token:String(calls.length).repeat(64)})
+    }
+    if(action==="revoke")link=undefined
+    return json(link||{active:false})
+  })
+  const {page,runs,saved,current,ask,proof,errors}=lab
+  const share='button[aria-label="Share"]',review='dialog[aria-label="Share version"]',input=review+' input'
+  const action=text=>page.waitForFunction((s,text)=>[...document.querySelectorAll(s+" button")].find(b=>b.innerText.trim()===text&&!b.disabled&&b.getClientRects().length),{},review,text)
+  async function click(text){await (await action(text)).asElement().click()}
+  async function open(){await (await page.waitForSelector(share,{visible:true})).click();await page.waitForSelector(review+"[open]")}
+  async function close(){
+    await page.keyboard.press("Escape")
+    await page.waitForSelector(review,{hidden:true})
+    assert.equal(await page.evaluate(s=>document.activeElement.matches(s),share),true)
+  }
+  try{
+    await page.goto(origin+"/assistant?id="+id)
+    await ask(prompt)
+    await (await draftReview(page,prompt)).click("#buildDraft")
+    await saved(0)
+    await current()
+    assert.deepEqual(calls,[])
+    await open()
+    await action("Create 7-day link")
+    assert.equal(await page.$eval(review+" pre",el=>el.textContent),runs[0].html)
+    await proof("share-review")
+    await page.setViewport({width:851,height:620})
+    await proof("share-compact")
+    await page.setViewport({width:1440,height:900})
+    await close()
+    assert.deepEqual(calls,["status"])
+    unavailable=true
+    await open()
+    await action("Check status")
+    assert.equal(await page.$(input),null)
+    unavailable=false
+    await click("Check status")
+    await (await action("Create 7-day link")).asElement().click({clickCount:2})
+    await page.waitForSelector(input)
+    const url=await page.$eval(input,el=>el.value)
+    assert.equal(url,origin+"/s/tinker#"+"4".repeat(64))
+    await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async()=>{throw Error()}}}))
+    await click("Copy link")
+    await page.waitForFunction(s=>document.activeElement.matches(s)&&document.activeElement.selectionEnd===document.activeElement.value.length,{},input)
+    await close()
+    assert.ok(await page.evaluate(secret=>![location.href,document.body.innerHTML,JSON.stringify(localStorage),JSON.stringify(sessionStorage),JSON.stringify(history.state)].some(value=>value.includes(secret)),url.split("#")[1]))
+    await open()
+    await action("Replace link")
+    await proof("share-active")
+    assert.equal(await page.$(input),null)
+    await click("Replace link")
+    await click("Cancel")
+    assert.equal(calls.length,5)
+    await click("Replace link")
+    await click("Replace link")
+    await page.waitForSelector(input)
+    assert.notEqual(await page.$eval(input,el=>el.value),url)
+    await close()
+    await open()
+    await click("Stop sharing")
+    await click("Stop sharing")
+    await action("Create 7-day link")
+    assert.equal(await page.$(input),null)
+    assert.deepEqual(calls,["status","status","status","create","status","create","status","revoke"])
+    assert.equal(runs.length,1)
+    assert.deepEqual(errors,[])
+  }catch(e){throw new Error([e.message,...errors].join("\n"))}
 })

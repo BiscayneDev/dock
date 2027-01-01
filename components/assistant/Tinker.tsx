@@ -4,7 +4,7 @@ import {TrackerCheck} from "./TrackerCheck"
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { Ellipsis, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
+import { Link2, LockKeyhole, Share, Ellipsis, ScanEye, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
 import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
@@ -34,6 +34,113 @@ type Props = {
 function ComposerSlot({render,controls}:{render:Props["composer"];controls?:CanvasControls}) {
   return render(controls)
 }
+type ShareSource={id:string;runId:string;html:string;scope:string;conversationId:string}
+type ActiveLink={id:string;expires:number;url?:string}
+type ShareAction="status"|"create"|"revoke"
+
+// Mount only for a single selected, synced revision. The capability lives in
+// this dialog only, never on the board or in a message to the canvas.
+function ShareReview({source,name,version,dismiss}:{source:ShareSource;name:string;version:number;dismiss:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null)
+  const field=useRef<HTMLInputElement>(null)
+  const request=useRef<AbortController|null>(null)
+  const [active,setActive]=useState<ActiveLink>()
+  const [pending,setPending]=useState<ShareAction|undefined>("status")
+  const [problem,setProblem]=useState("")
+  const [notice,setNotice]=useState("")
+  const [confirm,setConfirm]=useState<"create"|"revoke">()
+  const {scope,conversationId,runId,html}=source
+  const submit=useCallback(async(action:ShareAction,shareId?:string)=>{
+    if(request.current)return
+    const controller=new AbortController()
+    request.current=controller
+    const timer=window.setTimeout(()=>controller.abort(),15000)
+    setPending(action);setNotice("");setProblem("");setConfirm(undefined)
+    try{
+      const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(html))
+      const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")
+      const response=await fetch("/tinker/share",{method:"POST",cache:"no-store",redirect:"error",signal:controller.signal,
+        headers:{"Content-Type":"application/json","x-tinker":"1"},
+        body:JSON.stringify({action,scope,conversationId,runId,hash,shareId,confirm:action==="create"?true:undefined})})
+      if(!response.ok)throw Error()
+      const data=await response.json()
+      if(request.current!==controller)return
+      if(data.active===false && action!=="create"){
+        setActive(undefined)
+        if(action==="revoke")setNotice("Sharing stopped. The old link no longer opens this version.")
+      }else{
+        const expires=Date.parse(data.expiresAt)
+        if(data.active!==true||action==="revoke"||!(expires>Date.now())||
+          typeof data.shareId!=="string"||!data.shareId||data.shareId===shareId||
+          (action==="create"&&(typeof data.token!=="string"||!/^[a-f0-9]{64}$/.test(data.token))))throw Error()
+        setActive({id:data.shareId,expires,url:action==="create"?location.origin+"/s/tinker#"+data.token:undefined})
+      }
+    }catch{
+      if(request.current!==controller)return
+      setActive(undefined)
+      setProblem(action==="status"?"Couldn’t verify sharing for this saved version.":"Change unconfirmed. Check the link status before trying again.")
+    }finally{
+      clearTimeout(timer)
+      if(request.current===controller){request.current=null;setPending(undefined)}
+    }
+  },[scope,conversationId,runId,html])
+  useEffect(()=>{
+    const modal=dialog.current!
+    modal.showModal()
+    const timer=window.setTimeout(()=>void submit("status"),0)
+    return ()=>{clearTimeout(timer);request.current?.abort();request.current=null;modal.close()}
+  },[submit])
+  useEffect(()=>{
+    if(!active||pending)return
+    const timer=window.setTimeout(()=>void submit("status"),Math.max(0,active.expires-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[active,pending,submit])
+  async function copy(){
+    const input=field.current
+    if(!input||!active?.url||active.expires<=Date.now())return
+    try{
+      await navigator.clipboard.writeText(active.url)
+      if(field.current===input)setNotice("Link copied.")
+    }catch{
+      if(field.current!==input)return
+      input.focus();input.select()
+      setNotice("Select Copy from the menu, or press ⌘C / Ctrl+C.")
+    }
+  }
+  function close(){dialog.current?.close();dismiss()}
+  return <dialog ref={dialog} className={s.shareReview} aria-label="Share version"
+    onCancel={event=>{event.preventDefault();close()}} onKeyDown={event=>event.stopPropagation()}>
+    <header><span><Share size={16}/> Share version {version}</span>
+      <button aria-label="Close sharing" onClick={close}><X size={18}/></button></header>
+    <h2>{name}</h2>
+    <p>Anyone with the link can use this version and see its source. Check for private details in the page and code.</p>
+    <p>Visitors start fresh. Dock excludes your chat, saved rows, progress and future edits.</p>
+    <details><summary>Review HTML</summary><pre tabIndex={0}>{html}</pre></details>
+    <section>
+      {pending?<p role="status">{pending==="create"?"Creating link…":pending==="revoke"?"Stopping sharing…":"Checking link status…"}</p>
+      :problem?<><p role="alert">{problem}</p><button onClick={()=>void submit("status")}>Check status</button></>
+      :!active?<div className={s.linkActions}><span><LockKeyhole size={15}/> No active link</span>
+        <button className={s.primary} onClick={()=>void submit("create")}>Create 7-day link</button></div>
+      :confirm?<><p>{confirm==="create"?"Replace this link with a new 7-day link?":"Stop sharing this version?"} The current link will stop working. Copies already opened can’t be recalled.</p>
+        <div className={s.linkActions}><button onClick={()=>setConfirm(undefined)}>Cancel</button>
+          <button className={s.primary} onClick={()=>void submit(confirm,active.id)}>{confirm==="create"?"Replace link":"Stop sharing"}</button></div></>
+      :<>
+        <span><Link2 size={16}/> Expires {new Date(active.expires).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"})}</span>
+        {active.url?<div className={s.linkActions}>
+          <input ref={field} aria-label="Share link" readOnly autoComplete="off" value={active.url} onFocus={e=>e.target.select()}/>
+          <button className={s.primary} onClick={copy}>Copy link</button>
+        </div>:null}
+        <p>{active.url?"Copy before closing. Dock won’t show this link again.":"Lost the link? Replace it to get a new one."}</p>
+        <div className={s.linkActions}>
+          <button onClick={()=>{setNotice("");setConfirm("revoke")}}>Stop sharing</button>
+          {!active.url&&<button onClick={()=>setConfirm("create")}>Replace link</button>}
+        </div>
+      </>}
+      {notice&&<p role="status">{notice}</p>}
+    </section>
+  </dialog>
+}
+
 type Turn = {id:string; prompt:string; agent:string; name:string}
 export function Tinker({identity,model,open,conversationId,agent,composer,input,setInput,busy,messages,refresh,scroll,children,jump,onFocusedReceipt,canvasTarget,setCanvasTarget,requested,catalogReady,onConsume,canDraftFix}:Props) {
   const binding=identity && JSON.stringify(["tinker:v1",identity.workspaceId,identity.userId,conversationId,identity.projectId])
@@ -56,6 +163,8 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   const [expanded,setExpanded]=useState(!!build)
   const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;html?:boolean;selectedRunId?:string;items:{id:string;name:string;version:number;compare:boolean;runId?:string}[]}>({current:"",tracker:false,reader:true,items:[]})
   const [revision,setRevision]=useState(0)
+  const [share,setShare]=useState<ShareSource>()
+  const shareRequest=useRef<string|undefined>(undefined)
   const [checking,setChecking]=useState<string>()
   const [designNote,setDesignNote]=useState<{scope:string;runId:string;codes:unknown}>()
   const [selectionPending,setSelectionPending]=useState(false)
@@ -127,6 +236,13 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         router.push("/inbox"+(typeof data.decision==="string"&&/^[a-f0-9-]{36}$/i.test(data.decision)?"?d="+data.decision:""))
         return
       }
+      if(data.event==="share-source"){
+        if(!shareRequest.current||shareRequest.current!==data.requestId)return
+        shareRequest.current=undefined
+        if(typeof data.html==="string"&&data.html)setShare({scope,conversationId,id:data.cardId,runId:data.experiment,html:data.html})
+        return
+      }
+      if(data.event==="sync"&&(data.text!=="Synced"||data.warning||data.revoked))shareRequest.current=undefined
       if(data.event==="artifacts"){setArtifact(data);setSelectionPending(false);return}
       if(data.event==="sync"){
         setRevision(data.revision)
@@ -229,9 +345,11 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   },[open,revising,synced,target,post])
   const selectedNote=selectedDesignAdvisory(designNote,scope,current,artifact.selectedRunId,artifact.items)
   const advisory=open && synced && artifact.reader && !turn && !error && !canvasTarget && !selectionPending && selectedNote
-  const checkable=open && synced && artifact.reader && artifact.html && !artifact.tracker && !turn && !error &&
-    !canvasTarget && !selectionPending && !requested && !advisory && current?.runId &&
+  const shareable=open && synced && artifact.reader && artifact.html && !turn && !error &&
+    !canvasTarget && !selectionPending && !requested && current?.runId &&
     current.runId===artifact.selectedRunId && revisionCards([current.runId],artifact.items).length===1
+  const checkable=shareable&&!artifact.tracker&&!advisory
+  if(share&&(!shareable||share.scope!==scope||share.id!==current?.id||share.runId!==current?.runId||share.conversationId!==conversationId))setShare(undefined)
   const mayDraft=canDraftFix && !input && !busy && !requested
   function draftFix(){
     if(!advisory || !mayDraft || submitted.current)return
@@ -353,16 +471,23 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         <div className={s.space}/>
         {!artifact.reader && <button onClick={()=>post("layout",{reader:true})}>Exit sketch</button>}
         {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking} aria-label={checking?"Checking design":"Check design"}
-          title="Check for clipped or placeholder headings and very low contrast. No build required."
+          title={checking?"Checking design…":"Check design for clipped or placeholder headings and very low contrast. No build required."}
           onClick={()=>post("check-design",{cardId:current.id,experiment:current.runId})}>
-          {checking ? "Checking…" : <span>Check<span className={s.longLabel}> design</span></span>}
+          {checking ? <LoaderCircle className={s.checkIcon} aria-hidden="true" size={16}/> : <ScanEye className={s.checkIcon} aria-hidden="true" size={16}/>}
+          <span className={s.checkText}>{checking ? "Checking…" : <>Check<span className={s.longLabel}> design</span></>}</span>
         </button>}
         {current?.compare && <button disabled={!!turn} aria-label="Compare" title="Compare versions" onClick={()=>post("compare")}>
           <GitCompareArrows className={s.compareIcon} aria-hidden="true" size={16}/><span className={s.compareText}>Compare</span>
         </button>}
+        {shareable && current && <button type="button" aria-label="Share" aria-haspopup="dialog" className={s.shareButton}
+          title={"Share version "+current.version} onClick={()=>{
+            shareRequest.current=crypto.randomUUID()
+            post("share-source",{cardId:current.id,experiment:current.runId,requestId:shareRequest.current})
+          }}><Share size={16}/><span>Share</span></button>}
         {full && <button title={sync.text} aria-label={sync.text} onClick={()=>post("sync")}>{sync.text==="Synced"?<CloudCheck size={16}/>:<LoaderCircle size={16}/>}</button>}
         {current && <button aria-label="Artifact options" title="Artifact options" onClick={()=>post("options")}><Ellipsis size={18}/></button>}
       </div>
+      {share && current && shareable && <ShareReview source={share} name={current.name} version={current.version} dismiss={()=>setShare(undefined)}/>}
       {advisory && <div className={s.designNote} data-tinker-design-note role="status">
         <span>{advisory.text}</span>
         <button type="button" disabled={!mayDraft} title={mayDraft?undefined:"Finish your current draft first"} onClick={draftFix}>Draft a fix</button>

@@ -18,6 +18,16 @@ Requires the existing Dock task queue, workspace roster, model configuration and
 
 Set `DOCK_TINKER_WORKSPACE` to the workspace UUID. The canvas and publisher require the signed-in workspace owner. The queued path asks before submission. Its default budget is 100 cents, configurable through `DOCK_TINKER_BUDGET_CENTS`. Each submission needs at least twice the per-call estimate and at most the lower of the worker cap and 2000 cents. The budget check uses estimates before inference and reported cost when available afterward. It cannot enforce a provider-side hard cap.
 
+## Share a working version
+
+In Chief, open one synced HTML build in Tinker and select **Share**. Review the page **and the HTML** before creating a link. The source may contain private text, constants or examples. Anyone with the complete link can use and copy it without a Dock account. Never use this for a secret or a live company dashboard. For member-only testing, keep using the separate private Agency release.
+
+The link opens one version for seven days. It does not follow revisions. Visitors start fresh in an isolated preview; their actions are not saved back to Dock. The response includes the saved HTML only, not the board, chat, private rows or app progress. Copy the link when it is created. Reopening Share shows expiry and management actions, not the original link. Replacing the link or stopping sharing blocks new opens of the old URL. It cannot recall content a recipient has already loaded or copied.
+
+Deployment: review and apply **only** `supabase/migrations/20270101_tinker_shares.sql` to the intended database after the Tinker board migration and before releasing this UI. It adds a service-only link registry and guards against changed or removed cards. It does not issue links or make existing work public. Use the same trusted Dock origin for creation and viewing. Do not log complete links or request bodies. Treat the URL fragment as a bearer credential.
+
+For acceptance, use a non-sensitive throwaway build and a signed-out browser. Check a real interaction and verify no saved progress appears. Then replace the link, verify the first fails, revoke the second and verify a fresh open fails. On rollback, withdraw existing links before removing the owner controls. Never assume a code rollback deletes the registry.
+
 ## Command line
 
 Use the existing Dock binary or run it from the checkout. Set `DOCK_URL` to the Dock origin and supply a scoped workspace token in `DOCK_MCP_TOKEN` through your existing secret manager. The legacy installation-wide run token and Shipyard marketplace session are separate.
