@@ -54,8 +54,9 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   const consumedDinghy = useRef(false)
   const [showDinghyNotice,setShowDinghyNotice]=useState(false)
   const [expanded,setExpanded]=useState(!!build)
-  const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;selectedRunId?:string;items:{id:string;name:string;version:number;compare:boolean;runId?:string}[]}>({current:"",tracker:false,reader:true,items:[]})
+  const [artifact,setArtifact]=useState<{current:string;tracker:boolean;reader:boolean;html?:boolean;selectedRunId?:string;items:{id:string;name:string;version:number;compare:boolean;runId?:string}[]}>({current:"",tracker:false,reader:true,items:[]})
   const [revision,setRevision]=useState(0)
+  const [checking,setChecking]=useState<string>()
   const [designNote,setDesignNote]=useState<{scope:string;runId:string;codes:unknown}>()
   const [selectionPending,setSelectionPending]=useState(false)
   const fixTarget=useRef<string[]|undefined>(undefined)
@@ -83,7 +84,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     }).catch(()=>{if(active)setError("Could not verify this canvas.")})
     return ()=>{active=false}
   },[mounted,binding])
-  if(mounted!==wasMounted){setWasMounted(mounted);setReady(false);setSelectionPending(false);setArtifact({current:"",tracker:false,reader:true,items:[]});setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
+  if(mounted!==wasMounted){setWasMounted(mounted);setChecking(undefined);setReady(false);setSelectionPending(false);setArtifact({current:"",tracker:false,reader:true,items:[]});setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
   const post=useCallback((action:string, data:Record<string,unknown>={})=>{
     frame.current?.contentWindow?.postMessage({action,...data,scope},location.origin)
   },[scope])
@@ -147,6 +148,18 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         }
         return
       }
+      if(data.event==="design-checking"){
+        setChecking(typeof data.experiment==="string" ? data.experiment : undefined)
+        return
+      }
+      if(data.event==="design-checked"){
+        if(typeof data.experiment!=="string" || !open || !synced || turn || error || selectionPending || !artifact.reader ||
+          current?.runId!==data.experiment || artifact.selectedRunId!==data.experiment ||
+          revisionCards([data.experiment],artifact.items).length!==1)return
+        setDesignNote(selectedDesignAdvisory({scope,runId:data.experiment,codes:data.designNotes},scope,current,artifact.selectedRunId,artifact.items)
+          ? {scope,runId:data.experiment,codes:data.designNotes} : undefined)
+        return
+      }
       if(data.event==="ready"){setReady(true);setError("");setSelection(data.selection);return}
       if(data.event==="selection"){setSelection(data.selection);return}
       if(data.event==="draft"){setExpanded(false);setInput(data.text);focus();return}
@@ -177,7 +190,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     window.addEventListener("message",receive)
     if(!ready)post("hello")
     return ()=>{window.clearTimeout(timer);window.removeEventListener("message",receive)}
-  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router,setCanvasTarget,open,canvasTarget])
+  },[mounted,ready,turn,conversationId,scope,setInput,refresh,scroll,post,router,setCanvasTarget,open,canvasTarget,synced,error,selectionPending,artifact,current])
   useEffect(()=>{
     if(open&&!full){requestAnimationFrame(scroll);focus()}
   },[open,messages,scroll,full])
@@ -216,6 +229,9 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   },[open,revising,synced,target,post])
   const selectedNote=selectedDesignAdvisory(designNote,scope,current,artifact.selectedRunId,artifact.items)
   const advisory=open && synced && artifact.reader && !turn && !error && !canvasTarget && !selectionPending && selectedNote
+  const checkable=open && synced && artifact.reader && artifact.html && !artifact.tracker && !turn && !error &&
+    !canvasTarget && !selectionPending && !requested && !advisory && current?.runId &&
+    current.runId===artifact.selectedRunId && revisionCards([current.runId],artifact.items).length===1
   const mayDraft=canDraftFix && !input && !busy && !requested
   function draftFix(){
     if(!advisory || !mayDraft || submitted.current)return
@@ -330,12 +346,17 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         <Link href="/artifacts" title="All saved artifacts">Tinker</Link>
         {current && <>
           <span aria-hidden="true">/</span>
-          <select aria-label="Artifact and version" value={current.id} disabled={!!turn} onChange={e=>selectArtifact(e.target.value)}>
-            {artifact.items.map(a=><option key={a.id} value={a.id}>{a.name} · v{a.version}</option>)}
+          <select aria-label="Artifact and version" title={current.name+" · v"+current.version} value={current.id} disabled={!!turn} onChange={e=>selectArtifact(e.target.value)}>
+            {artifact.items.map(a=><option key={a.id} value={a.id}>v{a.version} · {a.name}</option>)}
           </select>
         </>}
         <div className={s.space}/>
         {!artifact.reader && <button onClick={()=>post("layout",{reader:true})}>Exit sketch</button>}
+        {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking}
+          title="Check for clipped or placeholder headings and very low contrast. No build required."
+          onClick={()=>post("check-design",{cardId:current.id,experiment:current.runId})}>
+          {checking ? "Checking…" : "Check design"}
+        </button>}
         {current?.compare && <button disabled={!!turn} onClick={()=>post("compare")}>Compare</button>}
         {full && <button title={sync.text} aria-label={sync.text} onClick={()=>post("sync")}>{sync.text==="Synced"?<CloudCheck size={16}/>:<LoaderCircle size={16}/>}</button>}
         {current && <button aria-label="Artifact options" title="Artifact options" onClick={()=>post("options")}><Ellipsis size={18}/></button>}

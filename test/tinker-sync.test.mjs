@@ -88,7 +88,7 @@ test('the artifact reader shows one version without reloading or rewriting saved
   const items=[1,2].map(version=>({...note,kind:'html',version,id:'version'+version,runId:'run'+version,html:'private',appState:'private score'}))
   const before=structuredClone(items),visible=new Set()
   const nodes=items.map(({id})=>({id,classList:{toggle:(_,on)=>on?visible.add(id):visible.delete(id)}}))
-  const ctx={board:{items},parts:()=>[items[0]],world:{querySelectorAll:()=>nodes},reading:()=>true,isTracker:()=>false,notifyDock:(_,data)=>{ctx.state=data}}
+  const ctx={designCheck:null,readingId:'',board:{items},parts:()=>[items[0]],world:{querySelectorAll:()=>nodes},reading:()=>true,isTracker:()=>false,notifyDock:(_,data)=>{ctx.state=data}}
   runInNewContext(code.slice(code.indexOf('function displayArtifact('),code.indexOf('function initDock(')),ctx)
   for(const item of items){
     ctx.displayArtifact(item)
@@ -99,6 +99,15 @@ test('the artifact reader shows one version without reloading or rewriting saved
     assert.ok(!JSON.stringify(ctx.state).includes('private'))
   }
   assert.deepEqual(items,before)
+  let aborted=0
+  ctx.readingId=items[0].id
+  ctx.designCheck={abort:()=>aborted++}
+  ctx.discardDesignCheck=()=>{ctx.designCheck.abort();ctx.designCheck=null}
+  ctx.displayArtifact(items[0])
+  assert.equal(aborted,0)
+  ctx.displayArtifact(items[1])
+  assert.equal(aborted,1)
+  assert.equal(ctx.designCheck,null)
 })
 
 const canvas=readFileSync('app/tinker/canvas.html','utf8')
