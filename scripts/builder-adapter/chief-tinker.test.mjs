@@ -263,6 +263,9 @@ async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revisi
   await page.setViewport({width:1440,height:900})
   await page.setRequestInterception(true)
   const errors=[],runs=[],messages=[],checks=[],approvals=[]
+  const submissions=new Map(),lookups=[]
+  // Simulate a lost acknowledgement only *after* accepting a queued job.
+  const network={dropAccepted:false,missingReceipt:false}
   const thread={...summary,title}
   let snapshot,revision=0
   async function handle(q){
@@ -316,9 +319,26 @@ async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revisi
       const html=checkedDocument(render(!!body.input.parentRunId,body.input.prompt))
       assert.ok(html)
       runs.push({runId,...body.input,html})
-      return json({runId,agentKey:"builder",status:"queued"},202)
+      assert.match(body.approvalId,/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+      assert.ok(!submissions.has(body.approvalId),"Repeated build POST for one approval")
+      const job={runId,agentKey:"builder",status:"queued"}
+      submissions.set(body.approvalId,{input:body.input,job})
+      if(network.dropAccepted)return q.abort("connectionreset")
+      return json(job,202)
     }
-    if(body.action==="list")return json({runs:runs.map(r=>({id:r.runId,status:"succeeded"}))})
+    if(body.action==="receipt"){
+      const accepted=submissions.get(body.approvalId)
+      assert.ok(accepted,"Receipt must refer to the approved build")
+      assert.deepEqual(body.input,accepted.input)
+      lookups.push(accepted.job.runId)
+      if(network.missingReceipt)return json({error:"Receipt unavailable"},409)
+      return json(accepted.job)
+    }
+    if(body.action==="list"){
+      const found=body.runId?runs.filter(r=>r.runId===body.runId):runs.slice(-25).reverse()
+      return json({runs:found.map(r=>({id:r.runId,status:"succeeded",agent_key:"builder",
+        created_at:summary.updatedAt,spent_cents:2,budget_cents:r.budgetCents}))})
+    }
     assert.equal(body.action,"open")
     const {runId,parentRunId,html}=runs.find(r=>r.runId===body.runId)
     return json(await readRun({runId,parentRunId:parentRunId||null,html,coder:"builder"}))
@@ -359,7 +379,7 @@ async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revisi
   async function proof(name){
     if(process.env.TINKER_PROOF)await page.screenshot({path:process.env.TINKER_PROOF+"/tinker-"+name+".png"})
   }
-  return {page,ask,saved,current,reopen,proof,errors,runs,messages,checks,approvals,
+  return {page,ask,saved,current,reopen,proof,errors,runs,messages,checks,approvals,network,lookups,
     get revision(){return revision},get snapshot(){return snapshot}}
 }
 
@@ -545,6 +565,69 @@ svg{display:block;margin:1vw auto 5vw;color:#194c64;width:95%}
 coral=!coral;document.querySelector("svg").style.color=coral?"#b64031":"#194c64";
 document.querySelector("#result").textContent=coral?"02 · Coral":"01 · Atlantic blue"
 }</script></body></html>`
+
+test("Chief recovers a lost Tinker acknowledgement without a second build or invented receipt",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:45000,
+},async t=>{
+  const lab=await buildLab(t,"Folding Lanterns",concept)
+  const {page,ask,saved,current,reopen,runs,checks,approvals,messages,errors,network,lookups}=lab
+  network.dropAccepted=true
+  try{
+    await page.goto(origin+"/assistant?id="+id)
+    const idea="Spin up an idea for folding lanterns."
+    await ask(idea)
+    const frame=await draftReview(page,idea)
+    assert.equal(runs.length,0)
+    await frame.click("#buildDraft")
+    await saved(0)
+    assert.equal(runs.length,1)
+    assert.deepEqual(lookups,[runs[0].runId])
+    const original=lab.snapshot.items[0]
+    assert.equal(original.runId,runs[0].runId)
+    const preview=await current()
+    await preview.click("button")
+    assert.match(await preview.$eval("#result",el=>el.innerText),/Coral/)
+
+    // This time the revision was accepted but even its receipt is unavailable.
+    // The visible draft is not permission to send another paid build.
+    network.missingReceipt=true
+    await reopen()
+    const change="Turn that into a landing page."
+    await ask(change)
+    const send='button[aria-label="Send to Tinker"]:enabled'
+    await page.waitForSelector(send)
+    await page.click(send)
+    await page.waitForFunction(()=>[...document.querySelectorAll('[role="alert"]')].some(el=>el.innerText.includes("Recent builds")))
+    assert.equal(await page.$eval('textarea[aria-label="Tinker message"]',el=>el.value),change)
+    assert.equal(approvals.length,1)
+    assert.equal(runs.length,2)
+    assert.equal(runs[1].parentRunId,runs[0].runId)
+    assert.deepEqual(lookups,runs.map(r=>r.runId))
+    assert.deepEqual(lab.snapshot.items,[original])
+    assert.deepEqual(checks,[[runs[0].runId,true]])
+    assert.deepEqual(messages.filter(m=>m.role==="assistant").map(m=>m.meta.experiment),[runs[0].runId])
+
+    // Follow the warning through the real composer controls. The owner can open
+    // the completed revision without approving another job or editing v1.
+    await page.click('button[aria-label="Tinker controls"]')
+    const recent=await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.innerText==="Recent builds"))
+    await recent.asElement().click()
+    const canvasFrame=await (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
+    const prior=lab.revision
+    const revision=await canvasFrame.waitForFunction(prefix=>[...document.querySelectorAll("dialog[open] .chooser button")].find(b=>b.textContent.includes(prefix)),{},runs[1].runId.slice(0,8))
+    await revision.asElement().click()
+    await saved(prior)
+    assert.equal(lab.snapshot.items[1].runId,runs[1].runId)
+    assert.deepEqual(lab.snapshot.items[0],original)
+    assert.equal(await (await current()).$eval("h1",el=>el.innerText),"Pack light. Stay late.")
+    assert.equal(runs.length,2)
+    assert.equal(approvals.length,1)
+    assert.deepEqual(errors,[])
+  }catch(error){
+    t.diagnostic(JSON.stringify({errors,lookups,runs:runs.length,page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
+    throw error
+  }
+})
 
 test("Chief takes a rough concept to a landing page and starts an independent instant GTM tracker",{
   skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,

@@ -147,6 +147,7 @@ test("stale, missing, moved or transferred Tinker scopes cannot read, save, buil
     assert.ok([403,404].includes((await f.get("&expectedScope="+expected)).status))
     for(const [route,payload] of [
       ["board",read],["board",save],["runs",{action:"build"}],["runs",{action:"commit"}],
+      ["runs",{action:"receipt",approvalId:randomUUID()}],["runs",{action:"list",runId:randomUUID()}],
       ["turn",{prompt:"Build",reply:"Ready"}],["preview-check",{}],
     ]){
       const response=await f.post(route,{...payload,...patch})

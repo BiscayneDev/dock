@@ -1437,6 +1437,10 @@ function choices(title,list,fn){
 const queuedBuilds=0
 async function runRequest(action,options={},signal){
  if(revoked || (!canvasSynced && ['prepare','commit','build'].includes(action)))throw Error('Check canvas sync before building.')
+ if((action==='build'||action==='receipt')&&AbortSignal.timeout){
+   const deadline=AbortSignal.timeout(20000)
+   signal=signal&&AbortSignal.any?AbortSignal.any([signal,deadline]):deadline
+ }
  const res=await fetch('/tinker/runs',{method:'POST',signal,
   headers:{'Content-Type':'application/json','x-tinker':'1'},
   body:JSON.stringify({action,conversationId:new URLSearchParams(location.search).get('thread'),...options,scope:canvasScope})})
@@ -1490,10 +1494,11 @@ async function recentRuns(){
  try{
   const {runs}=await runRequest('list')
   if(!runs.length)return toast('No queued experiments yet')
-  choices('Recent experiments',runs.map(r=>[r.agent_key+' · '+r.status+' · '+r.id.slice(0,8),
-    new Date(r.created_at).toLocaleString()+' · '+r.spent_cents+'¢ of '+r.budget_cents+'¢','open',r]),async r=>{
+  choices('Recent builds',runs.map(r=>[r.agent_key+' · '+r.status+' · '+r.id.slice(0,8),
+    new Date(r.created_at).toLocaleString()+' · '+r.spent_cents+'¢ recorded'+
+      (['failed','cancelled','canceled','blocked'].includes(r.status)?' · final cost unconfirmed':' of '+r.budget_cents+'¢'),'open',r]),async r=>{
     if(building)return toast('A build is already being watched.')
-    if(r.status!=='succeeded')return toast('This run is '+r.status+'. Reopen Recent experiments to refresh.')
+    if(r.status!=='succeeded')return toast('This run is '+r.status+'. Reopen Recent builds to refresh.')
     building=true;controller=new AbortController();refreshPick()
     try{
       try{await openRun(r.id,undefined,controller.signal)}
@@ -1510,7 +1515,7 @@ async function recentRuns(){
 function appendRuns(){
  if(!embedded||!queuedBuilds||!canvasSynced||revoked)return
  const b=document.createElement('button')
- b.className='full';b.textContent='Recent experiments';b.onclick=recentRuns;D.append(b)
+ b.className='full';b.textContent='Recent builds';b.onclick=recentRuns;D.append(b)
 }
 // The preview doubles as the spend review for a fresh draft. Never send the
 // brief to an artifact, and never make Enter on arrival approve a second step.
@@ -1595,7 +1600,23 @@ async function queueBuild(prompt,parts,repair=false,signal,review){
  else if(!confirm(confirmation))throw Error(repair?'The version was built but failed its browser check. No repair run submitted.':'No run submitted.')
  if(signal?.aborted)throw Error('Stopped. Nothing submitted.')
  if((repair||!parent)&&(!canvasSynced||revoked))throw Error('Canvas access or sync changed. Nothing submitted.')
- return runRequest('build',{input})
+ // One approval, one run. An interrupted response may hide a committed
+ // insert. Check its exact receipt; never submit another build on our own.
+ const options={input,approvalId:uid()}
+ async function accepted(action){
+   const job=await runRequest(action,options,signal)
+   if(typeof job?.runId!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(job.runId)||typeof job.agentKey!=='string')
+     throw Error('Invalid build receipt.')
+   return job
+ }
+ try{return await accepted('build')}
+ catch{
+   if(signal?.aborted||revoked)throw Error('Stopped watching. Check Recent builds before submitting again.')
+   const checking='Checking whether Builder received your request…'
+   statusLine(checking);review?.progress(checking)
+   try{return await accepted('receipt')}
+   catch{throw Error('Couldn’t confirm the build. Check Recent builds before submitting again.')}
+ }
 }
 
 // Stay in the existing queue and revision path. Browser errors are untrusted;
@@ -1615,20 +1636,23 @@ async function repairPreview(error,signal,update,onDesign){
  return waitForBuild(job,signal,update,onDesign)
 }
 async function waitForBuild(job,signal,update,onDesign){
- update('Queued for Chief')
- for(let i=0;i<60;i++){
+ // A recovered receipt can already be terminal. Don't mark it queued
+ // or wait for another poll to open the saved version.
+ let status=job.status
+ for(let i=0;i<=60;i++){
+   if(signal.aborted||revoked)throw Error('Stopped watching this build. It may still finish in Recent builds.')
+   if(status==='succeeded'){update('Checking the preview…');return openRun(job.runId,undefined,signal,onDesign)}
+   if(['failed','cancelled','canceled','blocked'].includes(status))
+     throw Error('Builder couldn’t finish this version. Your canvas is unchanged. Check Recent builds before starting another.')
+   if(i===60)break
+   if(status==='running')update('Building with '+job.agentKey)
+   else if(!i)update('Queued for Chief')
    await new Promise(resolve=>setTimeout(resolve,5000))
-   if(signal.aborted||revoked)throw Error('Stopped watching this build. It may still finish in Recent experiments.')
-   const result=await runRequest('list').catch(()=>null)
-   const run=result?.runs.find(r=>r.id===job.runId)
-   if(signal.aborted||revoked)throw Error('Stopped watching this build. It may still finish in Recent experiments.')
-   if(!run)continue
-   if(run.status==='running')update('Building with '+job.agentKey)
-   if(run.status==='succeeded'){update('Checking the preview…');return openRun(job.runId,undefined,signal,onDesign)}
-   if(['failed','cancelled','canceled','blocked'].includes(run.status))
-     throw Error('Builder couldn’t finish this version. Your canvas is unchanged. Try again or simplify the request.')
+   if(signal.aborted||revoked)throw Error('Stopped watching this build. It may still finish in Recent builds.')
+   const result=await runRequest('list',{runId:job.runId},signal).catch(()=>null)
+   status=result?.runs?.find(r=>r.id===job.runId)?.status
  }
- throw Error('Still waiting for Builder. Check Recent experiments before sending another request.')
+ throw Error('Still waiting for Builder. Check Recent builds before sending another request.')
 }
 
 function pick(agency=false){
@@ -1640,7 +1664,7 @@ function pick(agency=false){
 function newTest(){choices('Start an experiment',[
  ['HTML playground','Write or paste code with a live preview','open','editor'],['Ink melody','Draw a line to make music','pen','sketch'],['Postcard Radio','Play a looping synth landscape','sound','radio'],['Pocket Planet','Spin a little world','globe','orbit'],['Beat Machine','Write an eight-step loop','grid','beat'],['Venture App','Try the sample partnership table','grid','table'],['Import from a file','Self-contained HTML or a Dock table JSON','upload','file']],v=>v==='editor'?editor():v==='sketch'?(use('pen'),toast('Draw a line, then choose Play drawing')):v==='file'?$('#file').click():create(v))}
 async function review(a){
- if(!a.runId)return toast('Select a saved build from Canvas → Recent experiments.')
+ if(!a.runId)return toast('Select a saved build from Canvas → Recent builds.')
  panel('Private Agency release','<b>'+esc(a.name)+'</b><p>Only this saved HTML snapshot goes to Agency. Review the source for private information before publishing.</p><details><summary>Review HTML</summary><pre style="max-height:220px;overflow:auto"></pre></details><p role=status></p><a hidden target=_blank rel=noreferrer></a><button class="ink full" disabled>Publish privately</button>')
  const button=D.querySelector('.ink'),status=D.querySelector('[role=status]'),link=D.querySelector('a')
  D.querySelector('pre').textContent=a.html

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { enqueueRun } from '../queue'
+import { enqueueRun, type EnqueueInput } from '../queue'
 import { resolveModelRef } from '../inference'
 import { SHIPYARD_AUTO_MODEL } from '../route-preview'
 import { loadRoster } from '../briefs-store'
@@ -20,7 +20,8 @@ export async function readRevision(db:SupabaseClient, actor:Actor, id:string) {
   return {runId:id,html,parentRunId:ref.parentRunId,coder:data.agent_key,requiredLabels:requiredButtons(data.payload.prompt)}
 }
 
-export async function fileExperiment(db:SupabaseClient, actor:Actor, args:Record<string,unknown>){
+export async function fileExperiment(db:SupabaseClient, actor:Actor, args:Record<string,unknown>,
+  tinkerApproval?:EnqueueInput['tinkerApproval']){
   if(process.env.DOCK_TINKER_QUEUE!=='1')throw Error('Enable Tinker on the updated worker and Dock server first')
   if(process.env.DOCK_TINKER_WORKSPACE && process.env.DOCK_TINKER_WORKSPACE!==actor.workspaceId)throw Error('Tinker is not enabled for this workspace')
   const {prompt,budgetCents,parentRunId}=parseBuild(args)
@@ -39,7 +40,7 @@ export async function fileExperiment(db:SupabaseClient, actor:Actor, args:Record
     workspaceId:actor.workspaceId,ownerId:actor.ownerId,projectId:null,agentId:null,
     target:'cloud',agentKey:coder.key,model,prompt,budgetCents,mode:'explore',
     actorKind:actor.tokenId?'agent_token':'owner',actorRef:actor.tokenId??null,
-    tinker:{version:1,chief:lead.key,parentRunId},
+    tinker:{version:1,chief:lead.key,parentRunId},tinkerApproval,
   })
   return {runId:run.id,status:run.status,agentKey:coder.key,chief:lead.key,parentRunId,budgetCents}
 }

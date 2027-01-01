@@ -18,6 +18,16 @@ Requires the existing Dock task queue, workspace roster, model configuration and
 
 Set `DOCK_TINKER_WORKSPACE` to the workspace UUID. The canvas and publisher require the signed-in workspace owner. The queued path asks before submission. Its default budget is 100 cents, configurable through `DOCK_TINKER_BUDGET_CENTS`. Each submission needs at least twice the per-call estimate and at most the lower of the worker cap and 2000 cents. The budget check uses estimates before inference and reported cost when available afterward. It cannot enforce a provider-side hard cap.
 
+## If a build is interrupted
+
+On the signed-in canvas, each budget approval gets one request ID. If the submission response goes missing, Tinker looks up that exact approval instead of submitting again. A changed request, version, budget, assignment or canvas scope cannot claim its receipt. If Dock can't confirm the run, check **Recent builds** before approving another one. Refreshing the tab does not restore a pending approval ID. Approving again creates a new, potentially billable run, even for identical text. CLI, MCP and older clients without a request ID still create a separate run per submission.
+
+All queued Tinker builds use the existing worker. The pattern comes from the [Nanocode pilot](plans/builder-blueprint.md): stable request identity, durable evidence and no blind retries. Dock does not load Nanocode in production.
+
+- Before a model call, the worker reserves one event per run and step (brief, build, optional repair). A new worker can resume before the first reservation. After a reservation without a final result, it stops rather than guessing whether the provider charged. Zero recorded spend is not proof of zero cost.
+- The worker writes validated HTML, final cumulative spend and success together. If the reply is lost, it checks the saved run. A completed version is still available even if a later activity event is missing. A response lost **before** that write cannot be reconstructed. This protects Dock's recorded spend and prevents automated redispatch for the same run, not provider-side exactly-once billing.
+- Drain old runs and replace every worker before enabling the updated canvas. Keep dispatch events until the run is terminal. Do not mix worker versions or edit active queue rows. Verify that the service client can read and filter the PostgreSQL row version (`xmin`) through PostgREST; if the read fails, no model call starts. This change needs no schema migration.
+
 ## Share a working version
 
 In Chief, open one synced HTML build in Tinker and select **Share**. Review the page **and the HTML** before creating a link. The source may contain private text, constants or examples. Anyone with the complete link can use and copy it without a Dock account. Never use this for a secret or a live company dashboard. For member-only testing, keep using the separate private Agency release.
@@ -44,7 +54,7 @@ The CLI prints JSON. Use the returned runId to check progress. A lost response i
 
 ## Review and limits
 
-Open Canvas → Recent experiments to retrieve one of the last 25 queued experiments belonging to your current user and workspace. This includes CLI submissions attributed to the same owner. Tinker loads completed HTML in an isolated preview. Its structural checks do not prove correctness. Playtest before sending any snapshot to Agency.
+Open Canvas → Recent builds to retrieve one of the last 25 queued experiments belonging to your current user and workspace. This includes CLI submissions attributed to the same owner. Tinker loads completed HTML in an isolated preview. Its structural checks do not prove correctness. Playtest before sending any snapshot to Agency.
 
 Chief delegates the brief to Designer (`designer`) on the current workspace roster. If unavailable, Tinker prefers Growth (`deal-flow`, the seeded positioning and design critic) for landing pages and positioning, and Frontend (`frontend`) for other requests. Either can cover for the other. Only a unique, non-Chief runtime key distinct from the coding agent qualifies. A display name alone never qualifies. With no eligible specialist, Chief writes the brief. Standard instant trackers use the built-in renderer without a model call.
 

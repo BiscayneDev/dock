@@ -138,6 +138,8 @@ function eventFromRow(r: Record<string, unknown>): RunEvent {
 export interface EnqueueInput {
   /** Server-generated idempotency key for a single tracker check. */
   trackerRunId?: string
+  /** One confirmed canvas action. A receipt lookup can never enqueue work. */
+  tinkerApproval?: { id: string; scope: string; lookupOnly: boolean }
   builderPilot?: boolean
   /** Trusted stable UUID reused after an ambiguous enrollment result. */
   builderRunId?: string
@@ -220,6 +222,30 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
   if (input.connector) {
     payload.connector = { connection_id: input.connector.connectionId, client_message_id: input.connector.clientMessageId }
   }
+  function checkBinding(run: TaskRun | null, runId: string): asserts run is TaskRun {
+    if (!run || run.id !== runId || run.workspaceId !== input.workspaceId || run.ownerId !== input.ownerId ||
+        run.projectId !== input.projectId || run.agentKey !== input.agentKey || run.target !== input.target ||
+        run.actorKind !== actorKind || run.actingAs !== actingAs || run.budgetCents !== input.budgetCents ||
+        run.model !== input.model || run.agentId !== input.agentId || run.actorRef !== actorRef ||
+        !isDeepStrictEqual(run.payload, payload))
+      throw new Error(input.specialist ? "Specialist run binding changed" : "Tinker run binding changed")
+  }
+  // Scope belongs in the binding, not the key: reusing one approval in
+  // another thread or after a project move must conflict, not fund a new run.
+  const approval = input.tinkerApproval
+  let approvedId: string | undefined
+  if (approval) {
+    if (!input.tinker || input.trackerRunId || input.builderPilot || input.specialist || input.briefStep ||
+        input.connector || actorKind !== "owner" || actingAs !== input.ownerId || actorRef)
+      throw Error("Invalid Tinker approval")
+    approvedId = turnKey("request", "tinker-approval", input.workspaceId, input.ownerId, approval.id)
+    payload.tinker = { ...input.tinker, approvalScope: approval.scope }
+    if (approval.lookupOnly) {
+      const prior = await getRun(supabase, approvedId)
+      checkBinding(prior, approvedId)
+      return prior
+    }
+  }
   if (input.builderPilot) {
     payload.builderPilot = true
     const context = pilotContext(supabase, { id: input.builderRunId ?? "preflight", ownerId: input.ownerId, workspaceId: input.workspaceId,
@@ -237,6 +263,7 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     .from("task_runs")
     .insert({
       ...(input.trackerRunId ? { id: input.trackerRunId } : {}),
+      ...(approvedId ? { id: approvedId } : {}),
       ...(input.specialist ? { id: input.specialist.runId, specialist_fence: input.briefId } : {}),
       workspace_id: input.workspaceId,
       owner_id: input.ownerId,
@@ -254,6 +281,11 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     })
     .select("*")
     .single()
+  if (approvedId && error?.code === "23505") {
+    const prior = await getRun(supabase, approvedId)
+    checkBinding(prior, approvedId)
+    return prior
+  }
   if (input.specialist && input.briefStep) {
     const { runId, eventId } = input.specialist
     const { events } = input.briefStep
@@ -261,12 +293,7 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     // A retry can repair a missing queue event, but never insert a second task or
     // grant a service-written receipt to an unrelated row sharing the primary key.
     const run = data ? fromRow(data as Record<string, unknown>) : await getRun(supabase, runId)
-    if (!run || run.id !== runId || run.workspaceId !== input.workspaceId || run.ownerId !== input.ownerId ||
-        run.projectId !== input.projectId || run.agentKey !== input.agentKey || run.target !== input.target ||
-        run.actorKind !== actorKind || run.actingAs !== actingAs || run.budgetCents !== input.budgetCents ||
-        run.model !== input.model || run.agentId !== input.agentId || run.actorRef !== actorRef ||
-        !isDeepStrictEqual(run.payload, payload))
-      throw new Error("Specialist run binding changed")
+    checkBinding(run, runId)
     const { error: eventError } = await events.from("task_run_events")
       .insert({ id: eventId, run_id: runId, kind: "queued", data: { target: input.target } })
     if (eventError) {
@@ -322,6 +349,16 @@ export async function claimNext(
   return claimed.data?.length === 1 ? fromRow(claimed.data[0]) : null
 }
 
+// Queue rows are editable. Verify the actual assignment, not just the lease
+// label, before using provider credentials or attaching a generated document.
+function sameTinkerAssignment(run:TaskRun, row:TaskRun) {
+  return row.id === run.id && row.workspaceId === run.workspaceId && row.ownerId === run.ownerId &&
+    row.projectId === run.projectId && row.agentId === run.agentId && row.agentKey === run.agentKey &&
+    row.attempts === run.attempts && row.target === run.target && row.model === run.model &&
+    row.budgetCents === run.budgetCents && row.actorKind === run.actorKind && row.actingAs === run.actingAs &&
+    row.actorRef === run.actorRef && isDeepStrictEqual(row.payload,run.payload)
+}
+
 /** Extend the lease. False when this worker no longer holds the run (lease expired and was taken over). */
 export async function heartbeat(
   admin: SupabaseClient,
@@ -341,6 +378,22 @@ export async function heartbeat(
   const { data, error } = await update.select("id")
   if (error) throw new Error(`heartbeat: ${error.message}`)
   return (data ?? []).length === 1
+}
+
+// PostgreSQL xmin identifies this row version, even when a concurrent edit
+// leaves updated_at untouched. Read it after the heartbeat (PostgREST cannot
+// RETURNING * plus a system column), never persist it across leases, and stop
+// before sending if the server cannot expose it.
+export async function tinkerLease(admin: SupabaseClient, run: TaskRun, workerId: string) {
+  if (!await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS, run.attempts))
+    throw Error("Lease unavailable")
+  const { data, error } = await admin.from("task_runs").select("*,xmin")
+    .eq("id",run.id).eq("workspace_id",run.workspaceId).eq("owner_id",run.ownerId)
+    .eq("lease_owner",workerId).eq("attempts",run.attempts).gt("lease_until","now")
+    .eq("status","running").eq("spent_cents",run.spentCents).maybeSingle()
+  if (error || !data || !/^[1-9][0-9]{0,9}$/.test(String(data.xmin)) || !sameTinkerAssignment(run,fromRow(data)))
+    throw Error("Tinker assignment unavailable")
+  return String(data.xmin)
 }
 
 export async function markRunning(admin: SupabaseClient, runId: string, workerId: string, attempt?: number): Promise<boolean> {
@@ -372,7 +425,7 @@ export async function parkForApproval(admin: SupabaseClient, runId: string, work
 }
 
 /** Adds spend to the run. Only the current leaseholder can meter it. */
-export async function addSpend(admin: SupabaseClient, run: TaskRun, workerId: string, cents: number): Promise<number> {
+export async function addSpend(admin: SupabaseClient, run: TaskRun, workerId: string, cents: number, version?: string): Promise<number> {
   if (cents <= 0) return run.spentCents
   const next = run.spentCents + cents
   const update = admin
@@ -381,10 +434,47 @@ export async function addSpend(admin: SupabaseClient, run: TaskRun, workerId: st
     .eq("id", run.id)
     .eq("lease_owner", workerId)
   if (run.payload.specialistReceipt === 1) update.eq("attempts", run.attempts).gt("lease_until", "now").eq("status","running")
+  if (run.payload.tinker) {
+    if (!version) throw Error("Tinker lease version required")
+    update.eq("xmin",version).eq("attempts", run.attempts).gt("lease_until", "now").eq("status","running")
+      .eq("workspace_id", run.workspaceId).eq("owner_id", run.ownerId).eq("spent_cents",run.spentCents)
+  }
   const { data, error } = await update.select("spent_cents")
   if (error) throw new Error(`spend: ${error.message}`)
   if ((data ?? []).length !== 1) throw new Error("spend: lease lost")
   return next
+}
+
+// A checked Builder result is its own checkpoint. Never save the final debit
+// first: a reclaimed lease must not pay for a document we already generated.
+// No prompt or HTML in event data or URL filters. The task row, not a separate
+// telemetry write, is the source of truth even if the PATCH response is lost.
+export async function commitTinkerResult(
+  admin: SupabaseClient, run: TaskRun, workerId: string, output: string, cents: number, version: string,
+): Promise<boolean> {
+  const next = run.spentCents + cents
+  if (!version || !output || !run.payload.tinker || !Number.isSafeInteger(cents) || cents < 0 || next > run.budgetCents)
+    throw Error("Invalid Tinker settlement")
+  const now = new Date().toISOString()
+  const update = admin.from("task_runs").update({
+    status: "succeeded", output, spent_cents: next, error: null, lease_owner: null, lease_until: null,
+    finished_at: now, updated_at: now,
+  }).eq("id", run.id).eq("workspace_id", run.workspaceId).eq("owner_id", run.ownerId)
+    .eq("xmin",version)
+    .eq("agent_key", run.agentKey).eq("model", run.model).eq("target", "cloud")
+    .eq("budget_cents", run.budgetCents).eq("spent_cents", run.spentCents)
+    .eq("lease_owner", workerId).eq("attempts", run.attempts).gt("lease_until", "now").eq("status", "running")
+  const {data,error} = await update.select("*")
+  let row: TaskRun | null
+  if (error) row = await getRun(admin,run.id)
+  else {
+    if (data?.length !== 1) return false
+    row = fromRow(data[0])
+  }
+  if (!row || !sameTinkerAssignment(run,row) || row.status !== "succeeded" ||
+      row.spentCents !== next || row.output !== output) throw Error("Unconfirmed Tinker settlement")
+  await ensureTerminalEvent(admin,row).catch(() => null)
+  return true
 }
 
 export async function complete(
@@ -437,8 +527,12 @@ export async function addEvent(
   runId: string,
   kind: string,
   data: Record<string, unknown> = {},
+  tinkerSlot?: "brief" | "build" | "repair",
 ): Promise<void> {
-  const { error } = await client.from("task_run_events").insert({ run_id: runId, kind, data })
+  // The unique event id arbitrates the dispatch across workers. Never upsert:
+  // a duplicate or unacknowledged reservation must stop before inference.
+  const id = tinkerSlot ? turnKey("request", "tinker-build", runId, tinkerSlot) : undefined
+  const { error } = await client.from("task_run_events").insert({ ...(id ? {id} : {}), run_id: runId, kind, data })
   if (error) throw new Error(`event ${kind}: ${error.message}`)
 }
 
