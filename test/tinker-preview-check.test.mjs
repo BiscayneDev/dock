@@ -132,6 +132,20 @@ test("real sandbox smoke probe separates working and inert buttons", {skip:!proc
   assert.deepEqual(await advisory(html),[])
   assert.deepEqual(await advisory(head('<h1>[Your headline here]</h1>')),["placeholder"])
   assert.deepEqual(await advisory(head('<h2>Lorem ipsum dolor sit amet, example</h2>')),["placeholder"])
+  assert.deepEqual(await advisory(head('<h1>[Your <span>headline</span> here]</h1>')),["placeholder"])
+  assert.deepEqual(await advisory(head('<h1><span style="display:none">[Your headline here]</span>Portside</h1>')),[])
+  const headline=style=>head('<h1 style="width:100px;font:24px/30px sans-serif;white-space:nowrap;'+style+'">Pack light. Stay late.</h1>')
+  assert.deepEqual(await advisory(headline("overflow:hidden")),["clipped"])
+  assert.deepEqual(await advisory(headline("overflow:clip")),["clipped"])
+  assert.deepEqual(await advisory(headline("white-space:normal;overflow:hidden;height:32px")),["clipped"])
+  for (const style of [
+    "overflow:auto", "overflow:visible", "overflow:hidden;text-overflow:ellipsis",
+    "overflow:hidden;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1",
+    "overflow:hidden;width:400px", "overflow:hidden;position:absolute;top:900px",
+    "overflow:hidden;transform:scale(.8)", "overflow:hidden;white-space:normal;line-height:22px",
+  ]) assert.deepEqual(await advisory(headline(style)),[],style)
+  assert.deepEqual(await advisory(head('<h1 style="height:24px;overflow:hidden">Pier</h1>')),[])
+
   assert.deepEqual(await advisory(head('<h1 style="display:none">[Your headline here]</h1>')),[])
   assert.deepEqual(await advisory(head('<p>[Your headline here]</p><h1>Real project title</h1>')),[])
   assert.deepEqual(await advisory(head('<h1 style="background:white;color:#eee">Secret draft title</h1>')),["contrast"])

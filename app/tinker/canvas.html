@@ -472,8 +472,16 @@ const canvasScope=/*SCOPE*/null
 let canvasSynced=false,revoked=false
 if(threaded){document.body.inert=true;document.body.style.visibility='hidden'}
 let dockTurn=null,dismissReview=null
+let designCheck=null
+function discardDesignCheck(){
+ if(!designCheck)return
+ designCheck.abort()
+ designCheck=null
+ notifyDock('design-checking',{experiment:null})
+}
 function notifyDock(event,data={}){
- if(event==='sync'&&!canvasSynced)dismissReview?.('Canvas sync changed. Review your draft again before building.')
+ if(event==='sync'&&!canvasSynced){discardDesignCheck();dismissReview?.('Canvas sync changed. Review your draft again before building.')}
+ if(event==='progress')discardDesignCheck()
  if(embedded&&!revoked)parent.postMessage({channel:'dock-canvas',scope:canvasScope,event,id:dockTurn?.id,...data},location.origin)
 }
 function selectionName(){return parts().map(a=>a.name+' · v'+a.version).join(' + ')}
@@ -481,10 +489,11 @@ function dockFields(){return dockTurn?{agent:dockTurn.agent,model:dockTurn.model
 let readingId=''
 function reading(){return document.body.classList.contains('reader')}
 function displayArtifact(a){
+ if(designCheck && (readingId!==a?.id||!reading()||parts().length!==1||parts()[0]!==a))discardDesignCheck()
  readingId=a?.id||''
  for(const node of world.querySelectorAll('article'))node.classList.toggle('current',node.id===readingId)
  const chosen=parts()
- notifyDock('artifacts',{current:readingId,tracker:isTracker(a),reader:reading(),
+ notifyDock('artifacts',{current:readingId,tracker:isTracker(a),reader:reading(),html:a?.kind==='html',
    selectedRunId:chosen.length===1?chosen[0].runId:undefined,
    items:board.items.map(c=>({id:c.id,runId:c.runId,name:c.name||'Note',version:c.version,compare:c.inputs?.length===1&&board.items.some(v=>v.id===c.inputs[0])}))})
 }
@@ -560,6 +569,11 @@ function initDock(){
   }
   if(d.action==='compare')return compare.click()
   if(building)return
+  if(d.action==='check-design'){
+    const a=parts()[0]
+    if(!designCheck && a?.id===d.cardId && a?.runId===d.experiment)return checkSavedDesign(a)
+    return
+  }
   if(d.action==='tools')return pick()
   if(d.action==='fit')return fit()
   if(d.action==='recent')return recentRuns()
@@ -863,7 +877,7 @@ function checkHTML(a,signal,requiredLabels=[]){
  return new Promise((resolve,reject)=>{
  const f=document.createElement('iframe'),tag=uid()
  f.style.cssText='position:fixed;left:-2000px;width:670px;height:440px;visibility:hidden'
- const stop=(err,codes)=>{clearTimeout(timer);window.removeEventListener('message',receive);f.remove();if(err)reject(new Error(err));else resolve(Array.isArray(codes)?['placeholder','contrast'].filter(code=>codes.includes(code)):[])}
+ const stop=(err,codes)=>{clearTimeout(timer);window.removeEventListener('message',receive);f.remove();if(err)reject(new Error(err));else resolve(Array.isArray(codes)?['placeholder','contrast','clipped'].filter(code=>codes.includes(code)):[])}
  const receive=e=>{if(e.source===f.contentWindow&&e.data?.tag===tag&&typeof e.data.issue==='string')stop(e.data.issue,e.data.designNotes)}
  const timer=setTimeout(()=>stop('Preview timed out. The original is unchanged.'),11000)
  window.addEventListener('message',receive)
@@ -920,6 +934,24 @@ function checkHTML(a,signal,requiredLabels=[]){
    const linear=color.map(n=>{const v=n/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4})
    return .2126*linear[0]+.7152*linear[1]+.0722*linear[2]
  }
+ // Compare actual text, not scrollWidth (which also counts decorations).
+ // Restrict this to plain headings that clip their own text in the preview.
+ function clippedHeadline(el,r){
+   const css=getComputedStyle(el)
+   const cuts=value=>value==='hidden'||value==='clip'
+   if(!cuts(css.overflowX)&&!cuts(css.overflowY))return false
+   if(css.display!=='block'||css.writingMode!=='horizontal-tb'||css.textOverflow!=='clip'||
+      (css.webkitLineClamp&&css.webkitLineClamp!=='none')||el.getAnimations().length||
+      css.transform!=='none'||parseFloat(css.overflowClipMargin)>0)return false
+   const range=document.createRange()
+   range.selectNodeContents(el)
+   const ink=range.getBoundingClientRect()
+   // Require some text in the box and a substantial loss, not tight leading.
+   if(ink.left>=r.right||ink.right<=r.left||ink.top>=r.bottom||ink.bottom<=r.top)return false
+   const margin=Math.max(6,parseFloat(css.fontSize)/2)
+   return (cuts(css.overflowX)&&Math.max(r.left-ink.left,ink.right-r.right)>margin)||
+     (cuts(css.overflowY)&&Math.max(r.top-ink.top,ink.bottom-r.bottom)>margin)
+ }
  function inspectDesign(){
    // Advisory only. A disposable preview has no private saved rows or state.
    const controls=Array.from(document.querySelectorAll('h1,h2,h3,button[data-smoke]')).slice(0,32)
@@ -928,8 +960,12 @@ function checkHTML(a,signal,requiredLabels=[]){
      const r=el.getBoundingClientRect()
      if(!el.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)))continue
      const text=el.innerText?.trim()
-     if(!text||el.children.length)continue
-     if(el.matches('h1,h2,h3')&&(['[your headline here]','[your title here]','[your heading here]'].includes(text.toLowerCase())||/^lorem ipsum dolor sit amet(?:[ ,.]|$)/i.test(text)))designNotes.add('placeholder')
+     if(!text)continue
+     if(el.matches('h1,h2,h3')){
+       if(['[your headline here]','[your title here]','[your heading here]'].includes(text.toLowerCase())||/^lorem ipsum dolor sit amet(?:[ ,.]|$)/i.test(text))designNotes.add('placeholder')
+       if(!el.children.length&&clippedHeadline(el,r))designNotes.add('clipped')
+     }
+     if(el.children.length)continue
      // Only direct text on a known, opaque solid backing. Skip images,
      // gradients, compositing, transparent text and ambiguous backgrounds.
      let backing=null,known=true
@@ -1345,6 +1381,46 @@ function focusCard(a){select(a);focused=a;card(a).querySelector('iframe').srcdoc
 function pop(e,options){menu.replaceChildren();for(const [name,fn] of options){let b=document.createElement('button');b.textContent=name;b.onclick=()=>{menu.hidden=true;fn()};menu.append(b)}
  menu.hidden=false;menu.style.left=clamp(e.clientX,8,innerWidth-menu.offsetWidth-9)+'px';menu.style.top=clamp(e.clientY,8,innerHeight-menu.offsetHeight-8)+'px'}
 document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.hidden=true},true)
+function canCheckDesign(a){
+ return embedded&&canvasSynced&&!revoked&&!building&&reading()&&a?.kind==='html'&&!isTracker(a)&&
+   !!a.runId&&readingId===a.id&&parts().length===1&&parts()[0]===a&&
+   board.items.filter(v=>v.runId===a.runId).length===1
+}
+async function checkSavedDesign(a){
+ if(!canCheckDesign(a))return
+ const check=new AbortController(),html=a.html,runId=a.runId
+ designCheck=check
+ const current=()=>designCheck===check&&!check.signal.aborted&&canCheckDesign(a)&&a.html===html&&a.runId===runId
+ const matches=saved=>saved.runId===runId&&saved.html===html
+ notifyDock('design-checking',{experiment:runId})
+ const timeout=setTimeout(()=>{
+   if(!current())return
+   discardDesignCheck()
+   toast('The design check timed out. Try again.')
+ },20000)
+ try{
+   const saved=await runRequest('open',{runId},check.signal)
+   if(!current())return
+   if(!matches(saved))throw Error()
+   // The disposable check reads only the authorized run HTML; no live rows,
+   // local progress, state bridge, or new run is involved.
+   const codes=await checkHTML({html:saved.html},check.signal,saved.requiredLabels??[])
+   if(!current())return
+   const stillSaved=await runRequest('open',{runId},check.signal)
+   if(!current())return
+   if(!matches(stillSaved))throw Error()
+   notifyDock('design-checked',{experiment:runId,designNotes:codes})
+   if(!codes.length)toast('No obvious heading or contrast issues spotted.')
+ }catch{
+   if(current())toast('Could not check this saved version. The original is unchanged.')
+ }finally{
+   clearTimeout(timeout)
+   if(designCheck===check){
+     designCheck=null
+     notifyDock('design-checking',{experiment:null})
+   }
+ }
+}
 function options(a,e){select(a);const note=a.kind==='note'
  pop(e,[...(isTracker(a)&&embedded?[[a.crewRead?'Stop sharing records with crew':'Let crew read saved records',()=>{a.crewRead=!a.crewRead;save();toast(a.crewRead?'Crew access enabled after sync':'Crew access removed after sync')}]]:[]),...(!note?[...(reading()?[]:[['Open full size',()=>focusCard(a)]]),['Edit HTML copy',()=>editor(a)],['Try in Agency ↗',()=>review(a)],['Invite testers',()=>invite(a)],['Download HTML',()=>download(a)],['Rename',()=>{panel('Experiment name','<form><input maxlength=50 required><button class="full blue">Save</button></form>');let field=$('dialog input');field.value=a.name;field.select();$('dialog form').onsubmit=e=>{e.preventDefault();keep();a.name=field.value.trim()||a.name;card(a).querySelector('b').textContent=a.name;D.close();save()}}]]:[]),['Duplicate',()=>fork(a)],...(['radio','orbit','beat'].includes(a.kind)?[['Remix variation',()=>fork(a,true)]]:[]),...(reading()?[['Sketch mode',()=>{document.body.classList.remove('reader');displayArtifact(a);fit()}]]:[['Straighten',()=>{keep();a.angle=0;position(a);save()}]]),['Remove',()=>{if(!reading()||confirm('Remove this artifact version?'))remove(a)}]])}
 function choices(title,list,fn){
@@ -1352,9 +1428,9 @@ function choices(title,list,fn){
  for(const [name,info,k,val] of list){const b=document.createElement('button');b.className='row';b.innerHTML='<div class=symbol>'+icon(k,23)+'</div><div><b>'+esc(name)+'</b><small>'+esc(info)+'</small></div>';b.onclick=()=>{D.close();fn(val)};$('.chooser').append(b)}
 }
 const queuedBuilds=0
-async function runRequest(action,options={}){
+async function runRequest(action,options={},signal){
  if(revoked || (!canvasSynced && ['prepare','commit','build'].includes(action)))throw Error('Check canvas sync before building.')
- const res=await fetch('/tinker/runs',{method:'POST',
+ const res=await fetch('/tinker/runs',{method:'POST',signal,
   headers:{'Content-Type':'application/json','x-tinker':'1'},
   body:JSON.stringify({action,conversationId:new URLSearchParams(location.search).get('thread'),...options,scope:canvasScope})})
  if([401,403].includes(res.status))window.dispatchEvent(new Event('tinker-access-lost'))

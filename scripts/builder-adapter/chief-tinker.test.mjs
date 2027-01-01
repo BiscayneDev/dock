@@ -255,7 +255,7 @@ async function draftReview(page,prompt){
   return frame
 }
 
-async function buildLab(t,title,render,approve=()=>true){
+async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revision){
   const browser=await puppeteer.launch({executablePath:process.env.CHROME_PATH,args:["--no-sandbox","--disable-gpu","--disable-dev-shm-usage"]})
   t.after(()=>browser.close())
   const page=await browser.newPage()
@@ -320,7 +320,7 @@ async function buildLab(t,title,render,approve=()=>true){
     if(body.action==="list")return json({runs:runs.map(r=>({id:r.runId,status:"succeeded"}))})
     assert.equal(body.action,"open")
     const {runId,parentRunId,html}=runs.find(r=>r.runId===body.runId)
-    return json({runId,parentRunId:parentRunId||null,html,coder:"builder"})
+    return json(await readRun({runId,parentRunId:parentRunId||null,html,coder:"builder"}))
   }
   page.on("pageerror",e=>errors.push(e.message))
   page.on("request",q=>handle(q).catch(e=>{errors.push(String(e));return q.abort()}))
@@ -719,6 +719,24 @@ test("Chat edits the reopened landing page, not the newer tracker or an older co
 
 // The visual advisory is not a reviewer verdict or approval. Exercise the real
 // sandbox, then the same explicit revision path used for founder-written briefs.
+async function checkVersionBar(page,proof,version){
+  for(const [width,height] of [[851,620],[890,620],[1160,760],[1440,900]]){
+    await page.setViewport({width,height})
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+    const extent=await page.$eval('select[aria-label="Artifact and version"]',el=>{
+      const bar=el.parentElement
+      const row=el.getBoundingClientRect()
+      const inRow=Array.from(bar.querySelectorAll('button')).every(b=>{
+        const rect=b.getBoundingClientRect()
+        return rect.top<row.bottom&&rect.bottom>row.top
+      })
+      return [bar.scrollWidth,bar.clientWidth,el.clientWidth,inRow]
+    })
+    if(width===890||width===851)await proof("toolbar-"+version+"-"+width)
+    assert.ok(extent[0]<=extent[1]&&extent[2]>=96&&extent[3], "Version toolbar overflow at "+width+"px: "+extent)
+  }
+}
+
 test("Chief offers an optional craft revision for visible placeholder copy",{
   skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
 },async t=>{
@@ -793,6 +811,11 @@ test("Chief offers an optional craft revision for visible placeholder copy",{
     await revised.click("button")
     assert.match(await revised.$eval("#result",el=>el.innerText),/Coral/)
     await page.waitForSelector(note,{hidden:true})
+    await (await button(page,"Check design")).asElement().click()
+    await frame.waitForFunction(()=>document.querySelector('#hint').innerText==="No obvious heading or contrast issues spotted.")
+    assert.equal(await page.$(note),null)
+    assert.equal(runs.length,2)
+    await checkVersionBar(page,proof,2)
     await proof("craft-resolved")
     await (await button(page,"Compare")).asElement().click()
     await frame.waitForSelector("#pairView",{visible:true})
@@ -811,4 +834,124 @@ test("Chief offers an optional craft revision for visible placeholder copy",{
     t.diagnostic(JSON.stringify({errors,checks,confirmations,runs:runs.map(r=>r.prompt),page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
     throw error
   }
+})
+
+test("Chief rechecks an exact reopened design without sending work", {skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000},async t=>{
+  const prompt="Build me a landing page for folding lanterns."
+  const placeholder="[Your headline here]"
+  const edit="Replace placeholder headline copy with specific, truthful product copy. Preserve the design direction, existing interactions, and saved data."
+  let confirmations=0,reads=0,mismatchAt=0
+  const lab=await buildLab(t,"Portside",revision=>revision?concept(true):concept(true).replace("Pack light. Stay late.",placeholder),()=>{confirmations++;return false},saved=>{reads++;return reads===mismatchAt?{...saved,html:saved.html+"<!-- changed -->"}:saved})
+  const {page,ask,current,proof,runs,saved,checks,messages,approvals,errors,reopen}=lab
+  const send='button[aria-label="Send to Tinker"]:enabled',sketch='textarea[aria-label="Tinker message"]'
+  const note="[data-tinker-design-note]",pick='select[aria-label="Artifact and version"]'
+  const headline=frame=>frame.$eval("h1",el=>el.innerText)
+  async function recheck(){
+    const action=await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(b=>b.innerText==="Check design"&&!b.disabled&&b.getClientRects().length))
+    await action.asElement().click()
+    return (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
+  }
+  async function hardOpen(n){
+    await page.setCacheEnabled(false)
+    await page.evaluate(()=>{localStorage.clear();sessionStorage.clear()})
+    await page.reload({waitUntil:"domcontentloaded"})
+    const open=await page.waitForFunction(n=>{
+      const cards=[...document.querySelectorAll("button")].filter(b=>b.textContent.includes("Open artifact"))
+      return cards.length===n && cards[0]
+    },{},n)
+    await open.asElement().click()
+    await page.waitForFunction((s,id)=>document.querySelector(s)?.value===id && document.body.innerText.includes("Synced"),{},pick,lab.snapshot.items[0].id)
+    const art=await current()
+    assert.equal(await headline(art),placeholder)
+    await art.click("button")
+    assert.match(await art.$eval("#result",el=>el.innerText),/Coral/)
+    assert.equal(await page.$(note),null)
+    assert.equal(runs.length,n)
+    assert.equal(messages.length,n*2)
+    assert.equal(confirmations,0)
+    assert.equal(approvals.length,0)
+  }
+  try{
+    await page.goto(origin+"/assistant?id="+id)
+    await ask(prompt)
+    await (await draftReview(page,prompt)).click("#buildDraft")
+    await saved(0)
+    const original=structuredClone(lab.snapshot.items[0])
+    const artifact=await current()
+    assert.equal(await headline(artifact),placeholder)
+    const advisory=await page.waitForSelector(note,{visible:true})
+    assert.match(await advisory.evaluate(el=>el.innerText),/placeholder/i)
+    await artifact.click("button")
+    assert.match(await artifact.$eval("#result",el=>el.innerText),/Coral/)
+    assert.deepEqual(checks,[[runs[0].runId,true]])
+    assert.equal(reads,1)
+    await hardOpen(1)
+    assert.equal(reads,2) // Receipt open only, not a design check.
+    mismatchAt=reads+1
+    const rejected=await recheck()
+    await rejected.waitForFunction(()=>document.querySelector('#hint').innerText==="Could not check this saved version. The original is unchanged.")
+    assert.equal(await page.$(note),null)
+    assert.equal(runs.length,1)
+    assert.equal(reads,mismatchAt)
+    await recheck()
+    await page.waitForSelector(note,{visible:true})
+    assert.match(await page.$eval(note,el=>el.innerText),/placeholder.*\sDraft a fix/i)
+    assert.deepEqual(lab.snapshot.items,[original])
+    assert.ok(!await page.evaluate(()=>document.body.innerText.includes("Check design")))
+    await page.click('button[aria-label="Dismiss design note"]')
+    mismatchAt=reads+2 // Saved source changed while the disposable preview was running.
+    await recheck()
+    await page.waitForFunction(()=>document.body.innerText.includes("Checking…"))
+    await page.waitForFunction(()=>document.body.innerText.includes("Check design"))
+    assert.equal(reads,mismatchAt)
+    assert.equal(await page.$(note),null)
+    await recheck()
+    await page.waitForSelector(note,{visible:true})
+    assert.equal(reads,mismatchAt+2)
+    await reopen()
+    const beforeTracker=lab.revision
+    await ask("Spin up an internal GTM tracker.")
+    await saved(beforeTracker)
+    const tracker=await current("#add")
+    const beforeEdit=lab.revision
+    await tracker.click("#add")
+    await tracker.type("#name","Marina pilot")
+    await tracker.click("#save")
+    await saved(beforeEdit)
+    const prior=structuredClone(lab.snapshot.items)
+    assert.match(prior[1].trackerState,/Marina pilot/)
+    assert.equal(prior[0].version,1)
+    assert.deepEqual(prior[0],original)
+    assert.ok(runs[1].instant)
+    assert.ok(!await page.evaluate(()=>document.body.innerText.includes("Check design")))
+    const beforeOpen=reads
+    await hardOpen(2)
+    assert.equal(reads,beforeOpen+1)
+    await checkVersionBar(page,proof,1)
+    await proof("reopened-review")
+    await recheck()
+    await page.waitForSelector(note,{visible:true})
+    assert.match(await page.$eval(note,el=>el.innerText),/placeholder.*\sDraft a fix/i)
+    assert.equal(await page.$eval(pick,el=>el.value),prior[0].id)
+    await proof("reopened-craft")
+    const fix=await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==="Draft a fix"&&!b.disabled&&b.getClientRects().length))
+    await fix.asElement().click()
+    await page.waitForSelector(send)
+    assert.equal(await page.$eval(sketch,el=>el.value),edit)
+    assert.equal(await page.$eval(pick,el=>el.value),prior[0].id)
+    assert.equal(await page.$('select[aria-label="Version to revise"]'),null)
+    assert.equal(await headline(await current()),placeholder)
+    assert.equal(confirmations,0)
+    assert.equal(runs.length,2)
+    await page.click(send)
+    await page.waitForFunction(()=>document.body.innerText.includes("No run submitted."))
+    assert.equal(confirmations,1)
+    assert.equal(runs.length,2)
+    assert.equal(approvals.length,0)
+    assert.equal(messages.length,4)
+    assert.equal(await page.$eval(sketch,el=>el.value),edit)
+    assert.deepEqual(lab.snapshot.items,prior)
+    assert.deepEqual(checks,runs.map(r=>[r.runId,true]))
+    assert.deepEqual(errors,[])
+  }catch(error){console.log(JSON.stringify({errors,checks,confirmations,runs:runs.map(r=>r.prompt),page:await page.evaluate(()=>document.body.innerText.slice(-900))}));throw error}
 })

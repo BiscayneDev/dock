@@ -194,6 +194,12 @@ test("design notes use fixed copy and only known advisory codes", () => {
     text:"Some text may be hard to read.",
     prompt:"Improve text contrast for readability. Preserve the design direction, existing interactions, and saved data."
   })
+  assert.deepEqual(designAdvisory(["clipped", "private heading"]), {
+    text:"A heading is cut off in the split preview.",
+    prompt:"Fit the full heading in the split preview by allowing wrapping and resizing its container. Preserve the design direction, existing interactions, and saved data."
+  })
+  const all=designAdvisory(["contrast","clipped","placeholder"])
+  assert.match(all.prompt,/Replace placeholder headline copy.*Improve text contrast.*Fit the full heading/)
   const both=designAdvisory(["contrast","placeholder"])
   assert.equal(both.text,"The headline looks like placeholder text and some text may be hard to read.")
   assert.match(both.prompt,/Replace placeholder headline copy.*Improve text contrast/)

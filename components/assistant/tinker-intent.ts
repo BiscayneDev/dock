@@ -122,18 +122,21 @@ export function revisionCards<T extends {runId?: string}>(targets: string[], ite
 }
 
 
-// Disposable browser checks supply only these two local advisory codes.
+// Disposable browser checks supply only local advisory codes.
 // Never interpolate artifact text or accept a prompt from a preview.
 export function designAdvisory(codes: unknown) {
   if (!Array.isArray(codes)) return undefined
   const placeholder = codes.includes("placeholder")
   const contrast = codes.includes("contrast")
-  if (!placeholder && !contrast) return undefined
-  const text = placeholder && contrast
+  const clipped = codes.includes("clipped")
+  if (!placeholder && !contrast && !clipped) return undefined
+  const copy = placeholder && contrast
     ? "The headline looks like placeholder text and some text may be hard to read."
-    : placeholder ? "The headline looks like placeholder text." : "Some text may be hard to read."
+    : placeholder ? "The headline looks like placeholder text." : contrast ? "Some text may be hard to read." : ""
+  const text = clipped ? (copy + " A heading is cut off in the split preview.").trim() : copy
   const prompt = (placeholder ? "Replace placeholder headline copy with specific, truthful product copy. " : "")
     + (contrast ? "Improve text contrast for readability. " : "")
+    + (clipped ? "Fit the full heading in the split preview by allowing wrapping and resizing its container. " : "")
     + "Preserve the design direction, existing interactions, and saved data."
   return {text, prompt}
 }
