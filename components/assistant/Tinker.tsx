@@ -4,7 +4,7 @@ import {TrackerCheck} from "./TrackerCheck"
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { Link2, LockKeyhole, Share, Ellipsis, ScanEye, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
+import { Check, Copy, Link2, LockKeyhole, Share, Ellipsis, ScanEye, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
 import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
@@ -35,7 +35,7 @@ function ComposerSlot({render,controls}:{render:Props["composer"];controls?:Canv
   return render(controls)
 }
 type ShareSource={id:string;runId:string;html:string;scope:string;conversationId:string}
-type ActiveLink={id:string;expires:number;url?:string}
+type ActiveLink={id:string;expires:number;url?:string;automaticCopy?:Promise<boolean>}
 type ShareAction="status"|"create"|"revoke"
 
 // Mount only for a single selected, synced revision. The capability lives in
@@ -44,6 +44,7 @@ function ShareReview({source,name,version,dismiss}:{source:ShareSource;name:stri
   const dialog=useRef<HTMLDialogElement>(null)
   const field=useRef<HTMLInputElement>(null)
   const request=useRef<AbortController|null>(null)
+  const handoff=useRef(0)
   const [active,setActive]=useState<ActiveLink>()
   const [pending,setPending]=useState<ShareAction|undefined>("status")
   const [problem,setProblem]=useState("")
@@ -54,8 +55,24 @@ function ShareReview({source,name,version,dismiss}:{source:ShareSource;name:stri
     if(request.current)return
     const controller=new AbortController()
     request.current=controller
+    handoff.current++
     const timer=window.setTimeout(()=>controller.abort(),15000)
     setPending(action);setNotice("");setProblem("");setConfirm(undefined)
+    // Start a deferred clipboard write inside the explicit click. WebKit
+    // loses user activation during the network round trip. Only a verified
+    // response may resolve this Blob; cancellation/failure rejects it.
+    let resolveCopy:((blob:Blob)=>void)|undefined
+    let rejectCopy:((reason?:unknown)=>void)|undefined
+    let automaticCopy:Promise<boolean>|undefined
+    if(action==="create"&&typeof ClipboardItem!=="undefined"&&typeof navigator.clipboard?.write==="function"){
+      const payload=new Promise<Blob>((resolve,reject)=>{resolveCopy=resolve;rejectCopy=reject})
+      // Some implementations reject before reading the payload.
+      void payload.catch(()=>{})
+      controller.signal.addEventListener("abort",()=>rejectCopy?.(),{once:true})
+      try{
+        automaticCopy=navigator.clipboard.write([new ClipboardItem({"text/plain":payload})]).then(()=>true,()=>false)
+      }catch{automaticCopy=Promise.resolve(false)}
+    }
     try{
       const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(html))
       const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")
@@ -65,6 +82,7 @@ function ShareReview({source,name,version,dismiss}:{source:ShareSource;name:stri
       if(!response.ok)throw Error()
       const data=await response.json()
       if(request.current!==controller)return
+      if(controller.signal.aborted)throw Error()
       if(data.active===false && action!=="create"){
         setActive(undefined)
         if(action==="revoke")setNotice("Sharing stopped. The old link no longer opens this version.")
@@ -73,13 +91,16 @@ function ShareReview({source,name,version,dismiss}:{source:ShareSource;name:stri
         if(data.active!==true||action==="revoke"||!(expires>Date.now())||
           typeof data.shareId!=="string"||!data.shareId||data.shareId===shareId||
           (action==="create"&&(typeof data.token!=="string"||!/^[a-f0-9]{64}$/.test(data.token))))throw Error()
-        setActive({id:data.shareId,expires,url:action==="create"?location.origin+"/s/tinker#"+data.token:undefined})
+        const url=action==="create"?location.origin+"/s/tinker#"+data.token:undefined
+        if(url&&dialog.current?.open&&resolveCopy)resolveCopy(new Blob([url],{type:"text/plain"}))
+        setActive({id:data.shareId,expires,url,automaticCopy})
       }
     }catch{
       if(request.current!==controller)return
       setActive(undefined)
       setProblem(action==="status"?"Couldn’t verify sharing for this saved version.":"Change unconfirmed. Check the link status before trying again.")
     }finally{
+      rejectCopy?.() // no-op once resolved; never leave a failed request waiting
       clearTimeout(timer)
       if(request.current===controller){request.current=null;setPending(undefined)}
     }
@@ -95,48 +116,79 @@ function ShareReview({source,name,version,dismiss}:{source:ShareSource;name:stri
     const timer=window.setTimeout(()=>void submit("status"),Math.max(0,active.expires-Date.now()))
     return ()=>clearTimeout(timer)
   },[active,pending,submit])
-  async function copy(){
+  // Only a successful create/replace returns a URL. A status check (including
+  // reopening the dialog) must never write to the clipboard or issue a link.
+  const deliver=useCallback(async(method:"auto"|"copy"|"share")=>{
     const input=field.current
-    if(!input||!active?.url||active.expires<=Date.now())return
+    if(!input||!active?.url||request.current||!dialog.current?.open)return
+    if(active.expires<=Date.now())return void submit("status")
+    const attempt=++handoff.current
+    const current=()=>handoff.current===attempt && field.current===input &&
+      dialog.current?.open && active.expires>Date.now()
     try{
-      await navigator.clipboard.writeText(active.url)
-      if(field.current===input)setNotice("Link copied.")
-    }catch{
-      if(field.current!==input)return
+      if(method==="share"){
+        // Never put the artifact name, prompt or source in the share sheet.
+        await navigator.share({url:active.url})
+        return
+      }
+      if(method==="auto"&&active.automaticCopy){
+        if(!await active.automaticCopy)throw Error()
+      }else await navigator.clipboard.writeText(active.url)
+      if(current())setNotice("Link copied.")
+    }catch(error){
+      if(!current())return
+      if(method==="share"){
+        if((error as Error)?.name!=="AbortError")setNotice("Couldn’t open sharing. Copy the link instead.")
+        return
+      }
       input.focus();input.select()
-      setNotice("Select Copy from the menu, or press ⌘C / Ctrl+C.")
+      setNotice(method==="auto"?"Link ready. Use Copy link or copy the selected address.":"Select Copy from the menu, or press ⌘C / Ctrl+C.")
     }
+  },[active,submit])
+  useEffect(()=>{
+    if(!active?.url)return
+    const attempt=handoff.current
+    let cancelled=false
+    queueMicrotask(()=>{if(!cancelled&&attempt===handoff.current)void deliver("auto")})
+    return ()=>{cancelled=true}
+  },[active,deliver])
+  function close(){
+    handoff.current++
+    request.current?.abort()
+    request.current=null
+    dialog.current?.close()
+    dismiss()
   }
-  function close(){dialog.current?.close();dismiss()}
   return <dialog ref={dialog} className={s.shareReview} aria-label="Share version"
     onCancel={event=>{event.preventDefault();close()}} onKeyDown={event=>event.stopPropagation()}>
     <header><span><Share size={16}/> Share version {version}</span>
       <button aria-label="Close sharing" onClick={close}><X size={18}/></button></header>
     <h2>{name}</h2>
-    <p>Anyone with the link can use this version and see its source. Check for private details in the page and code.</p>
-    <p>Visitors start fresh. Dock excludes your chat, saved rows, progress and future edits.</p>
+    <p>Anyone with the link can try this version and see its source. No sign-in needed.</p>
+    <p>Visitors start fresh, without your chat, saved rows, progress or future edits. Check the page and code for private details.</p>
     <details><summary>Review HTML</summary><pre tabIndex={0}>{html}</pre></details>
     <section>
       {pending?<p role="status">{pending==="create"?"Creating link…":pending==="revoke"?"Stopping sharing…":"Checking link status…"}</p>
       :problem?<><p role="alert">{problem}</p><button onClick={()=>void submit("status")}>Check status</button></>
-      :!active?<div className={s.linkActions}><span><LockKeyhole size={15}/> No active link</span>
-        <button className={s.primary} onClick={()=>void submit("create")}>Create 7-day link</button></div>
-      :confirm?<><p>{confirm==="create"?"Replace this link with a new 7-day link?":"Stop sharing this version?"} The current link will stop working. Copies already opened can’t be recalled.</p>
+      :!active?<div className={s.linkActions}><span><LockKeyhole size={15}/> Private · Link lasts 7 days</span>
+        <button className={s.primary} onClick={()=>void submit("create")}><Copy size={15} aria-hidden="true"/>Create &amp; copy link</button></div>
+      :confirm?<><p>{confirm==="create"?"Replace this link and copy a new 7-day link?":"Stop sharing this version?"} The current link will stop working. Copies already opened can’t be recalled.</p>
         <div className={s.linkActions}><button onClick={()=>setConfirm(undefined)}>Cancel</button>
           <button className={s.primary} onClick={()=>void submit(confirm,active.id)}>{confirm==="create"?"Replace link":"Stop sharing"}</button></div></>
       :<>
         <span><Link2 size={16}/> Expires {new Date(active.expires).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"})}</span>
         {active.url?<div className={s.linkActions}>
-          <input ref={field} aria-label="Share link" readOnly autoComplete="off" value={active.url} onFocus={e=>e.target.select()}/>
-          <button className={s.primary} onClick={copy}>Copy link</button>
+          <input ref={field} aria-label="Share link" readOnly autoComplete="off" spellCheck={false} value={active.url} onFocus={e=>e.target.select()}/>
+          <button className={s.primary} onClick={()=>void deliver("copy")}><Copy size={15} aria-hidden="true"/>Copy link</button>
         </div>:null}
-        <p>{active.url?"Copy before closing. Dock won’t show this link again.":"Lost the link? Replace it to get a new one."}</p>
+        <p>{active.url?"This link is only visible until you close this window.":"Lost the link? Replace it to get a new one."}</p>
         <div className={s.linkActions}>
-          <button onClick={()=>{setNotice("");setConfirm("revoke")}}>Stop sharing</button>
-          {!active.url&&<button onClick={()=>setConfirm("create")}>Replace link</button>}
+          <button className={s.stopSharing} onClick={()=>{handoff.current++;setNotice("");setConfirm("revoke")}}>Stop sharing</button>
+          {!active.url?<button onClick={()=>setConfirm("create")}>Replace link</button>
+            :typeof navigator.share==="function"&&<button onClick={()=>void deliver("share")}><Share size={15} aria-hidden="true"/>Share…</button>}
         </div>
       </>}
-      {notice&&<p role="status">{notice}</p>}
+      {notice&&<span className={s.linkNotice} role="status">{notice==="Link copied."&&<Check size={16} aria-hidden="true"/>}{notice}</span>}
     </section>
   </dialog>
 }

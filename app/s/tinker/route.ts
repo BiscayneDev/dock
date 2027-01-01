@@ -41,34 +41,43 @@ small{font-size:var(--type-meta);color:#d1dfda;text-align:right}
 main{margin:auto;text-align:center;padding:24px}
 h1{font:var(--type-section);letter-spacing:-.035em;margin:0}
 p{margin:8px auto;color:#46615d;max-width:40ch}
+button{margin-top:12px;min-height:44px;padding:0 20px;border:0;border-radius:9px;color:white;background:#155e50;font:var(--type-control);cursor:pointer}
+button:hover{background:#104a40}
+button:focus-visible{outline:2px solid #155e50;outline-offset:3px}
 iframe{flex:1;width:100%;min-height:0;background:white;border:none}
 </style>
 </head>
 <body>
 <header><strong><svg width="22" height="22" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true"><path d="M27 2 4 33q10-4 20-3zM31 11l13 22-16-3zM2 37q18-7 44 0L36 43H11z"/></svg>Tinker</strong>
 <small>Shared preview · Changes aren’t saved</small></header>
-<main role="status"><h1>Opening preview…</h1><p></p><noscript>Enable JavaScript to open this preview.</noscript></main>
+<main><div role="status"><h1>Opening preview…</h1><p></p></div>
+<button hidden>Try again</button><noscript>Enable JavaScript to open this preview.</noscript></main>
 <script>
-(async () => {
+(() => {
   const status = document.querySelector('main')
-  function unavailable() {
-    status.querySelector('h1').textContent = 'This preview isn’t available'
-    status.querySelector('p').textContent = 'Check that you opened the full link, or ask the sender for a new one.'
+  const retry = status.querySelector('button')
+  let token = ''
+  let pending
+  function show(title, message, canRetry = false) {
+    if (!canRetry) token = ''
+    status.querySelector('h1').textContent = title
+    status.querySelector('p').textContent = message
+    retry.hidden = !canRetry
     status.hidden = false
   }
-  try {
-    const token = location.hash.slice(1)
-    history.replaceState(null, '', '/s/tinker')
-    // Opening another link in this tab can be a fragment-only navigation.
-    window.addEventListener('hashchange', () => location.reload())
-    if (!/^[a-f0-9]{64}$/.test(token)) return unavailable()
-    const response = await fetch('/s/tinker', {
-      method:'POST', credentials:'omit', mode:'same-origin', cache:'no-store', redirect:'error',
-      headers:{'Content-Type':'application/json','X-Tinker':'1'}, body: JSON.stringify({token})
-    })
-    if (!response.ok) return unavailable()
-    const {html} = await response.json()
-    if (!html || typeof html !== 'string') return unavailable()
+  function unavailable() {
+    show('This preview isn’t available', 'Ask the sender for a new link.')
+  }
+  function transient() {
+    show('Couldn’t load the preview', 'Check your connection and try again.', true)
+  }
+  function reset() {
+    pending?.abort()
+    pending = undefined
+    document.querySelector('iframe')?.remove()
+    show('Open the full link', 'Return to the original message and open the link from there.')
+  }
+  function render(html) {
     const frame = document.createElement('iframe')
     frame.title = 'Shared Tinker project'
     frame.setAttribute('sandbox', '${INLINE_PREVIEW_SANDBOX}')
@@ -76,8 +85,51 @@ iframe{flex:1;width:100%;min-height:0;background:white;border:none}
     frame.srcdoc = ${JSON.stringify(`<!doctype html><meta http-equiv="Content-Security-Policy" content="${commonPolicy}; connect-src 'none'">`)} + html
     status.hidden = true
     document.body.append(frame)
-    window.addEventListener('pagehide', () => { frame.remove(); unavailable() }, {once:true})
-  } catch { unavailable() }
+  }
+  async function load() {
+    if (!token || pending) return
+    retry.hidden = true
+    status.querySelector('h1').textContent = 'Opening preview…'
+    status.querySelector('p').textContent = ''
+    const request = pending = new AbortController()
+    const timer = setTimeout(() => request.abort(), 15000)
+    try {
+      const response = await fetch('/s/tinker', {
+        method:'POST', credentials:'omit', mode:'same-origin', cache:'no-store', redirect:'error',
+        headers:{'Content-Type':'application/json','X-Tinker':'1'}, body: JSON.stringify({token}), signal:request.signal
+      })
+      if (pending !== request) return
+      if (response.status >= 500) return transient()
+      if (!response.ok) return unavailable()
+      const {html} = await response.json()
+      if (pending !== request) return
+      token = ''
+      if (!html || typeof html !== 'string') return unavailable()
+      render(html)
+    } catch (error) {
+      if (pending === request) {
+        if (token && (request.signal.aborted || error instanceof TypeError)) transient()
+        else unavailable()
+      }
+    } finally {
+      clearTimeout(timer)
+      if (pending === request) pending = undefined
+    }
+  }
+  function openLink() {
+    reset()
+    try {
+      const fragment = location.hash.slice(1)
+      history.replaceState(null, '', '/s/tinker')
+      if (!/^[a-f0-9]{64}$/.test(fragment)) return
+      token = fragment
+      load()
+    } catch { unavailable() }
+  }
+  retry.addEventListener('click', load)
+  window.addEventListener('pagehide', reset)
+  window.addEventListener('hashchange', openLink)
+  openLink()
 })()
 </script>
 </body>

@@ -81,9 +81,17 @@
 .shareReview summary{cursor:pointer;font-weight:500}
 .shareReview pre{max-height:180px;overflow:auto;background:var(--surface-2);padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px;font-size:12px}
 .shareReview section{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;border-top:1px solid var(--line-strong);padding-top:18px;font-size:13px}
+.shareReview button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
 .shareReview button,.shareReview input{border:1px solid var(--line-strong);padding:9px 12px;border-radius:8px;font-weight:500;cursor:pointer}
 .shareReview input{flex:1;min-width:90px;font-weight:400;background:var(--surface-2);cursor:text}
 .shareReview header button{border:none;padding:6px;margin-right:-6px}
+.shareReview .stopSharing{border-color:transparent;color:var(--ink-2);margin-left:-12px}
+.shareReview .linkNotice{border-top:1px solid var(--line);padding-top:12px}
 .shareReview .primary{background:var(--ink);color:var(--surface-1)}
 .shareReview button:hover{box-shadow:0 0 0 1px var(--ink-2)}
 .shareReview :focus-visible{outline:2px solid var(--ink-2);outline-offset:2px}
+@media(max-width:460px){
+ .shareReview{padding:18px}
+ .shareReview input{flex-basis:100%;font-size:16px}
+ .shareReview .primary{flex-grow:1}
+}

@@ -962,7 +962,9 @@ test("Chief shares just the reviewed HTML version, rotates explicitly and revoke
 },async t=>{
   const prompt="Build me a landing page for folding lanterns."
   const calls=[]
-  let link,unavailable=false
+  let link,unavailable=false,requireGesture=true
+  const started=[],deferredErrors=[]
+  const gesture=Promise.withResolvers()
   const lab=await buildLab(t,"Folding Lanterns",()=>concept(true),undefined,undefined,async (q,body,json,runs)=>{
     const {action}=body
     const {runId,html}=runs[0]
@@ -973,6 +975,12 @@ test("Chief shares just the reviewed HTML version, rotates explicitly and revoke
     calls.push(action)
     if(unavailable)return json({},409)
     if(action==="create"){
+      if(requireGesture){
+        // A WebKit clipboard write must already be waiting on the token
+        // when the request settles, not started after the network response.
+        assert.equal(await Promise.race([gesture.promise.then(()=>true),delay(2500,false)]),true)
+        requireGesture=false
+      }
       await delay(100)
       link={active:true,shareId:crypto.randomUUID(),expiresAt:new Date(Date.now()+604800000).toISOString()}
       return json({...link,token:String(calls.length).repeat(64)})
@@ -982,6 +990,12 @@ test("Chief shares just the reviewed HTML version, rotates explicitly and revoke
   })
   const {page,runs,saved,current,ask,proof,errors}=lab
   const share='button[aria-label="Share"]',review='dialog[aria-label="Share version"]',input=review+' input'
+  const create="Create & copy link"
+  const copied=[],shared=[]
+  let denyCopy=false
+  const notice=text=>page.waitForFunction((selector,text)=>document.querySelector(selector)?.innerText.includes(text),{},review,text)
+  const selected=()=>page.waitForFunction(s=>document.activeElement.matches(s)&&document.activeElement.selectionStart===0&&document.activeElement.selectionEnd===document.activeElement.value.length,{},input)
+  const hasNative=()=>page.$$eval(review+" button",buttons=>buttons.some(b=>b.innerText.trim()==="Share…"))
   const action=text=>page.waitForFunction((s,text)=>[...document.querySelectorAll(s+" button")].find(b=>b.innerText.trim()===text&&!b.disabled&&b.getClientRects().length),{},review,text)
   async function click(text){await (await action(text)).asElement().click()}
   async function open(){await (await page.waitForSelector(share,{visible:true})).click();await page.waitForSelector(review+"[open]")}
@@ -997,8 +1011,39 @@ test("Chief shares just the reviewed HTML version, rotates explicitly and revoke
     await saved(0)
     await current()
     assert.deepEqual(calls,[])
+    // Exercise the real dialog but keep the clipboard and OS share sheet synthetic.
+    await page.exposeFunction("copyAttempt",value=>{copied.push(value);return !denyCopy})
+    await page.exposeFunction("nativeAttempt",value=>shared.push(value))
+    await page.exposeFunction("gestureAttempt",types=>{started.push(types);gesture.resolve()})
+    await page.exposeFunction("gestureRejected",()=>deferredErrors.push(true))
+    await page.evaluate(()=>{
+      const deferredClipboardWrite=async items=>{
+        if(items.length!==1)throw Error("Expected exactly one clipboard item")
+        await window.gestureAttempt(items[0].types)
+        try{
+          const value=await (await items[0].getType("text/plain")).text()
+          if(!await window.copyAttempt(value))throw new DOMException("Blocked","NotAllowedError")
+        }catch(error){
+          await window.gestureRejected()
+          throw error
+        }
+      }
+      window.testDeferredClipboardWrite=deferredClipboardWrite
+      Object.defineProperties(navigator,{
+        clipboard:{value:{write:deferredClipboardWrite,async writeText(value){
+          if(!await window.copyAttempt(value))throw new DOMException("Blocked","NotAllowedError")
+        }}},
+        share:{configurable:true,value:async data=>{
+          const attempt=await window.nativeAttempt(data)
+          window.nativeDone=true
+          throw new DOMException("Not sent",attempt===1?"AbortError":"NotAllowedError")
+        }},
+      })
+    })
     await open()
-    await action("Create 7-day link")
+    await action(create)
+    assert.match(await page.$eval(review,el=>el.innerText),/7[ -]days?\b/i)
+    assert.equal(await hasNative(),false)
     assert.equal(await page.$eval(review+" pre",el=>el.textContent),runs[0].html)
     await proof("share-review")
     await page.setViewport({width:851,height:620})
@@ -1012,33 +1057,79 @@ test("Chief shares just the reviewed HTML version, rotates explicitly and revoke
     assert.equal(await page.$(input),null)
     unavailable=false
     await click("Check status")
-    await (await action("Create 7-day link")).asElement().click({clickCount:2})
+    assert.deepEqual(copied,[])
+    await (await action(create)).asElement().click({clickCount:2})
     await page.waitForSelector(input)
     const url=await page.$eval(input,el=>el.value)
     assert.equal(url,origin+"/s/tinker#"+"4".repeat(64))
-    await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async()=>{throw Error()}}}))
+    await notice("Link copied.")
+    assert.deepEqual(started,[["text/plain"]])
+    assert.deepEqual(deferredErrors,[])
+    assert.deepEqual(copied,[url])
+    assert.deepEqual(shared,[])
+    await click("Share…")
+    await page.waitForFunction(()=>window.nativeDone===true)
+    await action("Share…")
+    assert.deepEqual(shared,[{url}])
+    assert.doesNotMatch(await page.$eval(review,el=>el.innerText),/couldn’t open sharing|sent|cancelled|shared successfully/i)
+    await click("Share…")
+    await notice("Couldn’t open sharing")
+    assert.deepEqual(shared,[{url},{url}])
+    assert.equal(await page.$eval(input,el=>el.value),url)
+    denyCopy=true
     await click("Copy link")
-    await page.waitForFunction(s=>document.activeElement.matches(s)&&document.activeElement.selectionEnd===document.activeElement.value.length,{},input)
+    await notice("Select Copy")
+    await selected()
+    assert.deepEqual(copied,[url,url])
     await close()
     assert.ok(await page.evaluate(secret=>![location.href,document.body.innerHTML,JSON.stringify(localStorage),JSON.stringify(sessionStorage),JSON.stringify(history.state)].some(value=>value.includes(secret)),url.split("#")[1]))
     await open()
     await action("Replace link")
     await proof("share-active")
     assert.equal(await page.$(input),null)
+    assert.equal(await hasNative(),false)
     await click("Replace link")
     await click("Cancel")
     assert.equal(calls.length,5)
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,"share",{value:undefined})
+      delete navigator.clipboard.write
+    })
     await click("Replace link")
     await click("Replace link")
     await page.waitForSelector(input)
-    assert.notEqual(await page.$eval(input,el=>el.value),url)
+    const replacement=await page.$eval(input,el=>el.value)
+    assert.notEqual(replacement,url)
+    await notice("Link ready.")
+    await selected()
+    assert.deepEqual(copied,[url,url,replacement])
+    assert.doesNotMatch(await page.$eval(review,el=>el.innerText),/Link copied/)
+    assert.equal(await hasNative(),false)
+    denyCopy=false
+    await click("Copy link")
+    await notice("Link copied.")
+    assert.deepEqual(copied,[url,url,replacement,replacement])
     await close()
     await open()
     await click("Stop sharing")
     await click("Stop sharing")
-    await action("Create 7-day link")
+    await action(create)
     assert.equal(await page.$(input),null)
     assert.deepEqual(calls,["status","status","status","create","status","create","status","revoke"])
+    // A rejected creation must not publish a URL (or blank text) to the OS,
+    // even though the deferred clipboard operation began in the gesture.
+    await page.evaluate(()=>{navigator.clipboard.write=window.testDeferredClipboardWrite})
+    unavailable=true
+    await click(create)
+    await action("Check status")
+    await page.waitForFunction(()=>!document.querySelector('dialog[aria-label="Share version"] input'))
+    await delay(200)
+    assert.deepEqual(started,[["text/plain"],["text/plain"]])
+    assert.deepEqual(deferredErrors,[true])
+    assert.deepEqual(copied,[url,url,replacement,replacement])
+    assert.deepEqual(calls,["status","status","status","create","status","create","status","revoke","create"])
+    assert.equal(link,undefined)
+    assert.doesNotMatch(await page.$eval(review,el=>el.innerText),/Link copied\.|Link ready\./)
     assert.equal(runs.length,1)
     assert.deepEqual(errors,[])
   }catch(e){throw new Error([e.message,...errors].join("\n"))}

@@ -23,6 +23,9 @@ const origin = "https://dock.example"
 const route = "/s/tinker"
 const html = `<!doctype html><html><body>
   <button onclick="this.textContent=Number(this.textContent)+1">0</button>
+  <input aria-label="Quantity" id="qty" type="number">
+  <button id="calculate" onclick="document.querySelector('output').textContent='$'+(document.querySelector('#qty').valueAsNumber*12.5).toFixed(2)">Get total</button>
+  <output></output>
   <img src="/unexpected-image">
   <script>fetch('/unexpected-request').catch(()=>{})</script>
 </body></html>`
@@ -76,10 +79,12 @@ test("a guest can use a fresh isolated copy; invalid and expired links never ren
 }, async t => {
   const {default:puppeteer} = await import("puppeteer-core")
   const requests = []
+  let failure
   const {GET,POST} = viewer(async value => value === token ? html : null)
   const server = createServer(async (req,res) => {
     requests.push({url:req.url, method:req.method, cookie:req.headers.cookie})
     if (req.url !== route) return res.writeHead(404).end()
+    if (req.method === "POST" && failure) return failure(res)
     const response = req.method === "GET" ? await GET() : await POST(new Request(url, {
       method:"POST", headers:req.headers, body:req, duplex:"half",
     }))
@@ -120,15 +125,55 @@ test("a guest can use a fresh isolated copy; invalid and expired links never ren
     })
     await frame.evaluate(()=>{ location.assign(new URL("/unexpected-navigation",document.baseURI).href) })
     await page.waitForFunction(()=>document.body.dataset.blocked==="yes")
-    if (i === 1) await page.goto("about:blank")
   }
+  // A second link in the same tab must not leave the previous preview visible.
   for (const missing of ["bad", "0".repeat(64)]) {
     await page.goto(url+"#"+missing)
-    await page.waitForFunction(()=>document.querySelector("h1").textContent.includes("isn’t available"))
+    await page.waitForFunction(title=>location.hash==="" && !document.querySelector("main").hidden &&
+      document.querySelector("h1").textContent===title, {}, missing==="bad"?"Open the full link":"This preview isn’t available")
     assert.equal(await page.$("iframe"),null)
+    assert.equal(await page.$("button:not([hidden])"),null)
     await page.goto("about:blank")
   }
   assert.equal(requests.filter(r=>r.method==="POST").length,3)
+  // No automatic retry or stored capability. Each retry takes an explicit click.
+  const waitToRetry = async () => {
+    await page.waitForSelector("button:not([hidden])")
+    assert.equal(page.url(),url)
+    assert.equal(await page.evaluate(secret=>[document.documentElement.outerHTML,JSON.stringify(history.state),
+      JSON.stringify(localStorage),JSON.stringify(sessionStorage)].some(s=>s.includes(secret)),token),false)
+    assert.equal(await page.$("iframe"),null)
+  }
+  failure=res=>res.writeHead(503).end()
+  await page.goto(url+"#"+token)
+  await waitToRetry()
+  assert.equal(requests.filter(r=>r.method==="POST").length,4)
+  failure=undefined
+  await page.setOfflineMode(true)
+  await page.click("button")
+  await waitToRetry()
+  await page.setOfflineMode(false)
+  await page.click("button")
+  const recovered=await (await page.waitForSelector("iframe")).contentFrame()
+  await recovered.waitForSelector("#qty")
+  await recovered.type("#qty","8")
+  await recovered.click("#calculate")
+  assert.equal(await recovered.$eval("output",el=>el.textContent),"$100.00")
+  assert.equal(requests.filter(r=>r.method==="POST").length,5)
+  await page.reload()
+  assert.equal(await page.$("iframe"),null)
+  assert.equal(await page.$("button:not([hidden])"),null)
+  // Simulate the page entering the back/forward cache while waiting to retry.
+  failure=res=>res.writeHead(503).end()
+  await page.goto(url+"#"+token)
+  await waitToRetry()
+  await page.evaluate(()=>{
+    dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}))
+    dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))
+    document.querySelector("button").click()
+  })
+  assert.equal(await page.$("button:not([hidden])"),null)
+  assert.equal(requests.filter(r=>r.method==="POST").length,6)
   for (const request of requests) {
     assert.equal(request.url,route)
     if (request.method==="POST") assert.equal(request.cookie,undefined)
