@@ -4,7 +4,7 @@ import {TrackerCheck} from "./TrackerCheck"
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { Ellipsis, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
+import { Ellipsis, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
 import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
@@ -352,12 +352,14 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         </>}
         <div className={s.space}/>
         {!artifact.reader && <button onClick={()=>post("layout",{reader:true})}>Exit sketch</button>}
-        {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking}
+        {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking} aria-label={checking?"Checking design":"Check design"}
           title="Check for clipped or placeholder headings and very low contrast. No build required."
           onClick={()=>post("check-design",{cardId:current.id,experiment:current.runId})}>
-          {checking ? "Checking…" : "Check design"}
+          {checking ? "Checking…" : <span>Check<span className={s.longLabel}> design</span></span>}
         </button>}
-        {current?.compare && <button disabled={!!turn} onClick={()=>post("compare")}>Compare</button>}
+        {current?.compare && <button disabled={!!turn} aria-label="Compare" title="Compare versions" onClick={()=>post("compare")}>
+          <GitCompareArrows className={s.compareIcon} aria-hidden="true" size={16}/><span className={s.compareText}>Compare</span>
+        </button>}
         {full && <button title={sync.text} aria-label={sync.text} onClick={()=>post("sync")}>{sync.text==="Synced"?<CloudCheck size={16}/>:<LoaderCircle size={16}/>}</button>}
         {current && <button aria-label="Artifact options" title="Artifact options" onClick={()=>post("options")}><Ellipsis size={18}/></button>}
       </div>

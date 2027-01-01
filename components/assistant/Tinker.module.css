@@ -22,10 +22,16 @@
 .bar select{color:var(--ink);min-width:0;max-width:55%;text-overflow:ellipsis;cursor:pointer;font-weight:500;padding:5px;border-radius:6px}
 .bar option{background:var(--surface-2)}
 .space{flex:1}
+.compareIcon{display:none}
+@container (max-width: 320px){
+ .compareIcon{display:block}
+ .compareText{display:none}
+}
 @container (max-width: 460px){
- .bar{gap:2px;padding:4px;flex-wrap:wrap}
- .bar select{min-width:100px}
- .bar a,.bar>span{display:none}
+ .bar{gap:2px;padding:4px}
+ .bar select{width:0;flex:1;max-width:none}
+ .bar button{padding-inline:5px}
+ .bar a,.bar>span,.space,.bar .longLabel{display:none}
 }
 .status{font-size:13px;margin:12px 6px;overflow-wrap:anywhere}
 .status span{display:block;max-height:60px;overflow:auto}

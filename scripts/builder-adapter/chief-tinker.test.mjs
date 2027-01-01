@@ -722,12 +722,18 @@ test("Chat edits the reopened landing page, not the newer tracker or an older co
 async function checkVersionBar(page,proof,version){
   for(const [width,height] of [[851,620],[890,620],[1160,760],[1440,900]]){
     await page.setViewport({width,height})
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
     const extent=await page.$eval('select[aria-label="Artifact and version"]',el=>{
       const bar=el.parentElement
-      return [bar.scrollWidth,bar.clientWidth,el.clientWidth]
+      const row=el.getBoundingClientRect()
+      const inRow=Array.from(bar.querySelectorAll('button')).every(b=>{
+        const rect=b.getBoundingClientRect()
+        return rect.top<row.bottom&&rect.bottom>row.top
+      })
+      return [bar.scrollWidth,bar.clientWidth,el.clientWidth,inRow]
     })
-    if(width===890)await proof("toolbar-"+version)
-    assert.ok(extent[0]<=extent[1]&&extent[2]>=96, "Version toolbar overflow at "+width+"px: "+extent)
+    if(width===890||width===851)await proof("toolbar-"+version+"-"+width)
+    assert.ok(extent[0]<=extent[1]&&extent[2]>=96&&extent[3], "Version toolbar overflow at "+width+"px: "+extent)
   }
 }
 

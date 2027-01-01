@@ -113,7 +113,7 @@ test("Dinghy link resumes a private staged idea without starting work; Send stil
     await synced()
     await expectText("")
     await page.waitForSelector(frameSelector)
-    await page.waitForFunction(()=>document.body.innerText.includes("Saved work · v1"))
+    await page.waitForFunction(()=>document.querySelector('select[aria-label="Artifact and version"]')?.selectedOptions[0]?.textContent==="v1 · Saved work")
     assert.deepEqual(actions,["prepare"])
     assert.deepEqual(errors,[])
   }catch(error){t.diagnostic(JSON.stringify({actions,errors,page:await page.evaluate(()=>document.body.innerText.slice(-600))}));throw error}
