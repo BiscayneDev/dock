@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { readFileSync } from "node:fs"
 import { tinkerIntent, isNewArtifact, offerTinkerBuild, fieldRevisionTargets, revisionTargets, revisionCards, designAdvisory, selectedDesignAdvisory } from "../components/assistant/tinker-intent.ts"
 
 const original = "Make me a Pipeline tracker of different Accelerator programs for Culper to tap into."
@@ -240,4 +241,11 @@ test("example checks are scoped to the selected version, not a reusable claim ab
   assert.match(both.prompt,/sample interaction.*Replace placeholder/)
   assert.doesNotMatch(both.prompt,/private payload/)
   assert.equal(designAdvisory(["placeholder"],"passed").text,"The headline looks like placeholder text.")
+})
+
+test("preview check remains a plain action, not a result badge",()=>{
+  const source=readFileSync("components/assistant/Tinker.tsx","utf8")
+  assert.match(source,/aria-label=\{checking\?"Checking preview":"Check preview"\}/)
+  assert.match(source,/\{checking \? "Checking…" : "Check"\}/)
+  assert.doesNotMatch(source,/Example matched|matchedExample|data-interaction=\{!checking/)
 })

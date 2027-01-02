@@ -897,7 +897,7 @@ test("Chief offers an optional craft revision for visible placeholder copy",{
     await revised.click("button")
     assert.match(await revised.$eval("#result",el=>el.innerText),/Coral/)
     await page.waitForSelector(note,{hidden:true})
-    await (await button(page,"Check design")).asElement().click()
+    await (await button(page,"Check")).asElement().click()
     await frame.waitForFunction(()=>document.querySelector('#hint').innerText==="No obvious heading or contrast issues spotted.")
     assert.equal(await page.$(note),null)
     assert.equal(runs.length,2)
@@ -933,7 +933,7 @@ test("Chief rechecks an exact reopened design without sending work", {skip:!proc
   const note="[data-tinker-design-note]",pick='select[aria-label="Artifact and version"]'
   const headline=frame=>frame.$eval("h1",el=>el.innerText)
   async function recheck(){
-    const action=await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(b=>b.innerText==="Check design"&&!b.disabled&&b.getClientRects().length))
+    const action=await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(b=>b.getAttribute("aria-label")==="Check preview"&&!b.disabled&&b.getClientRects().length))
     await action.asElement().click()
     return (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
   }
@@ -983,12 +983,12 @@ test("Chief rechecks an exact reopened design without sending work", {skip:!proc
     await page.waitForSelector(note,{visible:true})
     assert.match(await page.$eval(note,el=>el.innerText),/placeholder.*\sDraft a fix/i)
     assert.deepEqual(lab.snapshot.items,[original])
-    assert.ok(!await page.evaluate(()=>document.body.innerText.includes("Check design")))
+    assert.equal(await page.$('button[aria-label="Check preview"]'),null)
     await page.click('button[aria-label="Dismiss design note"]')
     mismatchAt=reads+2 // Saved source changed while the disposable preview was running.
     await recheck()
     await page.waitForFunction(()=>document.body.innerText.includes("Checking…"))
-    await page.waitForFunction(()=>document.body.innerText.includes("Check design"))
+    await page.waitForSelector('button[aria-label="Check preview"]:enabled',{visible:true})
     assert.equal(reads,mismatchAt)
     assert.equal(await page.$(note),null)
     await recheck()
@@ -1009,7 +1009,7 @@ test("Chief rechecks an exact reopened design without sending work", {skip:!proc
     assert.equal(prior[0].version,1)
     assert.deepEqual(prior[0],original)
     assert.ok(runs[1].instant)
-    assert.ok(!await page.evaluate(()=>document.body.innerText.includes("Check design")))
+    assert.equal(await page.$('button[aria-label="Check preview"]'),null)
     const beforeOpen=reads
     await hardOpen(2)
     assert.equal(reads,beforeOpen+1)
@@ -1230,7 +1230,15 @@ test("Founder dinner: check an example, change the price and keep the numbers ac
   const {page,ask,saved,current,proof,runs,approvals,checks,errors}=lab
   const values=frame=>frame.$$eval("input",els=>els.map(el=>Number(el.value)))
   const totals=frame=>frame.$$eval("#revenue,#balance,#seats",els=>Object.fromEntries(els.map(el=>[el.id,el.innerText])))
-  const match='[data-interaction="passed"]'
+  const check='button[aria-label="Check preview"]:enabled'
+  const passedCopy="I tried one sample input in a preview copy and got the expected result."
+  async function checkAction(){
+    const action=await page.waitForSelector(check,{visible:true})
+    assert.equal(await action.evaluate(button=>button.innerText),"Check")
+    assert.equal(await page.$('[data-interaction="passed"]'),null)
+    assert.doesNotMatch(await page.$eval("body",el=>el.innerText),/Example matched/)
+    return action
+  }
   const originalTotals={revenue:"$672",balance:"$132",seats:"20"}
   async function edit(frame,selector,value){
     const prior=lab.revision
@@ -1248,11 +1256,17 @@ test("Founder dinner: check an example, change the price and keep the numbers ac
     assert.deepEqual(await values(first),[24,35,540])
     assert.deepEqual(await totals(first),{revenue:"$840",balance:"$300",seats:"16"})
     assert.equal(lab.snapshot.items[0].appState,undefined)
-    await page.waitForSelector(match,{visible:true})
+    await checkAction()
+    await page.waitForFunction(text=>document.body.innerText.includes(text),{},passedCopy)
     await edit(first,"#price","28")
     assert.deepEqual(await totals(first),originalTotals)
     await first.click("h1")
     await proof("dinner")
+    await (await checkAction()).click()
+    const canvasFrame=await (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
+    await canvasFrame.waitForFunction(()=>document.querySelector('#hint').innerText==="One sample input matched the expected result.")
+    await checkAction()
+    assert.deepEqual(await totals(first),originalTotals)
     await edit(first,"#price","0")
     assert.equal((await totals(first)).seats,"Not possible")
     assert.doesNotMatch(await first.$eval("body",el=>el.innerText),/NaN|Infinity/)
@@ -1272,11 +1286,14 @@ test("Founder dinner: check an example, change the price and keep the numbers ac
     await edit(revised,"#sponsor","100")
     assert.deepEqual(await totals(revised),{revenue:"$672",balance:"$232",seats:"16"})
     assert.deepEqual(lab.snapshot.items[0],original)
-    await page.waitForSelector(match,{visible:true})
+    await checkAction()
+    await page.waitForFunction(text=>document.body.innerText.includes(text),{},passedCopy)
     await revised.click("h1")
     await proof("dinner-sponsored")
     await page.select('select[aria-label="Artifact and version"]',original.id)
-    await page.waitForSelector(match,{hidden:true})
+    await canvasFrame.waitForSelector('article.current[id="'+original.id+'"]')
+    await page.waitForFunction(id=>document.querySelector('select[aria-label="Artifact and version"]')?.value===id,{},original.id)
+    await checkAction()
     const restored=await current("#price")
     assert.deepEqual(await values(restored),[24,28,540])
     assert.deepEqual(await totals(restored),originalTotals)
@@ -1303,6 +1320,7 @@ test("Founder dinner: a running tool with wrong math offers an editable fix, not
   assert.equal(await tool.$eval("#balance",el=>el.innerText),"$300")
   await page.waitForSelector('[data-tinker-design-note][data-interaction="failed"]',{visible:true})
   assert.equal(await page.$('[data-interaction="passed"]'),null)
+  assert.doesNotMatch(await page.$eval("body",el=>el.innerText),/Example matched/)
   assert.deepEqual(checks,[[runs[0].runId,false]])
   await proof("dinner-draft")
   const fix=await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.innerText.trim()==="Draft a fix"))
@@ -1351,6 +1369,7 @@ for(const failedSave of [false,true])test("Recent builds recovers tested evidenc
     await page.waitForSelector('[data-tinker-design-note][data-interaction="failed"]',{visible:true})
   }
   assert.equal(await page.$('[data-interaction="passed"]'),null)
+  assert.doesNotMatch(await page.$eval("body",el=>el.innerText),/Example matched/)
   assert.deepEqual(checks,[[runs[0].runId,false]])
   assert.equal(runs.length,1)
   assert.equal(approvals.length,0)

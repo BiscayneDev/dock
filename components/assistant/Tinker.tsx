@@ -405,10 +405,6 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   },[open,revising,synced,target,post])
   const selectedNote=selectedDesignAdvisory(designNote,scope,current,artifact.selectedRunId,artifact.items)
   const advisory=open && synced && artifact.reader && !turn && !error && !canvasTarget && !selectionPending && selectedNote && "prompt" in selectedNote && selectedNote
-  const matchedExample=selectedNote?.interaction==="passed"
-  const checkTitle=matchedExample
-    ? "One Builder example matched in a preview copy. This doesn’t verify every result. Click to check this version again."
-    : "Check headings, contrast and any example in a preview copy. No build required."
   const shareable=open && synced && artifact.reader && artifact.html && !turn && !error &&
     !canvasTarget && !selectionPending && !requested && current?.runId &&
     current.runId===artifact.selectedRunId && revisionCards([current.runId],artifact.items).length===1
@@ -535,12 +531,11 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         <div className={s.space}/>
         {!artifact.reader && <button onClick={()=>post("layout",{reader:true})}>Exit sketch</button>}
         {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking}
-          data-interaction={!checking&&matchedExample?"passed":undefined}
-          aria-label={checking?"Checking preview":matchedExample?"One Builder example matched. Recheck this preview":"Check design"}
-          title={checking?"Checking preview…":checkTitle}
+          aria-label={checking?"Checking preview":"Check preview"}
+          title={checking?"Checking preview…":"Check this preview for readability and a sample interaction, if available. No new build."}
           onClick={()=>post("check-design",{cardId:current.id,experiment:current.runId})}>
           {checking ? <LoaderCircle className={s.checkIcon} aria-hidden="true" size={16}/> : <ScanEye className={s.checkIcon} aria-hidden="true" size={16}/>}
-          <span className={s.checkText}>{checking ? "Checking…" : matchedExample ? <>Example<span className={s.longLabel}> matched</span></> : <>Check<span className={s.longLabel}> design</span></>}</span>
+          <span className={s.checkText}>{checking ? "Checking…" : "Check"}</span>
         </button>}
         {current?.compare && <button disabled={!!turn} aria-label="Compare" title="Compare versions" onClick={()=>post("compare")}>
           <GitCompareArrows className={s.compareIcon} aria-hidden="true" size={16}/><span className={s.compareText}>Compare</span>

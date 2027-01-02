@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { trackerDocument } from "../lib/tinker/tracker.ts"
 import { checkedDocument } from "../lib/tinker/validate.ts"
-import { sharedRows } from "../lib/tinker/records.ts"
+import { sharedRows, readRecords } from "../lib/tinker/records.ts"
 
 const prompt = "Spin up an internal GTM tracker."
 const html = trackerDocument(prompt)
@@ -79,6 +79,18 @@ test("GTM sandbox starts with labeled examples, keeps real work and restores wit
   const initial=JSON.parse(await page.evaluate(()=>window.saves[0]))
   assert.deepEqual(initial.filter(r=>!r.example).map(r=>r.name),["Pilot group"])
   assert.equal(initial.filter(r=>r.example).length,3)
+  // Use the exact sandbox save, including examples, behind an explicit crew grant.
+  const crewNames=async()=>{
+    const canvasId="00000000-0000-4000-8000-000000000001"
+    const card={id:"tool",name:"GTM",kind:"html",html,crewRead:true,trackerState:await page.evaluate(()=>window.saves.at(-1))}
+    const db={
+      from(){return this}, select(){return this}, eq(){return this}, order(){return this},
+      limit(){return {data:[{conversation_id:canvasId,snapshot:{items:[card]}}]}},
+    }
+    const result=await readRecords(db,{workspaceId:"ws",ownerId:"owner"},{canvasId})
+    return result.tools[0].records.map(r=>r.name)
+  }
+  assert.deepEqual(await crewNames(),["Pilot group"])
   assert.equal(await frame.$eval(".row strong",el=>el.textContent),"Pilot group")
   assert.deepEqual(await frame.$$eval("nav b",els=>els.map(el=>el.textContent)),["1","1","0","0"])
   await frame.click("nav button:nth-child(2)")
@@ -97,6 +109,7 @@ test("GTM sandbox starts with labeled examples, keeps real work and restores wit
   await page.waitForFunction(()=>window.saves.length===3)
   const edited=JSON.parse(await page.evaluate(()=>window.saves.at(-1)))
   assert.deepEqual(edited.filter(r=>!r.example).map(r=>r.name),["Pilot group","Video"])
+  assert.deepEqual(await crewNames(),["Pilot group","Video"])
   await frame.click("#clear")
   await frame.click("#yes")
   await page.waitForFunction(()=>window.saves.length===4)

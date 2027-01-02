@@ -4,6 +4,7 @@ import { actionDocument, actionRows } from "../lib/tinker/actions.ts"
 import { checkedDocument } from "../lib/tinker/validate.ts"
 import { key } from "../lib/tinker/stable-id.ts"
 import { sharedRows, readRecords } from "../lib/tinker/records.ts"
+import { trackerDocument } from "../lib/tinker/tracker.ts"
 import { buildWorkerTools } from "../lib/worker-tools.ts"
 import { validBoard } from "../lib/tinker/board.ts"
 const id = key("card"),
@@ -23,7 +24,7 @@ const card = {
   trackerState: JSON.stringify(rows),
 }
 const scope = { workspaceId: "ws", ownerId: "user" }
-function mock() {
+function mock(shared = card) {
   const query = {
     select() {
       return this
@@ -45,7 +46,7 @@ function mock() {
             conversation_id: canvasId,
             revision: 3,
             snapshot: {
-              items: [card, { ...card, id: key("private"), crewRead: false }],
+              items: [shared, { ...shared, id: key("private"), crewRead: false }],
             },
           },
         ],
@@ -75,6 +76,54 @@ test("crew discovery returns only shared metadata and exact read restores data",
   const read = await readRecords(mock(), scope, { canvasId, toolId: id })
   assert.deepEqual(read.tools[0].records, rows)
   assert.ok((await readRecords(mock(), scope, { canvasId: "bad" })).error)
+})
+test("crew recommendations skip built-in examples before discovery counts and read limits", async () => {
+  const samples = [{ name: "Launch demo", example: true, notes: "x".repeat(12001) }]
+  const live = Array.from({length: 50}, (_, i) => ({
+    name: "Initiative " + i, example: false, date: "2026-12-30",
+  }))
+  const html = trackerDocument("Build a GTM tracker for Finch Studio")
+  const shared = { ...card, html, trackerState: JSON.stringify([...samples, ...live]) }
+  const admin = mock(shared)
+  const events = []
+  const tool = buildWorkerTools({
+    ...scope, mode: "plan", trackerAccess: true, admin, runId: "run",
+    recordEvent: (...args) => events.push(args),
+  }).tinker_records
+  const summary = await tool.execute({})
+  assert.equal(summary.tools.length, 1)
+  assert.equal(summary.tools[0].count, 50)
+  assert.equal(summary.tools[0].records, undefined)
+  const result = await tool.execute({ canvasId, toolId: id })
+  assert.deepEqual(result.tools[0].records, live)
+  assert.equal(result.tools[0].truncated, false)
+  assert.deepEqual(events.map(([,e]) => e.count), [50, 50])
+  assert.deepEqual(sharedRows(shared), [...samples, ...live])
+  const tooMany = mock({...shared, trackerState: JSON.stringify([...live, live[0]])})
+  const limited = (await readRecords(tooMany, scope, {canvasId})).tools[0]
+  assert.equal(limited.count, 51)
+  assert.equal(limited.truncated, true)
+  assert.equal(limited.records.length, 50)
+})
+test("example-only pipelines have zero crew records; custom and weekly rows keep their own semantics", async () => {
+  const read = async (html, data) => (await readRecords(
+    mock({...card, html, trackerState: JSON.stringify(data)}), scope, {canvasId, toolId: id},
+  )).tools[0]
+  const data = [{name:"Launch demo",example:true}]
+  const marker = '<meta name="dock-examples" content="1">'
+  const html = trackerDocument("Build a sales pipeline")
+  assert.ok(html.includes(marker))
+  const legacy = html.replace(marker, "")
+  for (const source of [legacy, html.replace("const real=rows.filter(r=>!r.example)", "const real=rows")]) {
+    const result = await read(source, data)
+    assert.equal(result.count, 0)
+    assert.deepEqual(result.records, [])
+    assert.equal(result.truncated, false)
+  }
+  const unmarked = [...data, {example:"text"}, null, "sample", {example:false}]
+  assert.deepEqual((await read('<meta name="dock-tracker" content="1">', unmarked)).records, unmarked)
+  assert.deepEqual((await read(actionDocument, rows)).records, rows)
+  assert.deepEqual((await read(html, unmarked)).records, unmarked.slice(1))
 })
 test("worker checks deny rules before reading and records only metadata", async () => {
   const events = []
