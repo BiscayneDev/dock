@@ -879,20 +879,37 @@ async function reportPreview(revision,passed){
    if(res&&res.status<500)return
  }
 }
-function checkHTML(a,signal,requiredLabels=[]){
+function checkHTML(a,signal,requiredLabels=[],sample=false){
  return new Promise((resolve,reject)=>{
  const f=document.createElement('iframe'),tag=uid()
  f.style.cssText='position:fixed;left:-2000px;width:670px;height:440px;visibility:hidden'
- const stop=(err,codes)=>{clearTimeout(timer);window.removeEventListener('message',receive);f.remove();if(err)reject(new Error(err));else resolve(Array.isArray(codes)?['placeholder','contrast','clipped'].filter(code=>codes.includes(code)):[])}
- const receive=e=>{if(e.source===f.contentWindow&&e.data?.tag===tag&&typeof e.data.issue==='string')stop(e.data.issue,e.data.designNotes)}
+ const stop=(err,codes,interaction)=>{
+   clearTimeout(timer);window.removeEventListener('message',receive);signal.removeEventListener('abort',abort);f.remove()
+   if(err)return reject(new Error(err))
+   const notes=Array.isArray(codes)?['placeholder','contrast','clipped'].filter(code=>codes.includes(code)):[]
+   // Only a fixed advisory status crosses the frame. Never serialize it into
+   // design notes, a server receipt, an authorization or an automatic retry.
+   const finish=value=>resolve(Object.defineProperty(notes,'interaction',{value}))
+   // Never turn a failed example into a failed startup check. The original
+   // click may have changed state, so exercise the sample on fresh defaults.
+   if(!sample&&interaction==='declared'){
+     checkHTML(a,signal,requiredLabels,true).then(
+       result=>finish(result.interaction==='passed'?'passed':'failed'),
+       error=>signal.aborted?reject(error):finish('failed'))
+   }else finish(sample&&interaction==='passed'?'passed':'missing')
+ }
+ const abort=()=>stop('Stopped')
+ const receive=e=>{if(e.source===f.contentWindow&&e.data?.tag===tag&&typeof e.data.issue==='string')stop(e.data.issue,e.data.designNotes,e.data.interaction)}
  const timer=setTimeout(()=>stop('Preview timed out. The original is unchanged.'),11000)
  window.addEventListener('message',receive)
- signal.addEventListener('abort',()=>stop('Stopped'),{once:true})
+ if(signal.aborted)return abort()
+ signal.addEventListener('abort',abort,{once:true})
  const bounded=Array.isArray(requiredLabels)?requiredLabels.slice(0,12).filter(label=>typeof label==='string'&&label.length>0&&label.length<=50):[]
  const labels=JSON.stringify(bounded).replaceAll('<','\\u003c')
  const probe=`<script>(()=>{
  let issue=""
- addEventListener("error",e=>issue=e.message||"Script error")
+ document.currentScript.remove()
+ addEventListener("error",()=>issue="Script error")
  addEventListener("unhandledrejection",()=>issue="Unhandled promise rejection")
  addEventListener("load",()=>setTimeout(()=>{
  const target=document.querySelector("button[data-smoke]")
@@ -992,7 +1009,7 @@ function checkHTML(a,signal,requiredLabels=[]){
  }
  // Never make advisory inspection a gate for a useful artifact.
  try{inspectDesign()}catch{}
- if(target){
+ function reveal(target){
    // Scroll real local scrollports (e.g. a wide table), not overflow:hidden.
    // Permit pages longer than the short probe, but don't pan a broken page sideways.
    for(let n=layoutParent(target);n&&n!==document.body;n=layoutParent(n)){
@@ -1005,9 +1022,16 @@ function checkHTML(a,signal,requiredLabels=[]){
    if((box.top<0||box.bottom>innerHeight)&&![document.body,document.documentElement].some(n=>['hidden','clip'].includes(getComputedStyle(n).overflowY))){
      window.scrollBy({top:(box.top+box.bottom-innerHeight)/2,behavior:'instant'})
    }
-   const r=target.getBoundingClientRect()
+ }
+ function reachable(el){
+   const r=el.getBoundingClientRect()
+   return visible(el)&&fitsButton(el)&&!el.closest('[inert],[aria-hidden=true]')&&
+     el.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))
+ }
+ if(target){
+   reveal(target)
    if(!visible(target))issue="Make the primary button visible"
-   else if(!fitsButton(target)||!target.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)))
+   else if(!reachable(target))
      issue="Primary button clipped or covered"
  }
  if(target?.matches(":disabled,[aria-disabled=true]")&&!issue)issue="Make the marked primary button usable at startup"
@@ -1020,14 +1044,57 @@ function checkHTML(a,signal,requiredLabels=[]){
  }
  checkButtons()
  try{inspectDesign()}catch{}
+ // One authored example, not a correctness oracle. No arbitrary selectors,
+ // script expressions or test values supplied from outside the artifact.
+ let interaction='missing',example=null
+ const normalize=text=>text.trim().replace(/\\s+/g,' ')
+ function tryExample(){
+   const fields=document.querySelectorAll('[data-try]'),results=document.querySelectorAll('[data-expect]')
+   if(!fields.length&&!results.length)return
+   if(!${sample?'true':'false'}){interaction='declared';return}
+   interaction='failed'
+   const field=fields[0],result=results[0]
+   if(fields.length!==1||results.length!==1||document.querySelectorAll('button[data-smoke]').length>1||
+      !field.matches('input')||!['number','range','text'].includes(field.type)||
+      field.matches(':disabled,[aria-disabled=true],[readonly]')||!result.matches('output')||result.children.length)return
+   const value=field.getAttribute('data-try'),expected=result.getAttribute('data-expect')
+   const literal=s=>s.length<=80&&s.trim()&&!/[\\x00-\\x1f\\x7f-\\x9f]/.test(s)
+   if(!literal(value)||!literal(expected)||field.value===value||normalize(result.innerText)===normalize(expected))return
+   reveal(field)
+   if(!reachable(field))return
+   field.value=value
+   if(field.value!==value||!field.validity.valid||(field.maxLength>=0&&field.value.length>field.maxLength))return
+   field.dispatchEvent(new Event('input',{bubbles:true}))
+   field.dispatchEvent(new Event('change',{bubbles:true}))
+   example={field,result,value,expected:normalize(expected)}
+ }
+ function matchesExample(){
+   const {field,result,value,expected}=example
+   if(!field.isConnected||field.value!==value||!result.isConnected||result.children.length||
+      normalize(result.innerText)!==expected)return false
+   reveal(result)
+   const css=getComputedStyle(result)
+   if(!reachable(result)||css.webkitTextFillColor==='rgba(0, 0, 0, 0)'||parseFloat(css.fontSize)===0)return false
+   const range=document.createRange()
+   range.selectNodeContents(result)
+   const r=range.getBoundingClientRect()
+   return r.width>0&&r.height>0&&result.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))&&
+     result.scrollWidth<=result.clientWidth+1&&result.scrollHeight<=result.clientHeight+1
+ }
+ if(!issue)try{tryExample()}catch{interaction='failed'}
+ if(target&&example&&!issue){
+   reveal(target)
+   if(!reachable(target)||target.matches(':disabled,[aria-disabled=true]'))issue='Make the marked primary button usable at startup'
+ }
  const before=target?snapshot():null
  if(target&&!issue)target.click()
  setTimeout(()=>{
  if(!document.body?.innerText.trim()&&!document.querySelector("canvas,svg,input,button"))issue="Empty preview"
  else if(target&&before===snapshot()&&!issue)issue="Primary button produced no visible feedback. Show the updated value on screen."
  checkButtons()
- parent.postMessage({tag:"${tag}",issue,designNotes:[...designNotes]},"*")
- },260)
+ if(example&&!issue)try{if(matchesExample())interaction='passed'}catch{}
+ parent.postMessage({interaction,tag:"${tag}",issue,designNotes:[...designNotes]},"*")
+ },example?500:260)
  },120))
 })()<\/script>`
  frame(f,{kind:'html',name:'Check',html:probe+a.html})
@@ -1069,12 +1136,18 @@ async function submitChief(e){
      review?.close()
      draft=await repairPreview(err,controller.signal,statusLine,note)
    }
-   const needsReview=advisory?.runId===draft.runId&&!!advisory.codes?.length
-   const finish=text=>notifyDock('done',{experiment:draft.runId,text,...(needsReview?{designNotes:advisory.codes}:{})})
+   const notes=advisory?.runId===draft.runId?advisory.codes:undefined
+   const interaction=notes?.interaction
    const parents=board.items.filter(a=>a.runId===draft.parentRunId&&draft.inputs?.includes(a.id))
    const parent=parents.length===1?parents[0]:null
-   if(parent)return finish(draft.name+' v'+draft.version+(needsReview?' is a draft. Review it in Tinker.':' is ready.')+' You can still open '+(parent.name===draft.name?'':parent.name+' ')+'v'+parent.version+'.')
-   return finish(draft.name+(needsReview?' is a draft. Review it in Tinker.':' is ready. Try it here and tell me what to change.'))
+   const title=draft.name+(parent?' v'+draft.version:'')
+   const outcome=interaction==='failed'?' is a draft. I couldn’t verify the example result.':
+     notes?.length?' is a draft. Review it in Tinker.':
+     interaction==='passed'?' is open. I tried one sample input in a preview copy and got the expected result.':
+     ' is open.'+(parent?'':' Try it here and tell me what to change.')
+   const previous=parent?' You can still open '+(parent.name===draft.name?'':parent.name+' ')+'v'+parent.version+'.':''
+   return notifyDock('done',{experiment:draft.runId,text:title+outcome+previous,
+     ...(notes?.length?{designNotes:[...notes]}:{}),interaction})
  }catch(err){notifyDock('failed',{text:err.message})}
  finally{review?.close();building=false;if(!revoked){refreshPick();statusLine('')}}
 }
@@ -1416,8 +1489,8 @@ async function checkSavedDesign(a){
    const stillSaved=await runRequest('open',{runId},check.signal)
    if(!current())return
    if(!matches(stillSaved))throw Error()
-   notifyDock('design-checked',{experiment:runId,designNotes:codes})
-   if(!codes.length)toast('No obvious heading or contrast issues spotted.')
+   notifyDock('design-checked',{experiment:runId,designNotes:[...codes],interaction:codes.interaction})
+   if(!codes.length&&codes.interaction!=='failed')toast(codes.interaction==='passed'?'One sample input matched the expected result.':'No obvious heading or contrast issues spotted.')
  }catch{
    if(current())toast('Could not check this saved version. The original is unchanged.')
  }finally{
@@ -1476,7 +1549,7 @@ async function openRun(runId,verified,signal,onDesign){
           throw Object.assign(Error('This version couldn’t start. Check Recent builds before submitting again.'),{previewRevision:{...revision,requiredLabels},previewIssue})
         }
         if(signal?.aborted)throw Error('Stopped watching this build.')
-        void reportPreview(revision,true).catch(()=>{})
+        void reportPreview(revision,notes?.interaction!=='failed').catch(()=>{})
       }
       // Take the latest state after preview checks, not the snapshot from
       // when the user started the build. Earlier versions remain independent.
@@ -1488,7 +1561,9 @@ async function openRun(runId,verified,signal,onDesign){
         draft.appState=parent.appState
       }
       if(signal?.aborted)throw Error('Stopped watching this build.')
-      showResult(draft);if(notes?.length)onDesign?.(runId,notes);return draft
+      showResult(draft)
+      if(notes)onDesign?.(runId,notes)
+      return draft
 }
 async function recentRuns(){
  try{
@@ -1501,11 +1576,12 @@ async function recentRuns(){
     if(r.status!=='succeeded')return toast('This run is '+r.status+'. Reopen Recent builds to refresh.')
     building=true;controller=new AbortController();refreshPick()
     try{
-      try{await openRun(r.id,undefined,controller.signal)}
+      const review=(runId,notes)=>notifyDock('design-checked',{experiment:runId,designNotes:[...notes],interaction:notes.interaction})
+      try{await openRun(r.id,undefined,controller.signal,review)}
       catch(err){
         if(!err.previewRevision)throw err
-        const draft=await repairPreview(err,controller.signal,text=>toast(text))
-        toast(draft.name+' is ready after repair.')
+        const draft=await repairPreview(err,controller.signal,text=>toast(text),review)
+        toast(draft.name+' is open. Review the new version.')
       }
     }catch(error){toast(error.message)}
     finally{building=false;refreshPick();statusLine('')}

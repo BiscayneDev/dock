@@ -8,6 +8,7 @@ import {createHash} from "node:crypto"
 import {readFileSync} from "node:fs"
 import {setTimeout as delay} from "node:timers/promises"
 import puppeteer from "puppeteer-core"
+import {dinner} from "./dinner-fixture.mjs"
 
 const origin="http://127.0.0.1:3457"
 const id="ec74df63-7920-4d60-aa23-336e20733b91"
@@ -1216,4 +1217,99 @@ test("Chief shares just the reviewed HTML version, rotates explicitly and revoke
     assert.equal(runs.length,1)
     assert.deepEqual(errors,[])
   }catch(e){throw new Error([e.message,...errors].join("\n"))}
+})
+
+// Simulated Builder source, real Chief UI. These expected numbers are the
+// independent oracle; the generated example alone does not prove the math.
+const dinnerPrompt="Make a little break-even calculator for a founder dinner. 24 paid places, $35 each, $540 in costs."
+test("Founder dinner: check an example, change the price and keep the numbers across a sponsored revision",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:65000,
+},async t=>{
+  const lab=await buildLab(t,"Founder dinner",revision=>dinner(revision))
+  const {page,ask,saved,current,proof,runs,approvals,checks,errors}=lab
+  const values=frame=>frame.$$eval("input",els=>els.map(el=>Number(el.value)))
+  const totals=frame=>frame.$$eval("#revenue,#balance,#seats",els=>Object.fromEntries(els.map(el=>[el.id,el.innerText])))
+  const match='[data-interaction="passed"]'
+  const originalTotals={revenue:"$672",balance:"$132",seats:"20"}
+  async function edit(frame,selector,value){
+    const prior=lab.revision
+    await frame.$eval(selector,el=>{el.focus();el.select()})
+    await page.keyboard.sendCharacter(value)
+    await saved(prior)
+  }
+  try{
+    await page.goto(origin+"/assistant?id="+id)
+    await ask(dinnerPrompt)
+    await (await draftReview(page,dinnerPrompt)).click("#buildDraft")
+    await saved(0)
+    const first=await current("#price")
+    // The sample in the disposable preview must not change the live tool.
+    assert.deepEqual(await values(first),[24,35,540])
+    assert.deepEqual(await totals(first),{revenue:"$840",balance:"$300",seats:"16"})
+    assert.equal(lab.snapshot.items[0].appState,undefined)
+    await page.waitForSelector(match,{visible:true})
+    await edit(first,"#price","28")
+    assert.deepEqual(await totals(first),originalTotals)
+    await first.click("h1")
+    await proof("dinner")
+    await edit(first,"#price","0")
+    assert.equal((await totals(first)).seats,"Not possible")
+    assert.doesNotMatch(await first.$eval("body",el=>el.innerText),/NaN|Infinity/)
+    await edit(first,"#price","28")
+    const original=lab.snapshot.items[0]
+    const prior=lab.revision
+    const prompt="Now add a sponsor contribution and keep my numbers."
+    await page.focus('textarea[aria-label="Tinker message"]')
+    await page.keyboard.sendCharacter(prompt)
+    await page.click('button[aria-label="Send to Tinker"]:enabled')
+    await saved(prior)
+    const revised=await current("#sponsor")
+    assert.equal(runs[1].parentRunId,runs[0].runId)
+    assert.equal(runs[1].prompt,prompt)
+    assert.deepEqual(await values(revised),[24,28,540,0])
+    assert.deepEqual(await totals(revised),originalTotals)
+    await edit(revised,"#sponsor","100")
+    assert.deepEqual(await totals(revised),{revenue:"$672",balance:"$232",seats:"16"})
+    assert.deepEqual(lab.snapshot.items[0],original)
+    await page.waitForSelector(match,{visible:true})
+    await revised.click("h1")
+    await proof("dinner-sponsored")
+    await page.select('select[aria-label="Artifact and version"]',original.id)
+    await page.waitForSelector(match,{hidden:true})
+    const restored=await current("#price")
+    assert.deepEqual(await values(restored),[24,28,540])
+    assert.deepEqual(await totals(restored),originalTotals)
+    assert.equal(runs.length,2)
+    assert.equal(approvals.length,1)
+    assert.deepEqual(checks,runs.map(r=>[r.runId,true]))
+    assert.deepEqual(errors,[])
+  }catch(error){
+    t.diagnostic(JSON.stringify({errors,checks,page:await page.evaluate(()=>document.body.innerText.slice(-900))}))
+    throw error
+  }
+})
+
+test("Founder dinner: a running tool with wrong math offers an editable fix, not another paid build",{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:45000,
+},async t=>{
+  const lab=await buildLab(t,"Founder dinner",()=>dinner(false,true))
+  const {page,ask,saved,current,proof,runs,approvals,checks,errors}=lab
+  await page.goto(origin+"/assistant?id="+id)
+  await ask(dinnerPrompt)
+  await (await draftReview(page,dinnerPrompt)).click("#buildDraft")
+  await saved(0)
+  const tool=await current("#balance")
+  assert.equal(await tool.$eval("#balance",el=>el.innerText),"$300")
+  await page.waitForSelector('[data-tinker-design-note][data-interaction="failed"]',{visible:true})
+  assert.equal(await page.$('[data-interaction="passed"]'),null)
+  assert.deepEqual(checks,[[runs[0].runId,false]])
+  await proof("dinner-draft")
+  const fix=await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.innerText.trim()==="Draft a fix"))
+  await fix.asElement().click()
+  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Tinker message"]')?.value.includes("Fix the sample interaction"))
+  await page.waitForSelector('button[aria-label="Send to Tinker"]:enabled')
+  assert.equal(await page.$eval('select[aria-label="Artifact and version"]',el=>el.value),lab.snapshot.items[0].id)
+  assert.equal(runs.length,1)
+  assert.equal(approvals.length,0)
+  assert.deepEqual(errors,[])
 })

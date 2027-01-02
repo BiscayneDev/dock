@@ -123,7 +123,8 @@ test('Chief retries the exact failed preview only with explicit approval and sav
  assert.equal(f.board.items[1].requiredLabels,undefined)
  assert.deepEqual(f.checks.map(([id,v])=>[id,[...v]]),[[first,['Reset']],[repair,['Reset']]])
  assert.equal(f.notices.at(-1)[1].experiment,repair)
- assert.match(f.notices.at(-1)[1].text,/is ready. Try it here and tell me what to change./)
+ assert.match(f.notices.at(-1)[1].text,/is open. Try it here and tell me what to change./)
+ assert.doesNotMatch(f.notices.at(-1)[1].text,/ready|expected result/)
  assert.equal(f.notices.at(-1)[1].designNotes,undefined)
 })
 
@@ -178,4 +179,23 @@ test('successful repair receives optional advisory for its exact run without sto
  assert.deepEqual([...f.notices.at(-1)[1].designNotes],['placeholder','contrast'])
  assert.equal(f.board.items[1].designNotes,undefined)
  assert.deepEqual(f.reports,[[first,false],[repair,true]])
+})
+
+test('sample evidence belongs to the exact result and never creates another repair',async()=>{
+ for(const interaction of ['passed','failed','missing']){
+   const f=fixture({notes:Object.defineProperty([],'interaction',{value:interaction})})
+   await f.run()
+   const [event,notice]=f.notices.at(-1)
+   assert.equal(event,'done')
+   assert.equal(notice.interaction,interaction)
+   assert.equal(notice.experiment,repair)
+   assert.equal(f.board.items[1].interaction,undefined)
+   assert.deepEqual(f.reports,[[first,false],[repair,interaction!=='failed']])
+   assert.equal(builds(f).length,2)
+   assert.equal(f.confirms.length,2)
+   assert.doesNotMatch(notice.text,/ready|verified|private state|<!doctype/)
+   if(interaction==='failed')assert.match(notice.text,/is a draft.*couldn’t verify the example result/)
+   if(interaction==='passed')assert.match(notice.text,/one sample input in a preview copy/)
+   if(interaction==='missing')assert.doesNotMatch(notice.text,/example|sample|expected result/)
+ }
 })

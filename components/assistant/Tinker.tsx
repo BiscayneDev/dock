@@ -218,7 +218,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   const [share,setShare]=useState<ShareSource>()
   const shareRequest=useRef<string|undefined>(undefined)
   const [checking,setChecking]=useState<string>()
-  const [designNote,setDesignNote]=useState<{scope:string;runId:string;codes:unknown}>()
+  const [designNote,setDesignNote]=useState<{scope:string;runId:string;codes:unknown;interaction?:unknown}>()
   const [selectionPending,setSelectionPending]=useState(false)
   const fixTarget=useRef<string[]|undefined>(undefined)
   const current=artifact.items.find(a=>a.id===artifact.current)
@@ -324,8 +324,8 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         if(typeof data.experiment!=="string" || !open || !synced || turn || error || selectionPending || !artifact.reader ||
           current?.runId!==data.experiment || artifact.selectedRunId!==data.experiment ||
           revisionCards([data.experiment],artifact.items).length!==1)return
-        setDesignNote(selectedDesignAdvisory({scope,runId:data.experiment,codes:data.designNotes},scope,current,artifact.selectedRunId,artifact.items)
-          ? {scope,runId:data.experiment,codes:data.designNotes} : undefined)
+        const note={scope,runId:data.experiment,codes:data.designNotes,interaction:data.interaction}
+        setDesignNote(selectedDesignAdvisory(note,scope,current,artifact.selectedRunId,artifact.items)?note:undefined)
         return
       }
       if(data.event==="ready"){setReady(true);setError("");setSelection(data.selection);return}
@@ -345,8 +345,8 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
       if(data.event!=="done")return
       completed.current=turn.id
       setShowDinghyNotice(false)
-      setDesignNote(typeof data.experiment==="string" && designAdvisory(data.designNotes)
-        ? {scope,runId:data.experiment,codes:data.designNotes} : undefined)
+      setDesignNote(typeof data.experiment==="string" && (data.interaction==="passed" || designAdvisory(data.designNotes,data.interaction))
+        ? {scope,runId:data.experiment,codes:data.designNotes,interaction:data.interaction} : undefined)
       setCanvasTarget(undefined)
       setProgress("Saving conversation…")
       fetch("/tinker/turn",{method:"POST",headers:{"Content-Type":"application/json","x-tinker":"1"},
@@ -396,7 +396,11 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     }
   },[open,revising,synced,target,post])
   const selectedNote=selectedDesignAdvisory(designNote,scope,current,artifact.selectedRunId,artifact.items)
-  const advisory=open && synced && artifact.reader && !turn && !error && !canvasTarget && !selectionPending && selectedNote
+  const advisory=open && synced && artifact.reader && !turn && !error && !canvasTarget && !selectionPending && selectedNote && "prompt" in selectedNote && selectedNote
+  const matchedExample=selectedNote?.interaction==="passed"
+  const checkTitle=matchedExample
+    ? "One Builder example matched in a preview copy. This doesn’t verify every result. Click to check this version again."
+    : "Check headings, contrast and any example in a preview copy. No build required."
   const shareable=open && synced && artifact.reader && artifact.html && !turn && !error &&
     !canvasTarget && !selectionPending && !requested && current?.runId &&
     current.runId===artifact.selectedRunId && revisionCards([current.runId],artifact.items).length===1
@@ -522,11 +526,13 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         </>}
         <div className={s.space}/>
         {!artifact.reader && <button onClick={()=>post("layout",{reader:true})}>Exit sketch</button>}
-        {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking} aria-label={checking?"Checking design":"Check design"}
-          title={checking?"Checking design…":"Check design for clipped or placeholder headings and very low contrast. No build required."}
+        {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking}
+          data-interaction={!checking&&matchedExample?"passed":undefined}
+          aria-label={checking?"Checking preview":matchedExample?"One Builder example matched. Recheck this preview":"Check design"}
+          title={checking?"Checking preview…":checkTitle}
           onClick={()=>post("check-design",{cardId:current.id,experiment:current.runId})}>
           {checking ? <LoaderCircle className={s.checkIcon} aria-hidden="true" size={16}/> : <ScanEye className={s.checkIcon} aria-hidden="true" size={16}/>}
-          <span className={s.checkText}>{checking ? "Checking…" : <>Check<span className={s.longLabel}> design</span></>}</span>
+          <span className={s.checkText}>{checking ? "Checking…" : matchedExample ? <>Example<span className={s.longLabel}> matched</span></> : <>Check<span className={s.longLabel}> design</span></>}</span>
         </button>}
         {current?.compare && <button disabled={!!turn} aria-label="Compare" title="Compare versions" onClick={()=>post("compare")}>
           <GitCompareArrows className={s.compareIcon} aria-hidden="true" size={16}/><span className={s.compareText}>Compare</span>
@@ -540,7 +546,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         {current && <button aria-label="Artifact options" title="Artifact options" onClick={()=>post("options")}><Ellipsis size={18}/></button>}
       </div>
       {share && current && shareable && <ShareReview source={share} name={current.name} version={current.version} dismiss={()=>setShare(undefined)}/>}
-      {advisory && <div className={s.designNote} data-tinker-design-note role="status">
+      {advisory && <div className={s.designNote} data-tinker-design-note data-interaction={advisory.interaction} role="status">
         <span>{advisory.text}</span>
         <button type="button" disabled={!mayDraft} title={mayDraft?undefined:"Finish your current draft first"} onClick={draftFix}>Draft a fix</button>
         <button type="button" aria-label="Dismiss design note" title="Dismiss design note" onClick={()=>setDesignNote(undefined)}><X size={14}/></button>
