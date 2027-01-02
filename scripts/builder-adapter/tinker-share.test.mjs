@@ -22,7 +22,7 @@ const stubs = {
   `,
   "@/lib/briefs-store": "export const loadRoster = async () => [{key:'chief'}]",
   "@/lib/briefs": "export const pickChief = roster => roster[0]",
-  "../queue": "export const enqueueRun = null",
+  "../queue": "export const enqueueRun = null, tinkerApprovalId = null",
   "../inference": "export const resolveModelRef = null",
   "../route-preview": "export const SHIPYARD_AUTO_MODEL = null",
   "../briefs-store": "export const loadRoster = null",
