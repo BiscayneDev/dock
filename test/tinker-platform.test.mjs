@@ -110,9 +110,10 @@ function fixtureWorker(h, replies, {peers=[],context=''}={}){
      return [{key:'lead',isChief:true},{key:'builder',isChief:false},...peers]
    },canSpend:(s,e,b)=>s+e<=b,
    createShipyardCapture:()=>({}),buildModel:ref=>({provider:'ollama',model:{ref},label:'test'}),
-   resolveModelRef:key=>{assert.equal(key,'lead');return 'ollama/brief'},heartbeat:()=>true,
+   resolveModelRef:key=>{assert.equal(key,'lead');return 'ollama/brief'},tinkerLease:()=>"782",
    addEvent:(_,runId,kind,data)=>events.push({runId,kind,...data}),EVENT:{modelCall:'usage'},
    generateText:async args=>{calls.push(args);return {steps:[],text:replies.shift()}},
+   commitTinkerResult:(_,run,w,output,cost)=>{assert.equal(checkedDocument(output),output);charges.push(cost);return true},
    collectRunTelemetry:()=>({costUsd:0.1}),centsFromUsd:()=>10,addSpend:(_,run,w,cost)=>{charges.push(cost);return run.spentCents+cost}})
  return {worker,calls,charges,events}
 }

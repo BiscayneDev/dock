@@ -16,7 +16,7 @@ function fixture({approve=true, secondFails=false, stale=false, direct=false, st
  const board={items:[original]}
  let callback, opened=0
  const ctx={
-   AbortController, setTimeout:resolve=>resolve(), structuredClone, controller:null, building:false,
+   uid:()=>crypto.randomUUID(), AbortController, setTimeout:resolve=>resolve(), structuredClone, controller:null, building:false,
    board, dockTurn:{fresh:true}, embedded:true, queuedBuilds:100, canvasSynced:true, revoked:false,
    $:selector=>({value:selector==='#ask'?'Build me a fun tool':'auto'}),
    statusLine(){},refreshPick(){},selected:new Set(['original']),center(){},
@@ -64,6 +64,46 @@ function fixture({approve=true, secondFails=false, stale=false, direct=false, st
 }
 const builds=f=>f.calls.filter(([a])=>a==='build').map(([,v])=>v.input)
 
+test('Recent builds distinguishes recorded spend from a final charge after interruption',async()=>{
+ let items
+ const recent=runInNewContext(section('async function recentRuns(','function appendRuns(')+'\nrecentRuns',{
+   runRequest:async()=>({runs:['failed','cancelled','succeeded'].map(status=>({
+     status,id:first,created_at:0,agent_key:'builder',spent_cents:3,budget_cents:30,error:'raw provider error',
+   }))}),
+   choices:(_,rows)=>{items=rows},
+ })
+ await recent()
+ for(const [,line] of items.slice(0,2)){
+   assert.match(line,/3¢ recorded · final cost unconfirmed/)
+   assert.doesNotMatch(line,/raw provider error/)
+ }
+ assert.match(items[2][1],/3¢ recorded of 30¢/)
+})
+
+test('terminal receipts never prompt a second build or wait for unrelated runs',async()=>{
+ for(const status of ['succeeded','cancelled','failed']){
+   const actions=[],notices=[]
+   const api=runInNewContext(section('async function queueBuild(','function pick(')+'\n({queueBuild,waitForBuild})',{
+     queuedBuilds:100,uid:()=>first,canvasSynced:true,revoked:false,statusLine(){},
+     openRun:async id=>{assert.equal(id,first);return revision},
+     runRequest:async(action,options)=>{
+       actions.push(action)
+       assert.equal(options.approvalId,first)
+       if(action==='build')return {} // accepted, but missing queue acknowledgement
+       assert.equal(action,'receipt')
+       return {runId:first,status,agentKey:'builder'}
+     },
+   })
+   const signal=new AbortController().signal
+   const job=await api.queueBuild('Make a quote calculator',[],false,signal,{approve(){},progress(){}})
+   const done=api.waitForBuild(job,signal,text=>notices.push(text))
+   if(status==='succeeded')assert.equal((await done).runId,first)
+   else await assert.rejects(done,/Check Recent builds/)
+   assert.deepEqual(actions,['build','receipt'])
+   assert.ok(!notices.includes('Queued for Chief'))
+ }
+})
+
 test('Chief retries the exact failed preview only with explicit approval and saves the repaired result',async()=>{
  const f=fixture()
  await f.run()
@@ -98,7 +138,7 @@ test('cancel, changed parent, stopping and failed repair leave original intact, 
  }
 })
 
-test('Recent experiments can repair a failed saved preview using the same queue and check',async()=>{
+test('Recent builds can repair a failed saved preview using the same queue and check',async()=>{
  const f=fixture({direct:true})
  await f.run()
  assert.equal(builds(f).length,1)

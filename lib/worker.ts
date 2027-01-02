@@ -395,13 +395,16 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       // Never let stream listener errors break worker execution.
     }
   }
-  if (!(await markRunning(admin, run.id, workerId, specialist ? run.attempts : undefined))) return "lease_lost"
+  const tinker = Object.hasOwn(run.payload, "tinker")
+  if (!(await markRunning(admin, run.id, workerId, specialist || tinker ? run.attempts : undefined))) return "lease_lost"
   if (run.actorKind === "agent_token" && !await authorizeAgentRun(admin, run)) {
-    await complete(admin, run.id, workerId, { status: "failed", error: "Agent token authorization unavailable" })
+    await complete(admin, run.id, workerId, { status: "failed", error: "Agent token authorization unavailable" }, tinker ? run.attempts : undefined)
     return "failed"
   }
   emitStream({ kind: "running", runId: run.id, agentKey: run.agentKey })
-  await addEvent(admin, run.id, EVENT.started, { worker: workerId, attempt: run.attempts })
+  await addEvent(admin, run.id, EVENT.started, {
+    worker: workerId, attempt: run.attempts, ...(tinker ? { tinkerRecovery: 1 } : {}),
+  })
 
   const events = await listEvents(admin, run.id)
   if (Object.hasOwn(run.payload, "builderPilot") || events.some(e => e.kind === "queued" && e.data.builderPin)) {
@@ -409,11 +412,19 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     return processPilot(admin, run, workerId)
   }
 
-  const tinker = Object.hasOwn(run.payload, "tinker")
   if (tinker && (!validJob(run.payload) || run.target !== "cloud" ||
       process.env.DOCK_TINKER_QUEUE !== "1")) {
-    await complete(admin, run.id, workerId, { status: "failed", error: "Invalid or disabled Tinker assignment" })
+    await complete(admin, run.id, workerId, { status: "failed", error: "Invalid or disabled Tinker assignment" }, run.attempts)
     return "failed:unavailable"
+  }
+  // Legacy workers also recorded tinker_build before sending. Never infer
+  // "free to retry" from zero spend: the response may have been lost.
+  // A legacy start may still be between its heartbeat and its dispatch
+  // event during a rolling deploy. It cannot participate in reservations.
+  if (tinker && (run.spentCents !== 0 || events.length >= 500 ||
+      events.some(e => (e.kind === EVENT.started && e.data.tinkerRecovery !== 1) ||
+        e.kind === "tinker_build" || e.kind === EVENT.modelCall || e.kind === EVENT.costUnknown))) {
+    return finish(admin, run, workerId, "failed", {error: "Tinker interrupted; model cost may be unknown"}, {emit: emitStream})
   }
   // 1. Money gate. Nothing that moves money runs here; only an approved action reaches an executor.
   const gate = decideMoneyGate(proposedActionFromPayload(run.payload), events)
@@ -493,6 +504,11 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
       built = await buildExperiment(admin, run, workerId, estimate, opts.deadlineMs, undefined, hint)
     } catch {
       return finish(admin, run, workerId, "failed", { error: "Experiment generation failed" }, { emit: emitStream })
+    }
+    if (built.committed) {
+      emitStream({ kind: "finished", runId: run.id, agentKey: run.agentKey, status: "succeeded",
+        servedModel: null, spentCents: built.spentCents, error: null })
+      return "succeeded"
     }
     const charged = { ...run, spentCents: built.spentCents }
     if (!built.output) return finish(admin, charged, workerId, "failed", { error: "Incomplete experiment" }, { emit: emitStream })

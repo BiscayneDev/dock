@@ -220,8 +220,8 @@ test("a mismatched run or edited parent never opens, confirms or queues a revisi
   let revision={runId:"different",html}
   const actions=[]
   const ctx={
-    queuedBuilds:100,board:{items:[{runId,html}]},selected:new Set(),refreshPick(){},center(){},
-    runRequest:async action=>{ actions.push(action);return revision },
+    uid:()=>runId,queuedBuilds:100,board:{items:[{runId,html}]},selected:new Set(),refreshPick(){},center(){},
+    runRequest:async action=>{ actions.push(action);return action==='build'?{runId,agentKey:'builder'}:revision },
     confirm:()=>{actions.push("confirm");return true},
   }
   const open=runInNewContext(opening+"\nopenRun",ctx)

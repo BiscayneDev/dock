@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { enqueueRun } from '../queue'
+import { isDeepStrictEqual } from 'node:util'
+import { enqueueRun, tinkerApprovalId, type EnqueueInput } from '../queue'
 import { resolveModelRef } from '../inference'
 import { SHIPYARD_AUTO_MODEL } from '../route-preview'
 import { loadRoster } from '../briefs-store'
@@ -20,10 +21,26 @@ export async function readRevision(db:SupabaseClient, actor:Actor, id:string) {
   return {runId:id,html,parentRunId:ref.parentRunId,coder:data.agent_key,requiredLabels:requiredButtons(data.payload.prompt)}
 }
 
-export async function fileExperiment(db:SupabaseClient, actor:Actor, args:Record<string,unknown>){
+export async function fileExperiment(db:SupabaseClient, actor:Actor, args:Record<string,unknown>,
+  tinkerApproval?:EnqueueInput['tinkerApproval']){
   if(process.env.DOCK_TINKER_QUEUE!=='1')throw Error('Enable Tinker on the updated worker and Dock server first')
   if(process.env.DOCK_TINKER_WORKSPACE && process.env.DOCK_TINKER_WORKSPACE!==actor.workspaceId)throw Error('Tinker is not enabled for this workspace')
   const {prompt,budgetCents,parentRunId}=parseBuild(args)
+  // Recover what was approved, not what today's roster and prices would assign.
+  // The route rechecks current owner, Chief and thread permissions on every read.
+  if(tinkerApproval?.lookupOnly){
+    if(actor.tokenId!==undefined)throw Error('Owner receipt required')
+    const runId=tinkerApprovalId(actor.workspaceId,actor.ownerId,tinkerApproval.id)
+    const {data,error}=await db.from('task_runs').select('status,agent_key,payload')
+      .eq('id',runId).eq('workspace_id',actor.workspaceId).eq('owner_id',actor.ownerId)
+      .eq('actor_kind','owner').eq('acting_as',actor.ownerId).is('actor_ref',null)
+      .eq('target','cloud').eq('budget_cents',budgetCents).is('project_id',null).is('agent_id',null).maybeSingle()
+    const ref=data && readRef(data.payload)
+    if(error||!ref||!isDeepStrictEqual(data.payload,{
+      prompt,mode:'explore',tinker:{version:1,chief:ref.chief,parentRunId,approvalScope:tinkerApproval.scope},
+    }))throw Error('Receipt unavailable')
+    return {runId,status:data.status,agentKey:data.agent_key,chief:ref.chief,parentRunId,budgetCents}
+  }
   const estimate=Number(process.env.WORKER_CALL_ESTIMATE_CENTS)
   const minimum=2*(Number.isFinite(estimate)&&estimate>0?Math.ceil(estimate):10)
   if(budgetCents<minimum)throw Error('Budget must cover the brief and build ('+minimum+' cents minimum)')
@@ -39,7 +56,7 @@ export async function fileExperiment(db:SupabaseClient, actor:Actor, args:Record
     workspaceId:actor.workspaceId,ownerId:actor.ownerId,projectId:null,agentId:null,
     target:'cloud',agentKey:coder.key,model,prompt,budgetCents,mode:'explore',
     actorKind:actor.tokenId?'agent_token':'owner',actorRef:actor.tokenId??null,
-    tinker:{version:1,chief:lead.key,parentRunId},
+    tinker:{version:1,chief:lead.key,parentRunId},tinkerApproval,
   })
   return {runId:run.id,status:run.status,agentKey:coder.key,chief:lead.key,parentRunId,budgetCents}
 }

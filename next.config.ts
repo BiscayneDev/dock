@@ -1,4 +1,7 @@
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants.js"
+import { createClient } from "@supabase/supabase-js"
+
 const typeAssets = ["./desktop/typography.css", "./desktop/GeistVF.woff", "./desktop/GeistMonoVF.woff"]
 
 const nextConfig: NextConfig = {
@@ -19,4 +22,35 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// Builder settles against a PostgreSQL row version. Check the deployment's
+// own Data API before promotion. Never look up a real job, emit a database
+// error/URL or pass service credentials to the generated Next config.
+async function verifyTinkerStore() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!url || !key) return false
+  const target = new URL(url)
+  if (target.protocol !== "https:" || target.username || target.password) return false
+  const client = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, redirect: "error", cache: "no-store" }) },
+  })
+  // id is the non-null primary key. Even a proxy stripping limit cannot
+  // return a customer row. A successful response must be an empty array.
+  const { data, error, status } = await client.from("task_runs")
+    .select("xmin").is("id", null).eq("xmin", "1").limit(0)
+    .abortSignal(AbortSignal.timeout(10_000))
+  return !error && status === 200 && Array.isArray(data) && data.length === 0
+}
+
+export default async function config(phase: string) {
+  if (phase !== PHASE_PRODUCTION_BUILD) return nextConfig
+  const environment = process.env.VERCEL_ENV
+  if (process.env.VERCEL === "1" && !environment) throw Error("Deployment environment unavailable")
+  // A preview without server credentials must not be given production keys.
+  const configuredPreview = environment === "preview" && process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (environment === "production" || configuredPreview) {
+    if (!await verifyTinkerStore().catch(() => false)) throw Error("Tinker store verification failed")
+  }
+  return nextConfig
+}

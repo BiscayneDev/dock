@@ -11,6 +11,7 @@ import { prepare, owner, workspace, projects } from "./chief-fixture.mjs"
 
 async function handlers(fakes) {
   const real = new Set([
+    "tinker/contract","tinker/runs","tinker/worker","mcp-protocol",
     "queue","task-runs","briefs","briefs-store","brief-runner","brief-runner-rules","worker",
     "artifact-thread","artifact-store","worker-upstream-pure","agent-mode","run-resume",
     "run-economics","critic-gate","decisions","swarm-dag","run-output-pure","html-preview-pure",
@@ -18,6 +19,7 @@ async function handlers(fakes) {
   ])
   const bundle = await build({
     stdin: {resolveDir:new URL("../../",import.meta.url).pathname,contents:`
+      export { POST as tinker } from "./app/tinker/runs/route"
       export { GET as review } from "./app/api/swarm/route"
       export { POST as approve } from "./app/api/briefs/[id]/approve/route"
       export { PATCH as move } from "./app/api/conversations/[id]/route"
@@ -30,6 +32,8 @@ async function handlers(fakes) {
     `},
     bundle:true,platform:"node",format:"cjs",packages:"external",write:false,
     plugins:[{name:"disposable",setup(builder){
+      builder.onResolve({filter:/^\.\.\/(inference|inference\/shipyard-capture|source-recall|shipyard-connect-server)$/},
+        ()=>({path:"stub",namespace:"local"}))
       builder.onResolve({filter:/^(@\/lib\/|next\/server|ai$|@ai-sdk\/|@supabase\/)/},({path})=>{
         if (path.startsWith("@/lib/") && real.has(path.slice(6))) return
         return {path:"stub",namespace:"local"}
@@ -76,6 +80,8 @@ export async function setup(t,install=true) {
   const ctx={userId:owner,workspaceId:workspace,role:"owner",supabase:client}
   const fx={kicks:[],calls:0,notifications:0,costUsd:0.03,output:""}
   const api=await handlers({
+    tinkerAccess:async request=>({body:await request.json(),ctx,agent:{isChief:true}}),
+    sourceContext:async()=>null,reportFor:async()=>({lessons:[]}),createClient:()=>admin,
     NextResponse:Response,after:callback=>fx.kicks.push(callback),
     ensureWorkspace:async()=>({id:workspace,role:ctx.role}),
     loadWorkspaceState:async()=>({
@@ -93,6 +99,7 @@ export async function setup(t,install=true) {
     getConversation:async()=>null,listConversations:async()=>[],isInstanceOwnerEmail:()=>false,
     connectorRunFinished:async()=>{fx.notifications++},syncWorkspaceKnowledge:async()=>{},
     weeklyRows:()=>null,generateText:async ({prompt,maxRetries})=>{
+      if (fx.generate) return fx.generate(prompt,maxRetries)
       assert.equal(maxRetries,install?0:undefined)
       fx.calls++
       assert.match(prompt,/Fir/)
@@ -101,4 +108,14 @@ export async function setup(t,install=true) {
     },
   })
   return {fx,api,db,admin,client,ctx,session}
+}
+
+export async function setupTinker(t) {
+  // The queue's events fallback must use the same local service client.
+  process.env.DOCK_TINKER_QUEUE="1"
+  process.env.NEXT_PUBLIC_SUPABASE_URL="http://127.0.0.1"
+  process.env.SUPABASE_SERVICE_ROLE_KEY="fixture"
+  const fixture=await setup(t,false)
+  await fixture.db.query("insert into agents values(gen_random_uuid(),$1,'builder','Builder','specialist')",[workspace])
+  return fixture
 }
