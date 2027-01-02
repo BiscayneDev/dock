@@ -311,8 +311,16 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
           // not leave its text onscreen when that authorization is revoked.
           if(consumedDinghy.current){setInput("");setShowDinghyNotice(false)}
           if(turn){setTurn(undefined);submitted.current=false}
-        }else if(data.text==="Synced" && !data.warning && data.revision===1){
-          receiveDinghyDraft(data.dinghyDraft)
+        }else if(data.text==="Synced" && !data.warning){
+          if(data.revision===1)receiveDinghyDraft(data.dinghyDraft)
+          const recovered=data.recoveredReview
+          if(recovered && typeof recovered.experiment==="string" && open && ready && !turn && !error &&
+            !selectionPending && artifact.reader && current?.id===recovered.cardId &&
+            current?.runId===recovered.experiment && artifact.selectedRunId===recovered.experiment &&
+            revisionCards([recovered.experiment],artifact.items).length===1){
+            const note={scope,runId:recovered.experiment,codes:recovered.designNotes,interaction:recovered.interaction}
+            setDesignNote(selectedDesignAdvisory(note,scope,current,artifact.selectedRunId,artifact.items)?note:undefined)
+          }
         }
         return
       }

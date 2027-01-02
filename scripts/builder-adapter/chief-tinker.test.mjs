@@ -266,7 +266,7 @@ async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revisi
   const errors=[],runs=[],messages=[],checks=[],approvals=[]
   const submissions=new Map(),lookups=[]
   // Simulate a lost acknowledgement only *after* accepting a queued job.
-  const network={dropAccepted:false,missingReceipt:false}
+  const network={dropAccepted:false,missingReceipt:false,failSave:false}
   const thread={...summary,title}
   let snapshot,revision=0
   async function handle(q){
@@ -288,6 +288,7 @@ async function buildLab(t,title,render,approve=()=>true,readRun=revision=>revisi
       assert.equal(body.action,"save")
       assert.equal(body.revision,revision)
       assert.ok(validBoard(body.snapshot))
+      if(network.failSave)return json({error:"Save failed"},500)
       snapshot=body.snapshot
       return json({scope,revision:++revision})
     }
@@ -1309,6 +1310,48 @@ test("Founder dinner: a running tool with wrong math offers an editable fix, not
   await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Tinker message"]')?.value.includes("Fix the sample interaction"))
   await page.waitForSelector('button[aria-label="Send to Tinker"]:enabled')
   assert.equal(await page.$eval('select[aria-label="Artifact and version"]',el=>el.value),lab.snapshot.items[0].id)
+  assert.equal(runs.length,1)
+  assert.equal(approvals.length,0)
+  assert.deepEqual(errors,[])
+})
+
+for(const failedSave of [false,true])test("Recent builds recovers tested evidence from a lost acknowledgement"+(failedSave?" only when the save succeeds":""),{
+  skip:!process.env.DOCK_CHIEF_BROWSER,timeout:55000,
+},async t=>{
+  const lab=await buildLab(t,"Founder dinner",()=>dinner(false,true))
+  const {page,ask,saved,current,reopen,runs,checks,approvals,messages,errors,network}=lab
+  network.dropAccepted=true
+  network.missingReceipt=true
+  await page.goto(origin+"/assistant?id="+id)
+  await ask(dinnerPrompt)
+  await (await draftReview(page,dinnerPrompt)).click("#buildDraft")
+  await page.waitForFunction(()=>[...document.querySelectorAll('[role="alert"]')].some(el=>el.innerText.includes("Recent builds")))
+  assert.equal(runs.length,1)
+  assert.equal(checks.length,0)
+  assert.equal(messages.filter(m=>m.role==="assistant").length,0)
+  await reopen()
+  await (await page.waitForFunction(()=>[...document.querySelectorAll('[aria-label="Conversation mode"] button')].find(b=>b.innerText==="Tinker"))).asElement().click()
+  await page.waitForFunction(()=>document.body.innerText.includes("Synced"))
+  await page.click('button[aria-label="Tinker controls"]')
+  await (await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.innerText==="Recent builds"))).asElement().click()
+  const canvasFrame=await (await page.waitForSelector('iframe[title="Tinker artifact"]')).contentFrame()
+  const revision=await canvasFrame.waitForFunction(prefix=>[...document.querySelectorAll("dialog[open] .chooser button")].find(b=>b.textContent.includes(prefix)),{},runs[0].runId.slice(0,8))
+  network.failSave=failedSave
+  await revision.asElement().click()
+  await current("#balance")
+  if(failedSave){
+    const retry=await page.waitForFunction(()=>[...document.querySelectorAll("button[data-warning=true]")].find(b=>b.innerText.includes("Retry")))
+    assert.equal(await page.$('[data-tinker-design-note]'),null)
+    network.failSave=false
+    await retry.asElement().click()
+    await saved(0)
+    assert.equal(await page.$('[data-tinker-design-note]'),null)
+  }else{
+    await saved(0)
+    await page.waitForSelector('[data-tinker-design-note][data-interaction="failed"]',{visible:true})
+  }
+  assert.equal(await page.$('[data-interaction="passed"]'),null)
+  assert.deepEqual(checks,[[runs[0].runId,false]])
   assert.equal(runs.length,1)
   assert.equal(approvals.length,0)
   assert.deepEqual(errors,[])

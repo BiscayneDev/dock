@@ -472,7 +472,7 @@ const canvasScope=/*SCOPE*/null
 let canvasSynced=false,revoked=false
 if(threaded){document.body.inert=true;document.body.style.visibility='hidden'}
 let dockTurn=null,dismissReview=null
-let designCheck=null
+let designCheck=null,recoveredReview=null
 function discardDesignCheck(){
  if(!designCheck)return
  designCheck.abort()
@@ -481,7 +481,20 @@ function discardDesignCheck(){
 }
 function notifyDock(event,data={}){
  if(event==='sync'&&!canvasSynced){discardDesignCheck();dismissReview?.('Canvas sync changed. Review your draft again before building.')}
- if(event==='progress')discardDesignCheck()
+ if(event==='progress'){discardDesignCheck();recoveredReview=null}
+ // A recovered build is saved asynchronously. Publish its evidence once
+ // after an authoritative save, never while dirty, conflicted or hidden.
+ if(event==='sync'&&recoveredReview){
+   const {artifact,html,runId,designNotes,interaction}=recoveredReview
+   if(data.warning||data.revoked||document.hidden||revoked)recoveredReview=null
+   else if(canvasSynced){
+     recoveredReview=null
+     if(reading()&&readingId===artifact.id&&parts().length===1&&parts()[0]===artifact&&
+        artifact.html===html&&artifact.runId===runId&&board.items.filter(v=>v.runId===runId).length===1){
+       data={...data,recoveredReview:{experiment:runId,cardId:artifact.id,designNotes,interaction}}
+     }
+   }
+ }
  if(embedded&&!revoked)parent.postMessage({channel:'dock-canvas',scope:canvasScope,event,id:dockTurn?.id,...data},location.origin)
 }
 function selectionName(){return parts().map(a=>a.name+' · v'+a.version).join(' + ')}
@@ -490,6 +503,7 @@ let readingId=''
 function reading(){return document.body.classList.contains('reader')}
 function displayArtifact(a){
  if(designCheck && (readingId!==a?.id||!reading()||parts().length!==1||parts()[0]!==a))discardDesignCheck()
+ if(recoveredReview&&(a!==recoveredReview.artifact||!reading()||parts().length!==1||parts()[0]!==a))recoveredReview=null
  readingId=a?.id||''
  for(const node of world.querySelectorAll('article'))node.classList.toggle('current',node.id===readingId)
  const chosen=parts()
@@ -1576,7 +1590,12 @@ async function recentRuns(){
     if(r.status!=='succeeded')return toast('This run is '+r.status+'. Reopen Recent builds to refresh.')
     building=true;controller=new AbortController();refreshPick()
     try{
-      const review=(runId,notes)=>notifyDock('design-checked',{experiment:runId,designNotes:[...notes],interaction:notes.interaction})
+      recoveredReview=null
+      const review=(runId,notes)=>{
+        const artifact=parts()[0]
+        if(artifact?.runId!==runId||parts().length!==1||!reading()||readingId!==artifact.id)return
+        recoveredReview={artifact,html:artifact.html,runId,designNotes:[...notes],interaction:notes.interaction}
+      }
       try{await openRun(r.id,undefined,controller.signal,review)}
       catch(err){
         if(!err.previewRevision)throw err

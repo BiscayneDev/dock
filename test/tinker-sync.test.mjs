@@ -88,7 +88,7 @@ test('the artifact reader shows one version without reloading or rewriting saved
   const items=[1,2].map(version=>({...note,kind:'html',version,id:'version'+version,runId:'run'+version,html:'private',appState:'private score'}))
   const before=structuredClone(items),visible=new Set()
   const nodes=items.map(({id})=>({id,classList:{toggle:(_,on)=>on?visible.add(id):visible.delete(id)}}))
-  const ctx={designCheck:null,readingId:'',board:{items},parts:()=>[items[0]],world:{querySelectorAll:()=>nodes},reading:()=>true,isTracker:()=>false,notifyDock:(_,data)=>{ctx.state=data}}
+  const ctx={designCheck:null,recoveredReview:null,readingId:'',board:{items},parts:()=>[items[0]],world:{querySelectorAll:()=>nodes},reading:()=>true,isTracker:()=>false,notifyDock:(_,data)=>{ctx.state=data}}
   runInNewContext(code.slice(code.indexOf('function displayArtifact('),code.indexOf('function initDock(')),ctx)
   for(const item of items){
     ctx.displayArtifact(item)
