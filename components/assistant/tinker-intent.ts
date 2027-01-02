@@ -127,17 +127,18 @@ export function revisionCards<T extends {runId?: string}>(targets: string[], ite
 export function designAdvisory(codes: unknown, interaction?: unknown) {
   if (codes === undefined) codes = []
   if (!Array.isArray(codes)) return undefined
-  const failed = interaction === "failed"
+  const startup = codes.includes("startup")
+  const failed = interaction === "failed" && !startup
   const placeholder = codes.includes("placeholder")
   const contrast = codes.includes("contrast")
   const clipped = codes.includes("clipped")
-  if (!placeholder && !contrast && !clipped && !failed) return undefined
+  if (!placeholder && !contrast && !clipped && !failed && !startup) return undefined
   const copy = placeholder && contrast
     ? "The headline looks like placeholder text and some text may be hard to read."
     : placeholder ? "The headline looks like placeholder text." : contrast ? "Some text may be hard to read." : ""
-  const text = ((failed ? "I couldn’t verify the example result. " : "") + copy
+  const text = ((startup ? "This version couldn’t pass its preview checks. " : failed ? "I couldn’t verify the example result. " : "") + copy
     + (clipped ? " A heading is cut off in the split preview." : "")).trim()
-  const prompt = (failed ? "Fix the sample interaction. Check the expected result against the task, then make the visible output respond correctly to a change in the input. Keep a working example in the tool. " : "")
+  const prompt = (startup ? "Repair this version so it starts without script errors and its primary control works with visible feedback. " : failed ? "Fix the sample interaction. Check the expected result against the task, then make the visible output respond correctly to a change in the input. Keep a working example in the tool. " : "")
     + (placeholder ? "Replace placeholder headline copy with specific, truthful product copy. " : "")
     + (contrast ? "Improve text contrast for readability. " : "")
     + (clipped ? "Fit the full heading in the split preview by allowing wrapping and resizing its container. " : "")
@@ -153,6 +154,5 @@ export function selectedDesignAdvisory<T extends {id:string;runId?:string}>(
     current?.runId !== note.runId || selectedRunId !== note.runId ||
     revisionCards([note.runId],items)[0]?.id !== current.id) return undefined
   const advisory = designAdvisory(note.codes,note.interaction)
-  if (advisory) return {...advisory, runId:note.runId, interaction:note.interaction==="failed"?"failed":undefined}
-  if (note.interaction==="passed") return {runId:note.runId, interaction:"passed" as const}
+  if (advisory) return {...advisory, runId:note.runId, interaction:note.interaction==="failed"||(Array.isArray(note.codes)&&note.codes.includes("startup"))?"failed":undefined}
 }

@@ -22,20 +22,12 @@
 .bar select{color:var(--ink);min-width:0;max-width:55%;text-overflow:ellipsis;cursor:pointer;font-weight:500;padding:5px;border-radius:6px}
 .bar option{background:var(--surface-2)}
 .space{flex:1}
-.compareIcon,.checkIcon{display:none}
-@container (max-width:340px){
- .checkText{display:none}
- .checkIcon{display:block}
-}
-@media (prefers-reduced-motion:no-preference){
- .bar button[aria-busy=true] .checkIcon{animation:checking 1s linear infinite}
-}
-@keyframes checking{to{transform:rotate(360deg)}}
+.compareIcon{display:none}
 @container (max-width: 460px){
  .bar{gap:2px;padding:4px}
  .bar select{width:0;flex:1;max-width:none}
  .bar button{padding-inline:5px}
- .bar a,.bar>span,.space,.bar .longLabel{display:none}
+ .bar a,.bar>span,.space{display:none}
 }
 .status{font-size:13px;margin:12px 6px;overflow-wrap:anywhere}
 .status span{display:block;max-height:60px;overflow:auto}

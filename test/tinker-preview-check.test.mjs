@@ -291,3 +291,43 @@ test("a mismatched run or edited parent never opens, confirms or queues a revisi
   await queue("Revise",[{runId,html}])
   assert.deepEqual(actions.slice(3),["open","confirm","build"])
 })
+
+test("automatic saved checks run once per exact authorized selection and resume after visibility changes",async()=>{
+  const selectedCard={id:"card",kind:"html",runId,html}
+  const otherCard={id:"other",kind:"html",runId:"other-run",html:"other source"}
+  let selection=selectedCard
+  let checks=0,opens=0,blocked
+  const events=[]
+  const ctx={embedded:true,canvasSynced:true,revoked:false,building:false,reading:()=>true,readingId:selectedCard.id,
+    board:{items:[selectedCard,otherCard]},parts:()=>[selection],isTracker:()=>false,
+    document:{hidden:true,body:{inert:false}},queueMicrotask,AbortController,setTimeout,clearTimeout,
+    notifyDock:(event,data)=>events.push([event,data]),
+    runRequest:async(_,q)=>{opens++;return {...q,html:selection.html}},
+    checkHTML:async()=>{checks++;if(blocked)await blocked;return Object.defineProperty([],"interaction",{value:"passed"})},
+  }
+  const api=runInNewContext([
+    section("let designCheck=null","function notifyDock("),
+    section("function canCheckDesign(","function options(a,e)"),
+    "({scheduleDesign,unpublishedDesign,rememberDesign,discardDesignCheck})",
+  ].join("\n"),ctx)
+  const settle=()=>new Promise(resolve=>setImmediate(resolve))
+  api.scheduleDesign();await settle();assert.equal(checks,0)
+  ctx.document.hidden=false;api.scheduleDesign();await settle()
+  assert.equal(checks,1);assert.equal(opens,2)
+  assert.equal(events[0][1].cardId,"card")
+  assert.equal(events[0][1].interaction,"passed")
+  api.scheduleDesign();api.scheduleDesign();await settle();assert.equal(checks,1)
+  assert.equal(api.unpublishedDesign(),undefined)
+  ctx.canvasSynced=false;api.discardDesignCheck();api.scheduleDesign();await settle()
+  ctx.canvasSynced=true;api.scheduleDesign();await settle();assert.equal(checks,1)
+  assert.equal(api.unpublishedDesign(),undefined)
+
+  selection=otherCard;ctx.readingId=selection.id
+  let release;blocked=new Promise(resolve=>{release=resolve})
+  api.scheduleDesign();await settle();assert.equal(checks,2)
+  ctx.document.hidden=true;api.discardDesignCheck()
+  release();await settle();assert.equal(events.length,1)
+  blocked=null;ctx.document.hidden=false
+  api.scheduleDesign();await settle();assert.equal(checks,3)
+  assert.equal(events.at(-1)[1].cardId,"other")
+})

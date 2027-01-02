@@ -4,7 +4,7 @@ import {TrackerCheck} from "./TrackerCheck"
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { Check, Copy, Link2, LockKeyhole, Share, Ellipsis, ScanEye, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
+import { Check, Copy, Link2, LockKeyhole, Share, Ellipsis, GitCompareArrows, PanelLeft, MessageCircle, Orbit, CloudCheck, CloudOff, LoaderCircle, X } from "lucide-react"
 import type { DraftScope } from "@/lib/device-draft"
 import type { UIMessage } from "ai"
 import type { CanvasControls } from "./Composer"
@@ -217,7 +217,6 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
   const [revision,setRevision]=useState(0)
   const [share,setShare]=useState<ShareSource>()
   const shareRequest=useRef<string|undefined>(undefined)
-  const [checking,setChecking]=useState<string>()
   const [designNote,setDesignNote]=useState<{scope:string;runId:string;codes:unknown;interaction?:unknown}>()
   const [selectionPending,setSelectionPending]=useState(false)
   const fixTarget=useRef<string[]|undefined>(undefined)
@@ -245,7 +244,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     }).catch(()=>{if(active)setError("Could not verify this canvas.")})
     return ()=>{active=false}
   },[mounted,binding])
-  if(mounted!==wasMounted){setWasMounted(mounted);setChecking(undefined);setReady(false);setSelectionPending(false);setArtifact({current:"",tracker:false,reader:true,items:[]});setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
+  if(mounted!==wasMounted){setWasMounted(mounted);setDesignNote(undefined);setReady(false);setSelectionPending(false);setArtifact({current:"",tracker:false,reader:true,items:[]});setError("");setSelection("");setSync({text:"Syncing…",warning:false})}
   const post=useCallback((action:string, data:Record<string,unknown>={})=>{
     frame.current?.contentWindow?.postMessage({action,...data,scope},location.origin)
   },[scope])
@@ -295,7 +294,21 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         return
       }
       if(data.event==="sync"&&(data.text!=="Synced"||data.warning||data.revoked))shareRequest.current=undefined
-      if(data.event==="artifacts"){setArtifact(data);setSelectionPending(false);return}
+      if(data.event==="artifacts"){
+        setArtifact(data);setSelectionPending(false)
+        // A cached result may accompany a deliberate version switch. Match
+        // the incoming selection, not the previous React render's card.
+        const cached=data.cachedReview
+        const selected=data.items?.find((item:{id:string})=>item.id===data.current)
+        if(cached && typeof cached.cardId==="string" && typeof cached.experiment==="string" &&
+          open && synced && !turn && !error && data.reader && selected?.id===cached.cardId &&
+          selected?.runId===cached.experiment && data.selectedRunId===cached.experiment &&
+          revisionCards([cached.experiment],data.items).length===1){
+          const note={scope,runId:cached.experiment,codes:cached.designNotes,interaction:cached.interaction}
+          setDesignNote(selectedDesignAdvisory(note,scope,selected,data.selectedRunId,data.items)?note:undefined)
+        }
+        return
+      }
       if(data.event==="sync"){
         setRevision(data.revision)
         setSync({text:data.text,warning:!!data.warning})
@@ -324,13 +337,9 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         }
         return
       }
-      if(data.event==="design-checking"){
-        setChecking(typeof data.experiment==="string" ? data.experiment : undefined)
-        return
-      }
       if(data.event==="design-checked"){
-        if(typeof data.experiment!=="string" || !open || !synced || turn || error || selectionPending || !artifact.reader ||
-          current?.runId!==data.experiment || artifact.selectedRunId!==data.experiment ||
+        if(typeof data.experiment!=="string" || typeof data.cardId!=="string" || !open || !synced || turn || error || selectionPending || !artifact.reader ||
+          current?.id!==data.cardId || current?.runId!==data.experiment || artifact.selectedRunId!==data.experiment ||
           revisionCards([data.experiment],artifact.items).length!==1)return
         const note={scope,runId:data.experiment,codes:data.designNotes,interaction:data.interaction}
         setDesignNote(selectedDesignAdvisory(note,scope,current,artifact.selectedRunId,artifact.items)?note:undefined)
@@ -353,7 +362,7 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
       if(data.event!=="done")return
       completed.current=turn.id
       setShowDinghyNotice(false)
-      setDesignNote(typeof data.experiment==="string" && (data.interaction==="passed" || designAdvisory(data.designNotes,data.interaction))
+      setDesignNote(typeof data.experiment==="string" && designAdvisory(data.designNotes,data.interaction)
         ? {scope,runId:data.experiment,codes:data.designNotes,interaction:data.interaction} : undefined)
       setCanvasTarget(undefined)
       setProgress("Saving conversation…")
@@ -404,11 +413,10 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
     }
   },[open,revising,synced,target,post])
   const selectedNote=selectedDesignAdvisory(designNote,scope,current,artifact.selectedRunId,artifact.items)
-  const advisory=open && synced && artifact.reader && !turn && !error && !canvasTarget && !selectionPending && selectedNote && "prompt" in selectedNote && selectedNote
+  const advisory=open && synced && artifact.reader && !turn && !error && !canvasTarget && !selectionPending && selectedNote
   const shareable=open && synced && artifact.reader && artifact.html && !turn && !error &&
     !canvasTarget && !selectionPending && !requested && current?.runId &&
     current.runId===artifact.selectedRunId && revisionCards([current.runId],artifact.items).length===1
-  const checkable=shareable&&!artifact.tracker&&!advisory
   if(share&&(!shareable||share.scope!==scope||share.id!==current?.id||share.runId!==current?.runId||share.conversationId!==conversationId))setShare(undefined)
   const mayDraft=canDraftFix && !input && !busy && !requested
   function draftFix(){
@@ -530,13 +538,6 @@ export function Tinker({identity,model,open,conversationId,agent,composer,input,
         </>}
         <div className={s.space}/>
         {!artifact.reader && <button onClick={()=>post("layout",{reader:true})}>Exit sketch</button>}
-        {checkable && current && <button type="button" disabled={!!checking} aria-busy={!!checking}
-          aria-label={checking?"Checking preview":"Check preview"}
-          title={checking?"Checking preview…":"Check this preview for readability and a sample interaction, if available. No new build."}
-          onClick={()=>post("check-design",{cardId:current.id,experiment:current.runId})}>
-          {checking ? <LoaderCircle className={s.checkIcon} aria-hidden="true" size={16}/> : <ScanEye className={s.checkIcon} aria-hidden="true" size={16}/>}
-          <span className={s.checkText}>{checking ? "Checking…" : "Check"}</span>
-        </button>}
         {current?.compare && <button disabled={!!turn} aria-label="Compare" title="Compare versions" onClick={()=>post("compare")}>
           <GitCompareArrows className={s.compareIcon} aria-hidden="true" size={16}/><span className={s.compareText}>Compare</span>
         </button>}

@@ -49,7 +49,7 @@ function fixture({approve=true, secondFails=false, stale=false, direct=false, st
      }
      throw Error('Unexpected action')
    },
-   showResult:d=>board.items.push(d),
+   showResult:d=>board.items.push(d),rememberDesign(){},cachedDesign(){},publishedDesign:null,
  }
  const api=runInNewContext([
    section('async function submitChief(','function setupChief('),
@@ -123,7 +123,7 @@ test('Chief retries the exact failed preview only with explicit approval and sav
  assert.equal(f.board.items[1].requiredLabels,undefined)
  assert.deepEqual(f.checks.map(([id,v])=>[id,[...v]]),[[first,['Reset']],[repair,['Reset']]])
  assert.equal(f.notices.at(-1)[1].experiment,repair)
- assert.match(f.notices.at(-1)[1].text,/is open. Try it here and tell me what to change./)
+ assert.match(f.notices.at(-1)[1].text,/is open\.$/)
  assert.doesNotMatch(f.notices.at(-1)[1].text,/ready|expected result/)
  assert.equal(f.notices.at(-1)[1].designNotes,undefined)
 })
@@ -195,7 +195,7 @@ test('sample evidence belongs to the exact result and never creates another repa
    assert.equal(f.confirms.length,2)
    assert.doesNotMatch(notice.text,/ready|verified|private state|<!doctype/)
    if(interaction==='failed')assert.match(notice.text,/is a draft.*couldn’t verify the example result/)
-   if(interaction==='passed')assert.match(notice.text,/one sample input in a preview copy/)
+   if(interaction==='passed')assert.match(notice.text,/is open\.$/)
    if(interaction==='missing')assert.doesNotMatch(notice.text,/example|sample|expected result/)
  }
 })

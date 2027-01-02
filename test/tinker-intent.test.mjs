@@ -227,25 +227,30 @@ test("example checks are scoped to the selected version, not a reusable claim ab
     return selectedDesignAdvisory({scope:"scope",runId:experiment,codes:undefined,interaction},
       scope,current,current.runId,items)
   }
-  for(const state of ["passed","failed"]){
+  for(const state of ["failed"]){
     assert.equal(selected(state).interaction,state)
     assert.equal(selected(state,b),undefined)
     assert.equal(selected(state,a,[a,b,{...a,id:"duplicate"}]),undefined)
     assert.equal(selected(state,a,[a,b],"other"),undefined)
   }
-  for(const state of ["missing","passed: private",undefined,{status:"passed"}])assert.equal(selected(state),undefined)
-  assert.equal(selected("passed").prompt,undefined)
+  for(const state of ["missing","passed","passed: private",undefined,{status:"passed"}])assert.equal(selected(state),undefined)
   assert.match(selected("failed").prompt,/Fix the sample interaction/)
   const both=designAdvisory(["placeholder","private payload"],"failed")
   assert.match(both.text,/verify the example result.*placeholder/)
   assert.match(both.prompt,/sample interaction.*Replace placeholder/)
   assert.doesNotMatch(both.prompt,/private payload/)
   assert.equal(designAdvisory(["placeholder"],"passed").text,"The headline looks like placeholder text.")
+  const startup=designAdvisory(["startup"],"failed")
+  assert.match(startup.text,/couldn’t pass its preview checks/)
+  assert.doesNotMatch(startup.text,/example/)
+  assert.match(startup.prompt,/starts without script errors/)
+  assert.equal(selectedDesignAdvisory({scope:"scope",runId:experiment,codes:["startup"]},
+    "scope",a,experiment,[a,b]).interaction,"failed")
 })
 
-test("preview check remains a plain action, not a result badge",()=>{
+test("preview validation is not an owner action or routine success label",()=>{
   const source=readFileSync("components/assistant/Tinker.tsx","utf8")
-  assert.match(source,/aria-label=\{checking\?"Checking preview":"Check preview"\}/)
-  assert.match(source,/\{checking \? "Checking…" : "Check"\}/)
-  assert.doesNotMatch(source,/Example matched|matchedExample|data-interaction=\{!checking/)
+  assert.doesNotMatch(source,/Check preview|Example matched|matchedExample|check-design|checkable/)
+  assert.match(source,/data.event==="design-checked"/)
+  assert.match(source,/Draft a fix/)
 })
