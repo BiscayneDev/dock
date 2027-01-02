@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { readFileSync } from "node:fs"
 import { tinkerIntent, isNewArtifact, offerTinkerBuild, fieldRevisionTargets, revisionTargets, revisionCards, designAdvisory, selectedDesignAdvisory } from "../components/assistant/tinker-intent.ts"
 
 const original = "Make me a Pipeline tracker of different Accelerator programs for Culper to tap into."
@@ -218,4 +219,38 @@ test("an advisory requires the same owner scope, unique saved run, displayed car
   assert.equal(selected("scope",a,experiment,[b]),undefined)
   assert.equal(selected("scope",a,experiment,[a,b,{id:"duplicate",runId:experiment}]),undefined)
   assert.equal(selectedDesignAdvisory({...note,runId:"malformed"},"scope",{id:"a",runId:"malformed"},"malformed",[{id:"a",runId:"malformed"}]),undefined)
+})
+
+test("example checks are scoped to the selected version, not a reusable claim about the tool", () => {
+  const a={id:"a",runId:experiment}, b={id:"b",runId:another}
+  function selected(interaction,current=a,items=[a,b],scope="scope"){
+    return selectedDesignAdvisory({scope:"scope",runId:experiment,codes:undefined,interaction},
+      scope,current,current.runId,items)
+  }
+  for(const state of ["failed"]){
+    assert.equal(selected(state).interaction,state)
+    assert.equal(selected(state,b),undefined)
+    assert.equal(selected(state,a,[a,b,{...a,id:"duplicate"}]),undefined)
+    assert.equal(selected(state,a,[a,b],"other"),undefined)
+  }
+  for(const state of ["missing","passed","passed: private",undefined,{status:"passed"}])assert.equal(selected(state),undefined)
+  assert.match(selected("failed").prompt,/Fix the sample interaction/)
+  const both=designAdvisory(["placeholder","private payload"],"failed")
+  assert.match(both.text,/verify the example result.*placeholder/)
+  assert.match(both.prompt,/sample interaction.*Replace placeholder/)
+  assert.doesNotMatch(both.prompt,/private payload/)
+  assert.equal(designAdvisory(["placeholder"],"passed").text,"The headline looks like placeholder text.")
+  const startup=designAdvisory(["startup"],"failed")
+  assert.match(startup.text,/couldn’t pass its preview checks/)
+  assert.doesNotMatch(startup.text,/example/)
+  assert.match(startup.prompt,/starts without script errors/)
+  assert.equal(selectedDesignAdvisory({scope:"scope",runId:experiment,codes:["startup"]},
+    "scope",a,experiment,[a,b]).interaction,"failed")
+})
+
+test("preview validation is not an owner action or routine success label",()=>{
+  const source=readFileSync("components/assistant/Tinker.tsx","utf8")
+  assert.doesNotMatch(source,/Check preview|Example matched|matchedExample|check-design|checkable/)
+  assert.match(source,/data.event==="design-checked"/)
+  assert.match(source,/Draft a fix/)
 })

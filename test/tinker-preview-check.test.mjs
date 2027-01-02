@@ -178,6 +178,61 @@ test("real sandbox smoke probe separates working and inert buttons", {skip:!proc
   assert.equal(await check(local),true)
 })
 
+test("sandbox exercises just one example, returning only an advisory status", {skip:!process.env.CHROME_BIN},async t=>{
+  const {default:puppeteer}=await import("puppeteer-core")
+  const browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN,headless:true,pipe:true})
+  t.after(()=>browser.close())
+  const page=await browser.newPage()
+  await page.setContent("<body></body>")
+  await page.addScriptTag({content:[
+    'const embedded=false,uid=()=>crypto.getRandomValues(new Uint32Array(2)).join("-"),scene=a=>a.html',
+    section("function isTracker(", "function card("),
+    section("async function htmlDigest(", "async function submitChief("),
+  ].join("\n")})
+  const check=source=>page.evaluate(async doc=>{
+    const messages=[]
+    const receive=e=>messages.push(e.data)
+    window.addEventListener("message",receive)
+    try{
+      const notes=await window.checkHTML({html:doc},new AbortController().signal)
+      return {status:notes.interaction,notes:[...notes],messages,frames:document.querySelectorAll("iframe").length}
+    }finally{window.removeEventListener("message",receive)}
+  },source)
+  const calc='<input type="number" value="35" data-try="28" oninput="this.dataset.edited=1" onchange="if(this.dataset.edited)document.querySelector(\'output\').value=\'$\' + (24*this.value-540)"><output data-expect="$132">$300</output>'
+  const pass=await check(calc)
+  assert.equal(pass.status,"passed")
+  assert.equal(pass.frames,0)
+  assert.deepEqual(pass.notes,[])
+  assert.deepEqual(pass.messages,["declared","passed"].map((interaction,i)=>({
+    interaction,tag:pass.messages[i].tag,issue:"",designNotes:[],
+  })))
+  const button='<input value="blue" data-try="orchid"><output data-expect="Now orchid">Now blue</output>'+
+    '<button data-smoke onclick="document.querySelector(\'output\').value=\'Now   \'+document.querySelector(\'input\').value;this.disabled=true">Try</button>'
+  assert.equal((await check(button)).status,"passed")
+  assert.equal((await check(button.replace('Now orchid','orchid'))).status,"failed")
+  // A startup-working button must not lose the draft if the sample alone
+  // breaks it. A button that was inert at startup must still block.
+  assert.equal((await check(button.replace('value="blue"', 'value="blue" oninput="document.querySelector(\'button\').disabled=true"'))).status,"failed")
+  await assert.rejects(check(button.replace('onclick="','onclick="if(document.querySelector(\'input\').value===\'blue\')return;')),/no visible feedback/)
+  assert.equal((await check(html)).status,"missing")
+  const range=calc.replace('number','range')
+  assert.equal((await check('<div style="height:860px"></div>'+range)).status,"passed")
+  for(const invalid of [
+    calc.replace('$132','$13'),calc.replace('$300','$132'),calc.replace('35','28'),
+    calc.replace('onchange','data-inert'),calc.replace('data-expect','data-unknown'),
+    calc.replace('number','password'),calc.replace('data-try','readonly data-try'),
+    calc.replace('data-try','disabled data-try'),calc.replace('data-try','min="30" data-try'),
+    calc.replace('data-try','style="pointer-events:none" data-try'),
+    calc.replace('data-expect','style="color:transparent" data-expect'),
+    calc.replace('data-expect','style="display:none" data-expect'),
+    calc.replace('data-expect','style="display:block;width:8px;overflow:hidden" data-expect'),
+    calc.replace('data-expect','style="position:absolute;left:1000px" data-expect'),
+    calc+'<input data-try="5">',calc+'<output data-expect="private"></output>',
+    calc.replace('28','0'.repeat(81)+'28'),calc.replace('28','28&#10;'),
+    '<div style="opacity:0">'+calc+'</div>',calc+'<div style="position:fixed;inset:0;background:white"></div>',
+  ]) assert.equal((await check(invalid)).status,"failed",invalid)
+})
+
 test("instant previews count only after an identical saved commit", async () => {
   const reports=[]
   const ctx = {
@@ -235,4 +290,44 @@ test("a mismatched run or edited parent never opens, confirms or queues a revisi
   revision={runId,html}
   await queue("Revise",[{runId,html}])
   assert.deepEqual(actions.slice(3),["open","confirm","build"])
+})
+
+test("automatic saved checks run once per exact authorized selection and resume after visibility changes",async()=>{
+  const selectedCard={id:"card",kind:"html",runId,html}
+  const otherCard={id:"other",kind:"html",runId:"other-run",html:"other source"}
+  let selection=selectedCard
+  let checks=0,opens=0,blocked
+  const events=[]
+  const ctx={embedded:true,canvasSynced:true,revoked:false,building:false,reading:()=>true,readingId:selectedCard.id,
+    board:{items:[selectedCard,otherCard]},parts:()=>[selection],isTracker:()=>false,
+    document:{hidden:true,body:{inert:false}},queueMicrotask,AbortController,setTimeout,clearTimeout,
+    notifyDock:(event,data)=>events.push([event,data]),
+    runRequest:async(_,q)=>{opens++;return {...q,html:selection.html}},
+    checkHTML:async()=>{checks++;if(blocked)await blocked;return Object.defineProperty([],"interaction",{value:"passed"})},
+  }
+  const api=runInNewContext([
+    section("let designCheck=null","function notifyDock("),
+    section("function canCheckDesign(","function options(a,e)"),
+    "({scheduleDesign,unpublishedDesign,rememberDesign,discardDesignCheck})",
+  ].join("\n"),ctx)
+  const settle=()=>new Promise(resolve=>setImmediate(resolve))
+  api.scheduleDesign();await settle();assert.equal(checks,0)
+  ctx.document.hidden=false;api.scheduleDesign();await settle()
+  assert.equal(checks,1);assert.equal(opens,2)
+  assert.equal(events[0][1].cardId,"card")
+  assert.equal(events[0][1].interaction,"passed")
+  api.scheduleDesign();api.scheduleDesign();await settle();assert.equal(checks,1)
+  assert.equal(api.unpublishedDesign(),undefined)
+  ctx.canvasSynced=false;api.discardDesignCheck();api.scheduleDesign();await settle()
+  ctx.canvasSynced=true;api.scheduleDesign();await settle();assert.equal(checks,1)
+  assert.equal(api.unpublishedDesign(),undefined)
+
+  selection=otherCard;ctx.readingId=selection.id
+  let release;blocked=new Promise(resolve=>{release=resolve})
+  api.scheduleDesign();await settle();assert.equal(checks,2)
+  ctx.document.hidden=true;api.discardDesignCheck()
+  release();await settle();assert.equal(events.length,1)
+  blocked=null;ctx.document.hidden=false
+  api.scheduleDesign();await settle();assert.equal(checks,3)
+  assert.equal(events.at(-1)[1].cardId,"other")
 })

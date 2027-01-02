@@ -136,6 +136,30 @@ test('worker meters both stages and provides no tools or external side effects',
  assert.equal(calls.length,3)
 })
 
+test('an interaction example travels through the existing brief and Builder, not usage events or a new model call',async()=>{
+ const h=harness()
+ const request='Make a quick converter from hours to minutes, no saving'
+ await h.send(['build','--prompt',request,'--budget',20])
+ const job={...h.row().input,id,payload:h.row().payload,spentCents:0}
+ const brief='STATELESS: Keep the values together. Changing 1 to 1.5 hours shows 90 min.'
+ const draft='<!doctype html><html><body><label>Hours<input type="number" value="1" step="0.5" data-try="1.5"></label>'+
+   '<output data-expect="90 min">60 min</output><script>document.querySelector("input").oninput=e=>{'+
+   'document.querySelector("output").value=e.target.valueAsNumber*60+" min"}</script></body></html>'
+ for(const peers of [[],[{key:'frontend',isChief:false}]]){
+   const {worker,calls,charges,events}=fixtureWorker(h,[brief,draft],{peers})
+   const result=await worker.buildExperiment(h.db,job,'worker',10,Date.now()+60000)
+   assert.equal(result.output,draft)
+   assert.deepEqual(charges,[10,10])
+   assert.deepEqual(calls.map(c=>c.maxOutputTokens),[240,6500])
+   assert.match(calls[0].system,/fictional input and expected result/)
+   assert.deepEqual(JSON.parse(calls[1].prompt),{request,brief})
+   assert.match(calls[1].system,/data-try.*data-expect/)
+   assert.match(calls[1].system,/special test branches or claims of passing/)
+   assert.doesNotMatch(calls[1].system,/90 min|1\.5 hours/)
+   assert.doesNotMatch(JSON.stringify(events),/data-try|data-expect|90 min|1\.5 hours/)
+ }
+})
+
 test('the workspace design specialist directs the existing brief without another call, provider or private data',async()=>{
  const h=harness()
  await h.send(build)
@@ -221,7 +245,10 @@ test('Chief and Builder preserve a game contract when revising without reading p
  assert.notEqual(revision.id,original.id)
  assert.equal(revision.payload.tinker.parentRunId,original.id)
  assert.equal((await run(revision)).output,updated)
- for(const i of [4,5])assert.equal(JSON.parse(calls[i].prompt).source,game)
+ for(const i of [4,5]){
+   assert.equal(JSON.parse(calls[i].prompt).source,game)
+   assert.match(calls[i].system,/Recheck examples when revising/)
+ }
  // Both an invalid first draft and a repair that drops persistence must fail.
  assert.equal((await run(revision)).output,null)
  assert.equal(saved.output,game)

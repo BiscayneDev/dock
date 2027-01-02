@@ -472,30 +472,84 @@ const canvasScope=/*SCOPE*/null
 let canvasSynced=false,revoked=false
 if(threaded){document.body.inert=true;document.body.style.visibility='hidden'}
 let dockTurn=null,dismissReview=null
-let designCheck=null
+let designCheck=null,recoveredReview=null
+// In-memory evidence is valid only for this canvas session and exact saved
+// revision. Progress and board writes never enter its disposable preview.
+const designEvidence=new Map()
+let publishedDesign=null,attemptedDesign=null,scheduledDesign=false
+function rememberDesign(a,codes){
+ designEvidence.delete(a.id)
+ designEvidence.set(a.id,{html:a.html,runId:a.runId,designNotes:[...codes],interaction:codes.interaction})
+ if(designEvidence.size>24)designEvidence.delete(designEvidence.keys().next().value)
+}
+function cachedDesign(a){
+ const cached=designEvidence.get(a?.id)
+ return cached?.html===a?.html&&cached?.runId===a?.runId?cached:undefined
+}
+function unpublishedDesign(){
+ const a=parts()[0]
+ if(!canCheckDesign(a))return
+ const saved=cachedDesign(a)
+ if(!saved||publishedDesign===saved)return
+ publishedDesign=saved
+ return {cardId:a.id,experiment:a.runId,designNotes:saved.designNotes,interaction:saved.interaction}
+}
+function scheduleDesign(){
+ if(!embedded||scheduledDesign)return
+ scheduledDesign=true
+ queueMicrotask(()=>{
+   scheduledDesign=false
+   const a=parts()[0]
+   if(!canCheckDesign(a)||cachedDesign(a)||designCheck)return
+   if(attemptedDesign?.id===a.id&&attemptedDesign?.runId===a.runId&&attemptedDesign?.html===a.html)return
+   attemptedDesign={id:a.id,runId:a.runId,html:a.html}
+   void checkSavedDesign(a)
+ })
+}
 function discardDesignCheck(){
  if(!designCheck)return
  designCheck.abort()
  designCheck=null
- notifyDock('design-checking',{experiment:null})
+ attemptedDesign=null
 }
 function notifyDock(event,data={}){
- if(event==='sync'&&!canvasSynced){discardDesignCheck();dismissReview?.('Canvas sync changed. Review your draft again before building.')}
- if(event==='progress')discardDesignCheck()
+ if(event==='sync'&&!canvasSynced){discardDesignCheck();if(data.warning||data.revoked||document.hidden)attemptedDesign=null;dismissReview?.('Canvas sync changed. Review your draft again before building.')}
+ if(event==='progress'){discardDesignCheck();recoveredReview=null}
+ // A recovered build is saved asynchronously. Publish its evidence once
+ // after an authoritative save, never while dirty, conflicted or hidden.
+ if(event==='sync'&&recoveredReview){
+   const {artifact,html,runId,designNotes,interaction}=recoveredReview
+   if(data.warning||data.revoked||document.hidden||revoked)recoveredReview=null
+   else if(canvasSynced){
+     recoveredReview=null
+     if(reading()&&readingId===artifact.id&&parts().length===1&&parts()[0]===artifact&&
+        artifact.html===html&&artifact.runId===runId&&board.items.filter(v=>v.runId===runId).length===1){
+       data={...data,recoveredReview:{experiment:runId,cardId:artifact.id,designNotes,interaction}}
+     }
+   }
+ }
+ if(event==='sync'&&canvasSynced){
+   const evidence=unpublishedDesign()
+   if(evidence&&!data.recoveredReview)data={...data,recoveredReview:evidence}
+ }
  if(embedded&&!revoked)parent.postMessage({channel:'dock-canvas',scope:canvasScope,event,id:dockTurn?.id,...data},location.origin)
+ if(event==='sync'&&canvasSynced)scheduleDesign()
 }
 function selectionName(){return parts().map(a=>a.name+' · v'+a.version).join(' + ')}
 function dockFields(){return dockTurn?{agent:dockTurn.agent,model:dockTurn.model,conversationId:dockTurn.conversationId,context:dockTurn.context}:{}}
 let readingId=''
 function reading(){return document.body.classList.contains('reader')}
 function displayArtifact(a){
- if(designCheck && (readingId!==a?.id||!reading()||parts().length!==1||parts()[0]!==a))discardDesignCheck()
+ if(readingId!==a?.id||!reading()||parts().length!==1||parts()[0]!==a){publishedDesign=null;attemptedDesign=null;discardDesignCheck()}
+ if(designCheck&&(designCheck.card!==a||designCheck.html!==a?.html))discardDesignCheck()
+ if(recoveredReview&&(a!==recoveredReview.artifact||!reading()||parts().length!==1||parts()[0]!==a))recoveredReview=null
  readingId=a?.id||''
  for(const node of world.querySelectorAll('article'))node.classList.toggle('current',node.id===readingId)
  const chosen=parts()
  notifyDock('artifacts',{current:readingId,tracker:isTracker(a),reader:reading(),html:a?.kind==='html',
-   selectedRunId:chosen.length===1?chosen[0].runId:undefined,
+   selectedRunId:chosen.length===1?chosen[0].runId:undefined,cachedReview:unpublishedDesign(),
    items:board.items.map(c=>({id:c.id,runId:c.runId,name:c.name||'Note',version:c.version,compare:c.inputs?.length===1&&board.items.some(v=>v.id===c.inputs[0])}))})
+ scheduleDesign()
 }
 function initDock(){
  if(!embedded)return
@@ -573,11 +627,6 @@ function initDock(){
     const a=parts()[0]
     if(canReviewVersion(a)&&a.id===d.cardId&&a.runId===d.experiment)
       notifyDock('share-source',{cardId:a.id,experiment:a.runId,requestId:d.requestId,html:a.html})
-    return
-  }
-  if(d.action==='check-design'){
-    const a=parts()[0]
-    if(!designCheck && a?.id===d.cardId && a?.runId===d.experiment)return checkSavedDesign(a)
     return
   }
   if(d.action==='tools')return pick()
@@ -879,20 +928,37 @@ async function reportPreview(revision,passed){
    if(res&&res.status<500)return
  }
 }
-function checkHTML(a,signal,requiredLabels=[]){
+function checkHTML(a,signal,requiredLabels=[],sample=false){
  return new Promise((resolve,reject)=>{
  const f=document.createElement('iframe'),tag=uid()
  f.style.cssText='position:fixed;left:-2000px;width:670px;height:440px;visibility:hidden'
- const stop=(err,codes)=>{clearTimeout(timer);window.removeEventListener('message',receive);f.remove();if(err)reject(new Error(err));else resolve(Array.isArray(codes)?['placeholder','contrast','clipped'].filter(code=>codes.includes(code)):[])}
- const receive=e=>{if(e.source===f.contentWindow&&e.data?.tag===tag&&typeof e.data.issue==='string')stop(e.data.issue,e.data.designNotes)}
+ const stop=(err,codes,interaction)=>{
+   clearTimeout(timer);window.removeEventListener('message',receive);signal.removeEventListener('abort',abort);f.remove()
+   if(err)return reject(new Error(err))
+   const notes=Array.isArray(codes)?['placeholder','contrast','clipped'].filter(code=>codes.includes(code)):[]
+   // Only a fixed advisory status crosses the frame. Never serialize it into
+   // design notes, a server receipt, an authorization or an automatic retry.
+   const finish=value=>resolve(Object.defineProperty(notes,'interaction',{value}))
+   // Never turn a failed example into a failed startup check. The original
+   // click may have changed state, so exercise the sample on fresh defaults.
+   if(!sample&&interaction==='declared'){
+     checkHTML(a,signal,requiredLabels,true).then(
+       result=>finish(result.interaction==='passed'?'passed':'failed'),
+       error=>signal.aborted?reject(error):finish('failed'))
+   }else finish(sample&&interaction==='passed'?'passed':'missing')
+ }
+ const abort=()=>stop('Stopped')
+ const receive=e=>{if(e.source===f.contentWindow&&e.data?.tag===tag&&typeof e.data.issue==='string')stop(e.data.issue,e.data.designNotes,e.data.interaction)}
  const timer=setTimeout(()=>stop('Preview timed out. The original is unchanged.'),11000)
  window.addEventListener('message',receive)
- signal.addEventListener('abort',()=>stop('Stopped'),{once:true})
+ if(signal.aborted)return abort()
+ signal.addEventListener('abort',abort,{once:true})
  const bounded=Array.isArray(requiredLabels)?requiredLabels.slice(0,12).filter(label=>typeof label==='string'&&label.length>0&&label.length<=50):[]
  const labels=JSON.stringify(bounded).replaceAll('<','\\u003c')
  const probe=`<script>(()=>{
  let issue=""
- addEventListener("error",e=>issue=e.message||"Script error")
+ document.currentScript.remove()
+ addEventListener("error",()=>issue="Script error")
  addEventListener("unhandledrejection",()=>issue="Unhandled promise rejection")
  addEventListener("load",()=>setTimeout(()=>{
  const target=document.querySelector("button[data-smoke]")
@@ -992,7 +1058,7 @@ function checkHTML(a,signal,requiredLabels=[]){
  }
  // Never make advisory inspection a gate for a useful artifact.
  try{inspectDesign()}catch{}
- if(target){
+ function reveal(target){
    // Scroll real local scrollports (e.g. a wide table), not overflow:hidden.
    // Permit pages longer than the short probe, but don't pan a broken page sideways.
    for(let n=layoutParent(target);n&&n!==document.body;n=layoutParent(n)){
@@ -1005,9 +1071,16 @@ function checkHTML(a,signal,requiredLabels=[]){
    if((box.top<0||box.bottom>innerHeight)&&![document.body,document.documentElement].some(n=>['hidden','clip'].includes(getComputedStyle(n).overflowY))){
      window.scrollBy({top:(box.top+box.bottom-innerHeight)/2,behavior:'instant'})
    }
-   const r=target.getBoundingClientRect()
+ }
+ function reachable(el){
+   const r=el.getBoundingClientRect()
+   return visible(el)&&fitsButton(el)&&!el.closest('[inert],[aria-hidden=true]')&&
+     el.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))
+ }
+ if(target){
+   reveal(target)
    if(!visible(target))issue="Make the primary button visible"
-   else if(!fitsButton(target)||!target.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)))
+   else if(!reachable(target))
      issue="Primary button clipped or covered"
  }
  if(target?.matches(":disabled,[aria-disabled=true]")&&!issue)issue="Make the marked primary button usable at startup"
@@ -1020,14 +1093,57 @@ function checkHTML(a,signal,requiredLabels=[]){
  }
  checkButtons()
  try{inspectDesign()}catch{}
+ // One authored example, not a correctness oracle. No arbitrary selectors,
+ // script expressions or test values supplied from outside the artifact.
+ let interaction='missing',example=null
+ const normalize=text=>text.trim().replace(/\\s+/g,' ')
+ function tryExample(){
+   const fields=document.querySelectorAll('[data-try]'),results=document.querySelectorAll('[data-expect]')
+   if(!fields.length&&!results.length)return
+   if(!${sample?'true':'false'}){interaction='declared';return}
+   interaction='failed'
+   const field=fields[0],result=results[0]
+   if(fields.length!==1||results.length!==1||document.querySelectorAll('button[data-smoke]').length>1||
+      !field.matches('input')||!['number','range','text'].includes(field.type)||
+      field.matches(':disabled,[aria-disabled=true],[readonly]')||!result.matches('output')||result.children.length)return
+   const value=field.getAttribute('data-try'),expected=result.getAttribute('data-expect')
+   const literal=s=>s.length<=80&&s.trim()&&!/[\\x00-\\x1f\\x7f-\\x9f]/.test(s)
+   if(!literal(value)||!literal(expected)||field.value===value||normalize(result.innerText)===normalize(expected))return
+   reveal(field)
+   if(!reachable(field))return
+   field.value=value
+   if(field.value!==value||!field.validity.valid||(field.maxLength>=0&&field.value.length>field.maxLength))return
+   field.dispatchEvent(new Event('input',{bubbles:true}))
+   field.dispatchEvent(new Event('change',{bubbles:true}))
+   example={field,result,value,expected:normalize(expected)}
+ }
+ function matchesExample(){
+   const {field,result,value,expected}=example
+   if(!field.isConnected||field.value!==value||!result.isConnected||result.children.length||
+      normalize(result.innerText)!==expected)return false
+   reveal(result)
+   const css=getComputedStyle(result)
+   if(!reachable(result)||css.webkitTextFillColor==='rgba(0, 0, 0, 0)'||parseFloat(css.fontSize)===0)return false
+   const range=document.createRange()
+   range.selectNodeContents(result)
+   const r=range.getBoundingClientRect()
+   return r.width>0&&r.height>0&&result.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))&&
+     result.scrollWidth<=result.clientWidth+1&&result.scrollHeight<=result.clientHeight+1
+ }
+ if(!issue)try{tryExample()}catch{interaction='failed'}
+ if(target&&example&&!issue){
+   reveal(target)
+   if(!reachable(target)||target.matches(':disabled,[aria-disabled=true]'))issue='Make the marked primary button usable at startup'
+ }
  const before=target?snapshot():null
  if(target&&!issue)target.click()
  setTimeout(()=>{
  if(!document.body?.innerText.trim()&&!document.querySelector("canvas,svg,input,button"))issue="Empty preview"
  else if(target&&before===snapshot()&&!issue)issue="Primary button produced no visible feedback. Show the updated value on screen."
  checkButtons()
- parent.postMessage({tag:"${tag}",issue,designNotes:[...designNotes]},"*")
- },260)
+ if(example&&!issue)try{if(matchesExample())interaction='passed'}catch{}
+ parent.postMessage({interaction,tag:"${tag}",issue,designNotes:[...designNotes]},"*")
+ },example?500:260)
  },120))
 })()<\/script>`
  frame(f,{kind:'html',name:'Check',html:probe+a.html})
@@ -1049,7 +1165,6 @@ async function submitChief(e){
      const prepared=await runRequest('prepare',{prompt})
      if(controller.signal.aborted)throw Error('Stopped')
      if(prepared.available){
-       statusLine('Checking your tracker…')
        await checkHTML({html:prepared.html},controller.signal,prepared.requiredLabels??[])
        const revision=await runRequest('commit',{prompt})
        if(!revision.runId || revision.html!==prepared.html || JSON.stringify(revision.requiredLabels??[])!==JSON.stringify(prepared.requiredLabels??[]))throw Error('The preview changed. Please try again.')
@@ -1069,12 +1184,17 @@ async function submitChief(e){
      review?.close()
      draft=await repairPreview(err,controller.signal,statusLine,note)
    }
-   const needsReview=advisory?.runId===draft.runId&&!!advisory.codes?.length
-   const finish=text=>notifyDock('done',{experiment:draft.runId,text,...(needsReview?{designNotes:advisory.codes}:{})})
+   const notes=advisory?.runId===draft.runId?advisory.codes:undefined
+   const interaction=notes?.interaction
    const parents=board.items.filter(a=>a.runId===draft.parentRunId&&draft.inputs?.includes(a.id))
    const parent=parents.length===1?parents[0]:null
-   if(parent)return finish(draft.name+' v'+draft.version+(needsReview?' is a draft. Review it in Tinker.':' is ready.')+' You can still open '+(parent.name===draft.name?'':parent.name+' ')+'v'+parent.version+'.')
-   return finish(draft.name+(needsReview?' is a draft. Review it in Tinker.':' is ready. Try it here and tell me what to change.'))
+   const title=draft.name+(parent?' v'+draft.version:'')
+   const outcome=interaction==='failed'?' is a draft. I couldn’t verify the example result.':
+     notes?.length?' is a draft. Review it in Tinker.':
+     ' is open.'
+   const previous=parent?' You can still open '+(parent.name===draft.name?'':parent.name+' ')+'v'+parent.version+'.':''
+   return notifyDock('done',{experiment:draft.runId,text:title+outcome+previous,
+     ...(notes?.length?{designNotes:[...notes]}:{}),interaction})
  }catch(err){notifyDock('failed',{text:err.message})}
  finally{review?.close();building=false;if(!revoked){refreshPick();statusLine('')}}
 }
@@ -1387,7 +1507,7 @@ function focusCard(a){select(a);focused=a;card(a).querySelector('iframe').srcdoc
 function pop(e,options){menu.replaceChildren();for(const [name,fn] of options){let b=document.createElement('button');b.textContent=name;b.onclick=()=>{menu.hidden=true;fn()};menu.append(b)}
  menu.hidden=false;menu.style.left=clamp(e.clientX,8,innerWidth-menu.offsetWidth-9)+'px';menu.style.top=clamp(e.clientY,8,innerHeight-menu.offsetHeight-8)+'px'}
 document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.hidden=true},true)
-function canCheckDesign(a){return canReviewVersion(a)&&!isTracker(a)}
+function canCheckDesign(a){return canReviewVersion(a)&&!isTracker(a)&&!document.hidden&&!document.body.inert}
 function canReviewVersion(a){
  return embedded&&canvasSynced&&!revoked&&!building&&reading()&&a?.kind==='html'&&
    !!a.runId&&readingId===a.id&&parts().length===1&&parts()[0]===a&&
@@ -1396,36 +1516,30 @@ function canReviewVersion(a){
 async function checkSavedDesign(a){
  if(!canCheckDesign(a))return
  const check=new AbortController(),html=a.html,runId=a.runId
- designCheck=check
+ designCheck=check;check.card=a;check.html=html
  const current=()=>designCheck===check&&!check.signal.aborted&&canCheckDesign(a)&&a.html===html&&a.runId===runId
  const matches=saved=>saved.runId===runId&&saved.html===html
- notifyDock('design-checking',{experiment:runId})
- const timeout=setTimeout(()=>{
-   if(!current())return
-   discardDesignCheck()
-   toast('The design check timed out. Try again.')
- },20000)
+ const timeout=setTimeout(()=>{if(designCheck===check){check.abort();designCheck=null}},20000)
  try{
    const saved=await runRequest('open',{runId},check.signal)
-   if(!current())return
-   if(!matches(saved))throw Error()
+   if(!current()||!matches(saved))return
    // The disposable check reads only the authorized run HTML; no live rows,
    // local progress, state bridge, or new run is involved.
-   const codes=await checkHTML({html:saved.html},check.signal,saved.requiredLabels??[])
+   let codes
+   try{codes=await checkHTML({html:saved.html},check.signal,saved.requiredLabels??[])}
+   catch{if(!current())return;codes=['startup']}
    if(!current())return
    const stillSaved=await runRequest('open',{runId},check.signal)
-   if(!current())return
-   if(!matches(stillSaved))throw Error()
-   notifyDock('design-checked',{experiment:runId,designNotes:codes})
-   if(!codes.length)toast('No obvious heading or contrast issues spotted.')
+   if(!current()||!matches(stillSaved))return
+   rememberDesign(a,codes)
+   publishedDesign=cachedDesign(a)
+   notifyDock('design-checked',{cardId:a.id,experiment:runId,designNotes:[...codes],interaction:codes.interaction})
  }catch{
-   if(current())toast('Could not check this saved version. The original is unchanged.')
+   // A lost read cannot establish anything about the artifact. Do not
+   // claim it passed or failed.
  }finally{
    clearTimeout(timeout)
-   if(designCheck===check){
-     designCheck=null
-     notifyDock('design-checking',{experiment:null})
-   }
+   if(designCheck===check)designCheck=null
  }
 }
 function options(a,e){select(a);const note=a.kind==='note'
@@ -1452,7 +1566,9 @@ async function openRun(runId,verified,signal,onDesign){
       const {requiredLabels=[],...revision}=verified||await runRequest('open',{runId:runId})
       if(signal?.aborted)throw Error('Stopped watching this build.')
       if(revision.runId!==runId)throw Error('A different revision was returned. Reopen the original from Recent builds.')
-      const existing=board.items.find(a=>a.runId===runId&&a.html===revision.html)
+      const matching=board.items.filter(a=>a.runId===runId)
+      if(matching.length>1||(matching.length===1&&matching[0].html!==revision.html))throw Error('The saved revision does not match this canvas. Reload before opening it.')
+      const existing=matching[0]
       if(existing){selected.clear();selected.add(existing.id);refreshPick();center(existing);return existing}
       const parent=revision.parentRunId&&board.items.find(a=>a.runId===revision.parentRunId)
       const name=revision.html.match(/<title>([^<]+)<\/title>/i)?.[1]?.slice(0,50)||'Experiment'
@@ -1476,7 +1592,7 @@ async function openRun(runId,verified,signal,onDesign){
           throw Object.assign(Error('This version couldn’t start. Check Recent builds before submitting again.'),{previewRevision:{...revision,requiredLabels},previewIssue})
         }
         if(signal?.aborted)throw Error('Stopped watching this build.')
-        void reportPreview(revision,true).catch(()=>{})
+        void reportPreview(revision,notes?.interaction!=='failed').catch(()=>{})
       }
       // Take the latest state after preview checks, not the snapshot from
       // when the user started the build. Earlier versions remain independent.
@@ -1488,7 +1604,11 @@ async function openRun(runId,verified,signal,onDesign){
         draft.appState=parent.appState
       }
       if(signal?.aborted)throw Error('Stopped watching this build.')
-      showResult(draft);if(notes?.length)onDesign?.(runId,notes);return draft
+      if(notes)rememberDesign(draft,notes)
+      showResult(draft)
+      if(notes&&dockTurn?.id)publishedDesign=cachedDesign(draft)
+      if(notes)onDesign?.(runId,notes)
+      return draft
 }
 async function recentRuns(){
  try{
@@ -1501,11 +1621,17 @@ async function recentRuns(){
     if(r.status!=='succeeded')return toast('This run is '+r.status+'. Reopen Recent builds to refresh.')
     building=true;controller=new AbortController();refreshPick()
     try{
-      try{await openRun(r.id,undefined,controller.signal)}
+      recoveredReview=null
+      const review=(runId,notes)=>{
+        const artifact=parts()[0]
+        if(artifact?.runId!==runId||parts().length!==1||!reading()||readingId!==artifact.id)return
+        recoveredReview={artifact,html:artifact.html,runId,designNotes:[...notes],interaction:notes.interaction}
+      }
+      try{await openRun(r.id,undefined,controller.signal,review)}
       catch(err){
         if(!err.previewRevision)throw err
-        const draft=await repairPreview(err,controller.signal,text=>toast(text))
-        toast(draft.name+' is ready after repair.')
+        const draft=await repairPreview(err,controller.signal,text=>toast(text),review)
+        toast(draft.name+' is open. Review the new version.')
       }
     }catch(error){toast(error.message)}
     finally{building=false;refreshPick();statusLine('')}
@@ -1641,7 +1767,7 @@ async function waitForBuild(job,signal,update,onDesign){
  let status=job.status
  for(let i=0;i<=60;i++){
    if(signal.aborted||revoked)throw Error('Stopped watching this build. It may still finish in Recent builds.')
-   if(status==='succeeded'){update('Checking the preview…');return openRun(job.runId,undefined,signal,onDesign)}
+   if(status==='succeeded')return openRun(job.runId,undefined,signal,onDesign)
    if(['failed','cancelled','canceled','blocked'].includes(status))
      throw Error('Builder couldn’t finish this version. Your canvas is unchanged. Check Recent builds before starting another.')
    if(i===60)break
