@@ -186,6 +186,10 @@ export interface EnqueueInput {
   actorRef?: string | null
 }
 
+export function tinkerApprovalId(workspaceId:string, ownerId:string, approvalId:string) {
+  return turnKey("request", "tinker-approval", workspaceId, ownerId, approvalId)
+}
+
 /** Owner-side insert. RLS requires owner_id = auth.uid() and a workspace the user owns. */
 export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput): Promise<TaskRun> {
   if (!(RUN_TARGETS as readonly string[]).includes(input.target)) throw new Error("invalid target")
@@ -238,13 +242,9 @@ export async function enqueueRun(supabase: SupabaseClient, input: EnqueueInput):
     if (!input.tinker || input.trackerRunId || input.builderPilot || input.specialist || input.briefStep ||
         input.connector || actorKind !== "owner" || actingAs !== input.ownerId || actorRef)
       throw Error("Invalid Tinker approval")
-    approvedId = turnKey("request", "tinker-approval", input.workspaceId, input.ownerId, approval.id)
+    if (approval.lookupOnly) throw Error("Cannot enqueue a receipt lookup")
+    approvedId = tinkerApprovalId(input.workspaceId, input.ownerId, approval.id)
     payload.tinker = { ...input.tinker, approvalScope: approval.scope }
-    if (approval.lookupOnly) {
-      const prior = await getRun(supabase, approvedId)
-      checkBinding(prior, approvedId)
-      return prior
-    }
   }
   if (input.builderPilot) {
     payload.builderPilot = true
@@ -385,7 +385,10 @@ export async function heartbeat(
 // RETURNING * plus a system column), never persist it across leases, and stop
 // before sending if the server cannot expose it.
 export async function tinkerLease(admin: SupabaseClient, run: TaskRun, workerId: string) {
-  if (!await heartbeat(admin, run.id, workerId, DEFAULT_LEASE_SECONDS, run.attempts))
+  // A previous Vercel tick can live for up to 300 seconds during cutover.
+  // Keep a paid dispatch leased past that window: the old worker doesn't
+  // know to check for another worker's reservation after a crash.
+  if (!await heartbeat(admin, run.id, workerId, 330, run.attempts))
     throw Error("Lease unavailable")
   const { data, error } = await admin.from("task_runs").select("*,xmin")
     .eq("id",run.id).eq("workspace_id",run.workspaceId).eq("owner_id",run.ownerId)

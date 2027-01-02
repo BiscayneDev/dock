@@ -402,7 +402,9 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
     return "failed"
   }
   emitStream({ kind: "running", runId: run.id, agentKey: run.agentKey })
-  await addEvent(admin, run.id, EVENT.started, { worker: workerId, attempt: run.attempts })
+  await addEvent(admin, run.id, EVENT.started, {
+    worker: workerId, attempt: run.attempts, ...(tinker ? { tinkerRecovery: 1 } : {}),
+  })
 
   const events = await listEvents(admin, run.id)
   if (Object.hasOwn(run.payload, "builderPilot") || events.some(e => e.kind === "queued" && e.data.builderPin)) {
@@ -417,9 +419,12 @@ export async function processRun(admin: SupabaseClient, run: TaskRun, opts: Work
   }
   // Legacy workers also recorded tinker_build before sending. Never infer
   // "free to retry" from zero spend: the response may have been lost.
+  // A legacy start may still be between its heartbeat and its dispatch
+  // event during a rolling deploy. It cannot participate in reservations.
   if (tinker && (run.spentCents !== 0 || events.length >= 500 ||
-      events.some(e => e.kind === "tinker_build" || e.kind === EVENT.modelCall || e.kind === EVENT.costUnknown))) {
-    return finish(admin, run, workerId, "failed", {error: "Tinker interrupted after model dispatch; cost may be unknown"}, {emit: emitStream})
+      events.some(e => (e.kind === EVENT.started && e.data.tinkerRecovery !== 1) ||
+        e.kind === "tinker_build" || e.kind === EVENT.modelCall || e.kind === EVENT.costUnknown))) {
+    return finish(admin, run, workerId, "failed", {error: "Tinker interrupted; model cost may be unknown"}, {emit: emitStream})
   }
   // 1. Money gate. Nothing that moves money runs here; only an approved action reaches an executor.
   const gate = decideMoneyGate(proposedActionFromPayload(run.payload), events)

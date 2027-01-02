@@ -274,3 +274,74 @@ test("a server without row-version reads cannot start a model request",async t=>
   assert.equal((await run(id)).status,"failed")
   assert.equal((await run(id)).spentCents,0)
 })
+
+test("rollout: hold a legacy worker between start and dispatch; leave its unclaimed queue usable",async t=>{
+  const {build,tick,run,calls,api,admin,expire,replies,fx}=await harness(t)
+  const legacy=await build(undefined,false)
+  assert.equal((await api.claimNext(admin,"old")).id,legacy)
+  const event={run_id:legacy,kind:"started",data:{worker:"old",attempt:1}}
+  assert.equal((await admin.from("task_run_events").insert(event)).error,null)
+  await expire(legacy)
+  const queued=await build(undefined,false)
+  await tick("replacement")
+  assert.equal((await run(legacy)).status,"failed")
+  assert.equal(calls.length,0)
+  replies.push("SAVE: Quantity",calculator(false))
+  const leases=[]
+  fx.beforeReply=async()=>leases.push(Date.parse((await run(queued)).leaseUntil)-Date.now())
+  await tick("replacement")
+  assert.equal((await run(queued)).status,"succeeded")
+  assert.equal(leases.length,2)
+  assert.ok(leases.every(ms=>ms>300_000))
+  assert.equal(calls.length,2)
+})
+
+test("deployment gate: verify the exact hosted read against loopback without selecting customer data",async t=>{
+  const {admin,build}=await harness(t)
+  await build()
+  const {default:config}=await import("../../next.config.ts")
+  const saved={...process.env}
+  t.after(()=>{process.env=saved})
+  process.env.NEXT_PUBLIC_SUPABASE_URL="https://store.invalid"
+  process.env.SUPABASE_SERVICE_ROLE_KEY="fixture-key"
+  const hits=[]
+  const local=globalThis.fetch
+  const override=t.mock.method(globalThis,"fetch",async (input,init)=>{
+    const dest=new URL(input)
+    if(dest.hostname==="127.0.0.1")return local(input,init)
+    hits.push([dest,init])
+    // Execute the read through the fixture's own loopback-only client.
+    const {data,status}=await admin.from("task_runs").select(dest.searchParams.get("select"))
+      .is("id",null).eq("xmin","1").limit(Number(dest.searchParams.get("limit")))
+    return Response.json(data,{status})
+  })
+  await config("phase-production-build")
+  process.env.VERCEL_ENV="production"
+  await config("phase-production-server")
+  assert.equal(hits.length,0)
+  const result=await config("phase-production-build")
+  assert.doesNotMatch(JSON.stringify(result),/fixture-key|store.invalid/)
+  assert.equal(hits.length,1)
+  const [[dest,init]]=hits
+  assert.equal(dest.origin,"https://store.invalid")
+  assert.equal(dest.pathname,"/rest/v1/task_runs")
+  assert.equal(init.method,"GET")
+  assert.equal(init.redirect,"error")
+  assert.equal(init.cache,"no-store")
+  assert.deepEqual(Object.fromEntries(dest.searchParams),{select:"xmin",id:"is.null",xmin:"eq.1",limit:"0"})
+  process.env.VERCEL_ENV="preview"
+  await config("phase-production-build")
+  assert.equal(hits.length,2)
+  process.env.VERCEL_ENV="production"
+  for(const response of [()=>Response.json({message:"private"},{status:400}),()=>Response.json([{}]),()=>{throw Error("private")}]){
+    override.mock.mockImplementation(response)
+    await assert.rejects(config("phase-production-build"),{message:"Tinker store verification failed"})
+  }
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY
+  await assert.rejects(config("phase-production-build"),{message:"Tinker store verification failed"})
+  process.env.VERCEL_ENV="preview"
+  await config("phase-production-build")
+  delete process.env.VERCEL_ENV
+  process.env.VERCEL="1"
+  await assert.rejects(config("phase-production-build"),{message:"Deployment environment unavailable"})
+})

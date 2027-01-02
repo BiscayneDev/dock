@@ -31,11 +31,6 @@ async function verifyTinkerStore() {
   if (!url || !key) return false
   const target = new URL(url)
   if (target.protocol !== "https:" || target.username || target.password) return false
-  // One-time release assertion: only this candidate can prove compatibility
-  // with the expected store. Never override an environment's configured URL.
-  if (process.env.VERCEL_ENV === "preview" &&
-      (process.env.VERCEL_GIT_COMMIT_REF !== "codex/tinker-builder-receipts" ||
-       target.href !== "https://hqnhbaxmxlmoudllgyuv.supabase.co/")) return false
   const client = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: (input, init) => fetch(input, { ...init, redirect: "error", cache: "no-store" }) },
@@ -49,9 +44,12 @@ async function verifyTinkerStore() {
 }
 
 export default async function config(phase: string) {
-  if (phase === PHASE_PRODUCTION_BUILD &&
-      (process.env.VERCEL === "1" || process.env.VERCEL_ENV)) {
-    if (!process.env.VERCEL_ENV) throw Error("Deployment environment unavailable")
+  if (phase !== PHASE_PRODUCTION_BUILD) return nextConfig
+  const environment = process.env.VERCEL_ENV
+  if (process.env.VERCEL === "1" && !environment) throw Error("Deployment environment unavailable")
+  // A preview without server credentials must not be given production keys.
+  const configuredPreview = environment === "preview" && process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (environment === "production" || configuredPreview) {
     if (!await verifyTinkerStore().catch(() => false)) throw Error("Tinker store verification failed")
   }
   return nextConfig

@@ -57,3 +57,44 @@ test("one Tinker approval queues one bound job; its receipt never dispatches",as
   assert.equal(await count("task_runs"),2)
   assert.equal(await count("task_run_events"),2)
 })
+
+test("lost acknowledgement recovers the bound approval after assignment and pricing drift",async t=>{
+  const {api,db,fx}=await setupTinker(t)
+  const input={prompt:"Make a quote calculator",budgetCents:30}
+  const scope="c".repeat(64), approvalId=randomUUID()
+  const post=(action,changes={})=>api.tinker(new Request("http://127.0.0.1/tinker/runs",{
+    method:"POST",body:JSON.stringify({action,input,scope,approvalId,...changes}),
+  }))
+  const queued=await post("build")
+  assert.equal(queued.status,202)
+  const job=await queued.json()
+  const recover=async()=>{
+    const receipt=await post("receipt")
+    assert.equal(receipt.status,200)
+    assert.deepEqual(await receipt.json(),job)
+    assert.equal((await post("build")).status,409)
+  }
+  const original={...process.env}
+  t.after(()=>{
+    for(const key of ["DOCK_TINKER_MODEL","WORKER_CALL_ESTIMATE_CENTS","WORKER_MAX_BUDGET_CENTS"]){
+      if(original[key]===undefined)delete process.env[key]
+      else process.env[key]=original[key]
+    }
+  })
+  process.env.DOCK_TINKER_MODEL="fixture:changed"
+  await recover()
+  await db.query("delete from agents where runtime_agent='builder'")
+  await recover()
+  process.env.WORKER_CALL_ESTIMATE_CENTS="35"
+  process.env.WORKER_MAX_BUDGET_CENTS="25"
+  await recover()
+  for(const change of [{input:{...input,parentRunId:randomUUID()}},{input:{...input,budgetCents:25}},
+    {input:{...input,prompt:"Change the quote"}},{scope:"d".repeat(64)},{approvalId:randomUUID()}]){
+    assert.equal((await post("receipt",change)).status,409)
+  }
+  await db.query("update task_runs set actor_ref='foreign' where id=$1",[job.runId])
+  assert.equal((await post("receipt")).status,409)
+  assert.equal((await db.query("select count(*) from task_runs")).rows[0].count,"1")
+  assert.equal((await db.query("select count(*) from task_run_events")).rows[0].count,"1")
+  assert.equal(fx.calls,0)
+})
