@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 export const trackerMeta = '<meta name="dock-tracker" content="1">'
+export const trackerExamplesMeta = '<meta name="dock-examples" content="1">'
 export const trackerCheck =
   "Read my shared Tinker records and recommend the next action."
 export const trackerBudget = 25
@@ -73,8 +74,18 @@ export async function readRecords(
   for (const board of data ?? []) {
     for (const card of board.snapshot.items as Card[]) {
       if (args.toolId && card.id !== args.toolId) continue
-      const rows = sharedRows(card)
-      if (!rows) continue
+      const saved = sharedRows(card)
+      if (!saved) continue
+      // Only project real rows into the crew view. Keep sharedRows intact:
+      // weekly automation writes it back. Custom trackers own their schemas.
+      // Pre-marker pipelines already exclude examples in their rendered totals.
+      const html = card.html ?? ""
+      const hasExamples = html.includes(trackerExamplesMeta) || (
+        html.includes('<nav aria-label="Pipeline summary">') &&
+        html.includes("const real=rows.filter(r=>!r.example)") &&
+        html.includes("example:!url")
+      )
+      const rows = hasExamples ? saved.filter(row => row?.example !== true) : saved
       const records = []
       let size = 0
       if (args.canvasId)

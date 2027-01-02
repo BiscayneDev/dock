@@ -1,3 +1,5 @@
+import { trackerExamplesMeta, trackerMeta } from "./records.ts"
+
 // Deliberately narrow. A revision, research request or unrelated pipeline needs the regular builder.
 export function trackerDocument(prompt: string): string | null {
   const request = prompt.trim().replace(/\s+/g," ").replace(/^(?:hey[ ,]+)?chief[ ,]+/i, "")
@@ -43,7 +45,7 @@ export function trackerDocument(prompt: string): string | null {
     ["Pine & Co", 0, "", "Identify decision maker", null],
   ]
 
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="dock-tracker" content="1"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">${trackerMeta}${trackerExamplesMeta}<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${org} · ${title}</title>
 <style>
 *{box-sizing:border-box}
